@@ -9,6 +9,8 @@ MAX_ITERS="${CODEX_MAX_ITERS:-40}"; WAIT_COMMIT="${CODEX_COMMIT_WAIT:-2700}"
 for i in $(seq 1 "$MAX_ITERS"); do
   [ -f "$O/codex_reports/GOAL_DONE" ] && { echo "goal done"; exit 0; }
   [ -f "$O/CODEX_STOP" ] && { echo "stop requested"; exit 0; }
+  # never run two Codex writers at once
+  while pgrep -f "codex exec .*workspace-write" >/dev/null; do sleep 30; done
   waited=0
   while [ -n "$(git -C "$REPO" status --porcelain -- web)" ] && [ $waited -lt "$WAIT_COMMIT" ]; do
     sleep 60; waited=$((waited+60))
