@@ -1,6 +1,6 @@
 # Qurylys AI web
 
-A local, single-user construction document review workspace. Russian is the default interface language. All interface copy is in `src/lib/i18n.ts`; the dictionary is ready for a Kazakh locale. There is no authentication: do not expose this MVP publicly.
+A local, single-user construction document review workspace. Russian is the default interface language. All interface copy is in `src/lib/i18n.ts`; the dictionary is ready for a Kazakh locale. The API supports an optional shared bearer token; multi-user authentication is not implemented.
 
 ## Run
 
@@ -18,26 +18,38 @@ Open http://localhost:3101. `.env.example` connects to the real backend. To keep
 ```dotenv
 NEXT_PUBLIC_API_URL=http://localhost:8001
 NEXT_PUBLIC_USE_MOCKS=false
+# Set only when the backend uses QURYLYS_API_TOKEN:
+NEXT_PUBLIC_API_TOKEN=
 ```
 
 Public environment variables are compiled into the browser bundle: rebuild after changing them. Do not put secrets in these variables. Production preview: `npm run build && npm start`. No backend is needed in demo mode. Live request errors remain errors; there is no silent fallback to mocks.
+
+For a token-protected local API, set `NEXT_PUBLIC_API_TOKEN` to the backend's
+`QURYLYS_API_TOKEN`. This is intentionally a public browser credential, visible in the
+bundle and browser requests; it is suitable only for this trusted local single-user
+workspace. It does not provide multi-user access control or make a public deployment safe.
+Restart development or rebuild production after changing it. Missing/incorrect tokens
+remain 401 errors with a Russian configuration hint; they never fall back to demo data.
 
 ## Implemented workflows
 
 - Responsive navigation, project switcher, persisted light/dark theme, keyboard focus indicators, mobile navigation, accessible Radix dialogs and explicit loading/error/empty states.
 - Project creation, searchable project table, workspace and PDF dropzone (25 MiB limit and PDF header check), original-file access and all eight processing states. Jobs poll `/jobs/{id}` with exponential backoff from 1 to 30 seconds and stop at COMPLETED, PARTIALLY_COMPLETED, FAILED or CANCELLED.
+- Cancel active document jobs from the workspace/upload receipt or Analyzer. Queued jobs cancel immediately; running jobs display the server's `cancel_requested` flag while polling continues. Cancellation errors refresh server state without automatically replaying the request. Original PDFs and previous extraction snapshots stay available, and a terminal job permits a fresh reprocessing job.
 - PDF/field split view, page navigation, zoom, source overlays, rule/OCR/LLM/VLM method styles, validation states, approval and reason-required corrections. Original extracted values stay immutable; corrections and approvals append to review history.
-- Findings grouped into all five categories with severity, provenance, affected fields and source links. Differences between contract and BoQ are not automatically errors.
+- Analyzer BoQ snapshots from `/documents/{id}/boq-lines`, including item, section, subtotal, total and VAT rows. Exact decimal strings, normalized/raw units, raw cell text, parse flags and extraction provenance stay visible. Every row and cell has its own PDF page/source action; cells on other pages use that page's dimensions. BoQ snapshots are read-only; findings are reviewed in Validation.
+- Project validation calls the real synchronous validation endpoint. Findings use the API's five categories, full cursor pagination pinned to one run, exact decimal operands, affected field names/BoQ rows and all document evidence links. Review decisions use optimistic versions and append-only server history. Failed and never-started runs remain distinct from completed checks without findings. Differences between contract and BoQ are not automatically errors.
+- Review sessions at `/reviews`, linked from Validation: start, restore by ID or project-specific URL, inspect the pending finding/evidence, confirm/dismiss/correct linked extracted fields, and read server history and the final report. Stalled, failed-validation and truncated sessions remain explicit; completing the queue is not a clean-project claim.
 - Project-isolated assistant conversation using the real chat API, with per-answer citations, warnings, usage and collapsible tool timelines. No chain-of-thought is displayed.
 - Research Lab uses the research API for experiment creation/freeze, pilot/final run creation, progress, cursor-paginated calls and start/pause/resume/cancel. Config statuses (draft/frozen/superseded) and run kinds/statuses are separate. The matrix counts all planned call pages, including model and infrastructure failures. Analysis results remain empty until the API exposes them.
 
 ## Demo boundaries
 
-Every screen displays **Demo data** in the shared top bar when `NEXT_PUBLIC_USE_MOCKS=true`. The fixture project, PDF, extracted values, validation finding and assistant answer are explicitly synthetic. No model, OCR or processing service is called. The PDF has a prominent synthetic-data notice and its source generation script is included.
+Every screen displays **Demo data** in the shared top bar when `NEXT_PUBLIC_USE_MOCKS=true`. The fixture project, PDFs, extracted values, validation finding and assistant answer are explicitly synthetic. No model, OCR or processing service is called. The PDFs have synthetic-data notices. The KZ BoQ uses a byte-identical copy of `datasets/synthetic/boq_kk_split_rows.pdf` and the actual deterministic extraction captured by the live smoke; only fixture IDs are replaced. Its source is `backend/scripts/make_synthetic_pdfs.py`.
 
-Mock changes live only in browser memory and reset on reload. Uploaded originals use object URLs and remain in memory until the page unloads; they are never sent to a server in demo mode. Uploads stay QUEUED with no extracted fields. Research mock runs advance explicitly on polling and are labelled mock; no research accuracy or CI is generated. There is no fabricated review history. Approval/correction history contains only actions actually taken in this session.
+Mock changes live only in browser memory and reset on reload. Uploaded originals use object URLs and remain in memory until the page unloads; they are never sent to a server in demo mode. Uploads stay QUEUED with no extracted fields until explicitly cancelled. Cancellation updates only the selected job and preserves its original; reprocessing creates another queued job without inventing extraction. Research mock runs advance explicitly on polling and are labelled mock; no research accuracy or CI is generated. There is no fabricated review history. Approval/correction history contains only actions actually taken in this session.
 
-Hosted model calls are disabled. Live uploads use the backend validation, storage and processing API. The client-side PDF check is a usability check, not a security boundary.
+Demo mode never calls a model. Live review sessions may include advisory model suggestions if a backend model is configured; hosted calls follow the backend's project opt-in and budget settings. Live uploads use the backend validation, storage and processing API. The client-side PDF check is a usability check, not a security boundary.
 
 ## Design system
 
@@ -92,6 +104,15 @@ Do not invert Y, rotate again or multiply the overlay by devicePixelRatio. DPR a
 ## API integration
 
 `src/lib/api/client.ts` is the transport entry point. Project, document, page, field, review and job DTOs match the backend Pydantic schemas. Project/document lists follow opaque cursors until `next_cursor` is null; the UI receives the accumulated items. Fields unwrap `{extraction_run_id, fields}`. Mocks are imported only with the explicit flag; there is no fallback on errors.
+
+Every live transport uses `apiFetch`, including research, chat, multipart uploads and
+binary originals. It attaches the optional bearer header without changing multipart
+boundaries or idempotency keys and rejects unexpected redirects. Tokens never appear
+in document URLs. The Analyzer downloads the original once with authorization and
+shares its Blob URL between PDF.js and the original-file link. Pending downloads abort
+when leaving/changing the document; owned Blob URLs are revoked. Download failures
+offer an explicit retry. This buffers the complete PDF (up to the upload limit) before
+display. Mock fixture and uploaded object URLs receive no API credentials.
 
 Uploads send multipart `file` and `doc_type`, with a UUID `Idempotency-Key` for each upload action. The 202 response seeds a TanStack Query job observer. The workspace displays live status, job failure details, and an analyzer link on completion. Reprocess uses the deterministic `rule` method and a separate idempotency key.
 
@@ -200,3 +221,143 @@ With the real backend and preview running, `npm run smoke:chat` POSTs to the liv
 renders the actual problem through the setup component. It also checks CORS preflight and
 preview/setup-doc availability. This is a component-render/HTTP smoke, not browser interaction.
 See [CHAT-SMOKE.md](./CHAT-SMOKE.md) for measured results and limitations.
+
+## Project validation
+
+`Проверить проект` calls `POST /api/v1/projects/{id}/validate`; refresh and review use
+`GET /projects/{id}/findings`, `GET /findings/{id}` and `PATCH /findings/{id}`.
+The first findings page selects the run; remaining pages explicitly send its `run_id`.
+A review sends `expected_version`, a permitted target status and an optional comment
+(up to 2,000 characters). A 409 refreshes both detail and project findings without
+replaying the decision. Re-run validation after changing extracted values.
+
+Mock validation explicitly replays its synthetic fixture. Uploaded mock PDFs stay
+unprocessed and do not produce findings. Mock review history contains only actions
+taken in the current session; prior snapshots are preserved.
+
+Explicit integration check (creates a synthetic-only project in the local database):
+
+```sh
+NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:validation
+```
+
+This normally requires the Celery worker. If it is unavailable, the optional
+`WEB_VALIDATION_SMOKE_INLINE=true` runs only the jobs created by the check via the
+existing backend `run_job` function and real deterministic runner. It uses the existing
+`backend/.venv`, copies the same fixture bytes under `web/.smoke-storage/`, puts scratch
+files under `web/.smoke/`, and disables Python bytecode writes. It does not edit backend
+files, consume unrelated queued jobs, download models or call an LLM. All validation,
+review and conflict checks still use the real HTTP API. Evidence is written to
+`.smoke/validation-api-smoke.json`.
+
+Validation iteration: 228 unit/contract/render tests passed across 14 files; lint,
+typecheck and production build passed. The real validation smoke passed with inline
+processing; the ordinary worker attempt remained QUEUED without attempts for 45 seconds.
+The production HTTP smoke passed all 12 checks and both contrast themes passed.
+Browser interaction/visual verification was unavailable because computer access to
+Chrome was denied. A concurrent backend validation/review race was reproduced and
+reported in `.orchestrator/codex_reports/` at the repository root.
+
+## BoQ Analyzer smoke
+
+```sh
+NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
+  WEB_BOQ_SMOKE_INLINE=true npm run smoke:boq
+```
+
+This creates a local synthetic project and uploads only the repository's RU grid and
+KZ split-row BoQ fixtures. It checks the real line DTOs against their golden strings,
+renders the returned rows, and verifies cell/page source geometry and parse flags.
+Inline mode runs only these newly created jobs through the existing deterministic
+`PymupdfPipelineRunner`, with byte-identical originals and scratch files under `web/`.
+It does not verify Celery delivery. Omit `WEB_BOQ_SMOKE_INLINE` to wait for the worker.
+No backend files, models or external services are used. Evidence is written to
+`.smoke/boq-api-smoke.json`. This is HTTP/component QA; browser interactions remain
+unverified when Chrome computer access is denied.
+
+## Document job cancellation smoke
+
+```sh
+NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
+  WEB_JOBS_SMOKE_INLINE=true npm run smoke:jobs
+```
+
+Creates a synthetic project and uploads only `public/demo-contract.pdf`. All upload,
+cancel, read, reprocess, conflict and CORS checks use real HTTP on port 8001. The
+explicit inline runner uses the existing backend Python environment and the real
+`PymupdfPipelineRunner` for only these new synthetic job IDs. A local file gate pauses
+the runner before processing so HTTP cancellation can be verified during PROCESSING.
+The check then verifies cooperative cancellation, a fresh completed reprocessing job,
+seven actual extracted fields, newest-first job history, terminal 409 responses and
+byte-identical original download. Input copies, gates and scratch files stay under
+`web/`, and Python bytecode writes are disabled. No models or external services are
+used; backend source files and shared server settings remain unchanged. This does
+not verify Celery delivery or browser interaction. Evidence is saved to
+`.smoke/jobs-api-smoke.json`.
+
+## Authentication/original smoke
+
+```sh
+NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
+  NEXT_PUBLIC_API_TOKEN=synthetic-auth-smoke-token npm run smoke:auth
+```
+
+Use the matching local token if the running server requires one. This check creates a
+synthetic project and uploads only `public/demo-contract.pdf`; it never calls a model
+or waits for worker processing. Real HTTP checks cover upload, byte-identical original,
+research listing and an Authorization CORS preflight. A separate Python process uses
+the existing backend environment and production ASGI app with an in-process synthetic
+token to verify missing/wrong/valid credentials on project, research and PDF routes.
+The shared server configuration and backend files remain unchanged. Evidence is saved
+to `.smoke/auth-api-smoke.json`. These are transport/ASGI checks, not browser interaction
+or a claim that the shared server has authentication enabled.
+
+## Review sessions
+
+Validation links to `/reviews?project=…`. `POST /projects/{id}/reviews` runs to the
+first human pause or report; `GET /reviews/{id}` restores its checkpoint and
+`POST /reviews/{id}/resume` sends one explicit decision with the displayed finding
+ID/version. Bookmark the project/session URL to restore a live session after reload.
+There is no session-list API. Unknown or expired IDs remain errors. A running API
+without these routes shows a restart/update hint and never substitutes mock results.
+
+Corrections select an actually linked field and use its real type/current value;
+structured party/deadline inputs reuse the Analyzer editor. Corrected values stay
+strings, limited to the backend's 500 characters. The client checks the latest
+validation run, finding version and displayed field review sequence immediately
+before correcting. **This preflight is not atomic.** The backend still needs to
+check superseded findings and the field's expected review sequence inside its write
+transaction; the iteration audit reproduced both unsafe cases. Confirmation/dismissal
+use the backend's finding-version check. Every resume error refreshes session and
+project data; decisions are never automatically replayed.
+
+Model suggestions are labelled advisory, with their own real evidence links, and
+never preselect a decision or correction. History includes applied and rejected
+server decisions. Incomplete/truncated reports remain warnings, and the raw server
+report is available as escaped JSON (reasoning tags in model text are removed for
+display; the server snapshot is unchanged). Demo sessions replay only their synthetic
+finding and session actions; no processing, model result or prior review is invented.
+The demo finding has no linked field, so its available actions are confirm/dismiss.
+
+```sh
+NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
+  WEB_REVIEW_SMOKE_INLINE=true npm run smoke:reviews
+```
+
+This creates synthetic contract/BoQ and empty projects, verifies sources, rejected
+stale versions, append-only corrections, checkpoint restoration and final reports.
+Inline processing has the same limitations as the validation smoke: no Celery
+verification, no backend edits, scratch files only under `web/`. The shared server
+must expose the review routes and have no chat model configured for this check.
+
+If the HTTP server is stale, the explicit `WEB_REVIEW_SMOKE_ASGI=true` test-only
+option exercises review requests through the current production FastAPI app in
+fresh Python TestClient processes, using real PostgreSQL checkpoints. Document
+upload/reads still use HTTP on 8001. It asserts that no chat model is configured.
+This is **ASGI/database evidence, not successful HTTP delivery of `/reviews`** and
+is never a frontend fallback. Evidence: `.smoke/review-api-smoke.json`.
+
+The separate `scripts/review-defects.py` is an explicit audit of the synthetic smoke
+project only. It reproduces competing-field-review and superseded-finding correction
+failures through the production ASGI app, writes `.smoke/review-defects.json`, and
+must be updated after the orchestrator fixes the backend. It is not part of `npm test`.

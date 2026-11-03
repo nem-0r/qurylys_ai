@@ -1,0 +1,202 @@
+"use client";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, USE_MOCKS } from "@/lib/api/client";
+import type { ModelSuggestion, PendingReview, ReviewDecision, ReviewSession, SessionDecisionInput } from "@/lib/api/review-types";
+import { publicAnswer } from "@/lib/chat";
+import { citationHref } from "@/lib/chat";
+import { ru } from "@/lib/i18n";
+import { resumeReviewedSession, reviewDecisions, reviewRoutesUnavailable, sessionDecision, type CorrectionSnapshot } from "@/lib/reviews";
+import { ApiProblem } from "./api-problem";
+import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
+import { FieldValueInputs, correctionValue } from "./field-value-inputs";
+import { FindingSummary } from "./finding-card";
+import { useWorkspace } from "./providers";
+import { Button } from "./ui/button";
+
+const text = ru.reviewSession;
+const sessionHref = (project: string, id?: string) => `/reviews?${new URLSearchParams({ project, ...(id ? { session: id } : {}) })}`;
+
+export function ReviewSuggestion({ suggestion }: { suggestion: ModelSuggestion }) {
+  if (suggestion.status !== "ok") return null;
+  return <aside className="review-suggestion" aria-label={text.suggestion}>
+    <h4>{text.suggestion} · {suggestion.model}</h4>
+    <p className="small muted">{text.advisory}</p>
+    <p className="review-answer">{publicAnswer(suggestion.text ?? "")}</p>
+    <div className="finding-sources">{suggestion.citations?.map((citation, i) => {
+      const href = citationHref({ ...citation, kind: "document" });
+      return href ? <Link key={`${citation.ref}-${i}`} href={href} className="text-link">{citation.ref} · {ru.validation.page} {citation.page_no}</Link> : null;
+    })}</div>
+  </aside>;
+}
+
+export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
+  const report = session.report;
+  const publicReport = report ? { ...report, model_assisted_suggestions: report.model_assisted_suggestions.map((suggestion) => ({ ...suggestion, ...(suggestion.text !== undefined ? { text: publicAnswer(suggestion.text) } : {}) })) } : null;
+  return <>
+    <div className="review-session-status" role="status">
+      <h3>{text.statuses[session.status]}</h3>
+      <dl className="review-progress">
+        <div><dt>{text.decisionsMade}</dt><dd>{session.progress.decisions_made}</dd></div>
+        <div><dt>{text.decisionsApplied}</dt><dd>{session.progress.decisions_applied}</dd></div>
+        <div><dt>{text.openCount}</dt><dd>{session.progress.open_in_queue}</dd></div>
+        <div><dt>{text.validation}</dt><dd>{ru.validation.runStatuses[session.progress.validation_status as keyof typeof ru.validation.runStatuses] ?? session.progress.validation_status ?? "—"}</dd></div>
+      </dl>
+    </div>
+    {session.status === "stalled" && <p role="alert" className="error">{text.stalled}</p>}
+    {report && <section className="review-report" aria-label={text.report}>
+      <h3>{text.report}</h3>
+      {(!report.complete || report.validation_status !== "completed" || report.truncated) ? <p role="alert" className="error">{text.incomplete}</p> : <p>{text.completedNote}</p>}
+      {report.truncated && <p>{text.truncated}</p>}
+      <p>{text.remaining}: {report.remaining_open.length}</p>
+      <dl className="review-progress">{Object.entries(report.counts.by_status).map(([status, count]) => <div key={status}><dt>{ru.validation.statuses[status as keyof typeof ru.validation.statuses] ?? status}</dt><dd>{count}</dd></div>)}</dl>
+      {report.model_assisted_suggestions.map((suggestion) => <ReviewSuggestion key={suggestion.subject_key} suggestion={suggestion} />)}
+      <details><summary>{text.fullReport}</summary><pre>{JSON.stringify(publicReport, null, 2)}</pre></details>
+    </section>}
+    <details className="finding-history" open={session.history.length > 0}>
+      <summary>{text.history} ({session.history.length})</summary>
+      {!session.history.length ? <p>{text.noHistory}</p> : <ol>{session.history.map((entry) => <li key={entry.seq}>
+        <strong>{text.decisions[entry.decision]} · {text.outcomes[entry.outcome]}</strong>
+        <div className="small muted">{new Date(entry.decided_at).toLocaleString("ru-RU")} · {entry.actor} · <code>{entry.rule_id}</code></div>
+        {entry.comment && <p>{entry.comment}</p>}
+        {entry.corrected_value !== null && <p className="field-raw">{entry.corrected_value}</p>}
+        {entry.problem && <p className="error">{entry.problem.detail}</p>}
+      </li>)}</ol>}
+    </details>
+  </>;
+}
+
+function ReviewDecisionForm({ pending, projectId, busy, submit }: { pending: PendingReview; projectId: string; busy: boolean; submit: (input: SessionDecisionInput, snapshot?: CorrectionSnapshot) => void }) {
+  const options = reviewDecisions(pending);
+  const [decision, setDecision] = useState<ReviewDecision>(options[0]);
+  const [fieldId, setFieldId] = useState(pending.finding.field_ids[0] ?? "");
+  const [error, setError] = useState<Error>();
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { heading.current?.focus(); }, []);
+  const fields = useQuery({
+    queryKey: ["review-fields", projectId, pending.finding.id, pending.finding.version],
+    queryFn: async () => {
+      const documents = await api.documents(projectId);
+      const groups = await Promise.all(documents.map(async (d) => (await api.fields(d.id)).map((field) => ({ ...field, documentId: d.id }))));
+      return groups.flat().filter((f) => pending.finding.field_ids.includes(f.id));
+    },
+    enabled: decision === "correct", staleTime: 0,
+  });
+  const field = fields.data?.find((f) => f.id === fieldId);
+  return <section className="review-pending" aria-label={text.pending}>
+    <h3 ref={heading} tabIndex={-1}>{text.pending}</h3>
+    <FindingSummary finding={{ ...pending.finding, evidence: pending.evidence, affected_field_ids: pending.finding.field_ids }} />
+    {pending.model_suggestion && <ReviewSuggestion suggestion={pending.model_suggestion} />}
+    {!pending.finding.field_ids.length && <p className="small muted">{text.noCorrection}</p>}
+    <form className="form-stack" onSubmit={(event) => {
+      event.preventDefault();
+      if (busy || (decision === "correct" && (!field || fields.isFetching || fields.isError))) return;
+      const data = new FormData(event.currentTarget);
+      try {
+        const input = sessionDecision(pending, decision, String(data.get("comment") ?? ""), decision === "correct" ? { fieldId, value: correctionValue(data) } : undefined);
+        setError(undefined);
+        submit(input, decision === "correct" && field ? { documentId: field.documentId, reviewSeq: field.review_seq } : undefined);
+      } catch (error) { setError(error instanceof Error ? error : new Error(String(error))); }
+    }}>
+      <fieldset disabled={busy}>
+        <label>{text.decision}<select value={decision ?? ""} onChange={(event) => { setDecision(event.target.value as ReviewDecision); setError(undefined); }}>
+          {options.map((option) => <option key={option} value={option}>{text.decisions[option]}</option>)}
+        </select></label>
+        {decision === "correct" && <>
+          <label>{text.field}<select value={fieldId} onChange={(event) => { setFieldId(event.target.value); setError(undefined); }}>
+            {pending.finding.field_ids.map((id) => {
+              const candidate = fields.data?.find((f) => f.id === id);
+              return <option key={id} value={id}>{candidate ? (ru.fields[candidate.field_name as keyof typeof ru.fields] ?? candidate.field_name) : id}</option>;
+            })}
+          </select></label>
+          {fields.isPending ? <Loading /> : fields.isError ? <ErrorState error={fields.error} retry={fields.refetch} /> : field ? <FieldValueInputs key={`${field.id}:${field.review_seq}`} type={field.value_type} value={field.current_value} /> : <p role="alert" className="error">{text.invalidCorrection}</p>}
+          <p className="small muted">{text.correctionNote}</p>
+        </>}
+        <label>{text.comment}<textarea name="comment" maxLength={2000} rows={3} /></label>
+        <ApiProblem error={error ?? null} />
+        <Button type="submit" disabled={!options.length || (decision === "correct" && (!field || fields.isFetching || fields.isError))}>{busy ? text.saving : text.save}</Button>
+      </fieldset>
+    </form>
+  </section>;
+}
+
+function SessionController({ projectId, sessionId }: { projectId: string; sessionId: string }) {
+  const router = useRouter();
+  const client = useQueryClient();
+  const [restore, setRestore] = useState("");
+  const queryKey = ["review-session", projectId, sessionId];
+  const query = useQuery({
+    queryKey, queryFn: () => api.reviewSession(sessionId), enabled: !!sessionId,
+    staleTime: 0, refetchOnWindowFocus: false, retry: false,
+  });
+  const invalidateProject = async () => {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ["findings", projectId] }),
+      client.invalidateQueries({ queryKey: ["fields"] }),
+      client.invalidateQueries({ queryKey: ["finding"] }),
+      client.invalidateQueries({ queryKey: ["review-fields", projectId] }),
+    ]);
+  };
+  const start = useMutation({
+    mutationFn: () => api.startReview(projectId), retry: false,
+    onSuccess: async (session) => {
+      client.setQueryData(["review-session", projectId, session.session_id], session);
+      router.push(sessionHref(projectId, session.session_id));
+      await invalidateProject();
+    },
+    onError: invalidateProject,
+  });
+  const resume = useMutation({
+    mutationFn: ({ input, snapshot }: { input: SessionDecisionInput; snapshot?: CorrectionSnapshot }) => resumeReviewedSession(projectId, sessionId, input, snapshot), retry: false,
+    onSuccess: async (session) => { client.setQueryData(queryKey, session); await invalidateProject(); },
+    // A resume can advance the graph even when it returns 409/422 or loses its response.
+    // Always inspect checkpoint/history before allowing another manual decision.
+    onError: async () => { await query.refetch(); await invalidateProject(); },
+  });
+  const wrongProject = query.data && query.data.project_id !== projectId;
+  const active = query.data?.status === "awaiting_review" && !wrongProject;
+  const busy = start.isPending || resume.isPending || query.isFetching;
+  return <section className="panel review-session" aria-label={text.title}>
+    <h2>{text.title}</h2><p>{text.description}</p><p className="small muted">{USE_MOCKS ? text.mockNote : text.startNote}</p>
+    <div className="validation-actions">
+      <Button onClick={() => start.mutate()} disabled={busy || !!active || (!!sessionId && (!query.data || query.isError))}>{start.isPending ? text.starting : text.start}</Button>
+      {sessionId && <Button variant="outline" disabled={busy} onClick={() => query.refetch()}>{text.refresh}</Button>}
+      {sessionId && <Link className="text-link" href={sessionHref(projectId, sessionId)}>{text.permalink}</Link>}
+      {sessionId && <Link className="text-link" href={sessionHref(projectId)}>{text.clear}</Link>}
+    </div>
+    {!sessionId && <form className="review-restore" onSubmit={(event) => { event.preventDefault(); if (restore.trim()) router.push(sessionHref(projectId, restore.trim())); }}>
+      <label>{text.sessionId}<input value={restore} onChange={(event) => setRestore(event.target.value)} required maxLength={120} /></label>
+      <Button variant="outline" type="submit" disabled={busy || !restore.trim()}>{text.open}</Button>
+    </form>}
+    <ApiProblem error={start.error} />
+    {(reviewRoutesUnavailable(start.error) || reviewRoutesUnavailable(query.error)) && <p className="error" role="alert">{text.unavailable}</p>}
+    {sessionId && (query.isPending ? <Loading /> : query.isError ? <ErrorState error={query.error} retry={query.refetch} /> : wrongProject ? <p role="alert" className="error">{text.wrongProject}</p> : query.data && <>
+      <p className="small muted">{text.sessionId}: <code>{query.data.session_id}</code></p>
+      <ReviewSessionSummary session={query.data} />
+      <ApiProblem error={resume.error} />
+      {resume.error && <p role="alert">{text.reloadError}</p>}
+      {query.data.pending && query.data.status === "awaiting_review" && <ReviewDecisionForm
+        key={`${query.data.pending.finding.id}:${query.data.pending.finding.version}:${query.data.history.length}`}
+        pending={query.data.pending} projectId={projectId} busy={busy} submit={(input, snapshot) => resume.mutate({ input, snapshot })}
+      />}
+    </>)}
+  </section>;
+}
+
+export function ReviewSessionsPage() {
+  const workspace = useWorkspace();
+  const params = useSearchParams();
+  const router = useRouter();
+  const projectId = params.get("project") ?? workspace.projectId;
+  const sessionId = params.get("session") ?? "";
+  const project = workspace.projects.find((p) => p.id === projectId);
+  const selectProject = workspace.setProjectId;
+  useEffect(() => { if (project) selectProject(project.id); }, [project, selectProject]);
+  return <>
+    <PageHeading title={text.title} description={text.description} action={workspace.projects.length ? <label className="inline-label">{ru.common.project}<select value={projectId} onChange={(event) => { workspace.setProjectId(event.target.value); router.push(sessionHref(event.target.value)); }}>{workspace.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label> : undefined} />
+    <p><Link className="text-link" href="/validation">{ru.validation.title}</Link>{project ? ` · ${project.name}` : ""}</p>
+    {workspace.isPending ? <Loading /> : workspace.isError ? <ErrorState retry={workspace.refetch} /> : !project ? <Empty title={ru.common.noProject} /> : <SessionController key={`${projectId}:${sessionId}`} projectId={projectId} sessionId={sessionId} />}
+  </>;
+}

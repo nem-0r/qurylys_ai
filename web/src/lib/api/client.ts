@@ -1,8 +1,13 @@
 import type {
+  BoqLinesResponse,
   DocumentPage,
   DocumentRecord,
   ExtractedField,
   Finding,
+  FindingPatch,
+  FindingsOptions,
+  FindingsPage,
+  ValidationRun,
   Job,
   Project,
   ProjectCreate,
@@ -13,6 +18,7 @@ import type {
   UploadResponse,
 } from "./types";
 import type { ChatAnswer, ChatRequest, ToolTraceEntry } from "./chat-types";
+import type { ReviewSession, SessionDecisionInput } from "./review-types";
 export const USE_MOCKS = process.env.NEXT_PUBLIC_USE_MOCKS === "true";
 export const API_URL = (
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001"
@@ -53,17 +59,25 @@ export async function parseProblem(response: Response): Promise<ApiError> {
       typeof body?.title === "string" ? body.title : `API ${response.status}`,
   });
 }
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/** Every live API transport (including binary originals) shares authentication. */
+export async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  if (!(init?.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const token = process.env.NEXT_PUBLIC_API_TOKEN;
+  if (token) headers.set("Authorization", `Bearer ${token}`);
   const response = await fetch(`${API_URL}/api/v1${path}`, {
     ...init,
-    headers: {
-      ...(init?.body instanceof FormData
-        ? {}
-        : { "Content-Type": "application/json" }),
-      ...init?.headers,
-    },
+    headers,
+    // Never forward the token through an unexpected redirect.
+    redirect: "error",
   });
   if (!response.ok) throw await parseProblem(response);
+  return response;
+}
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await apiFetch(path, init);
   return response.json() as Promise<T>;
 }
 async function collection<T>(path: string): Promise<T[]> {
@@ -119,12 +133,20 @@ export const api = {
     USE_MOCKS
       ? (await mocks()).fields(id)
       : (await request<FieldsResponse>(`/documents/${key(id)}/fields`)).fields,
+  boqLines: async (id: string): Promise<BoqLinesResponse> =>
+    USE_MOCKS
+      ? (await mocks()).boqLines(id)
+      : request(`/documents/${key(id)}/boq-lines`),
   jobs: async (id: string): Promise<Job[]> =>
     USE_MOCKS
       ? (await mocks()).jobs(id)
       : request(`/documents/${key(id)}/jobs`),
   job: async (id: string): Promise<Job> =>
     USE_MOCKS ? (await mocks()).job(id) : request(`/jobs/${key(id)}`),
+  cancelJob: async (id: string): Promise<Job> =>
+    USE_MOCKS
+      ? (await mocks()).cancelJob(id)
+      : request(`/jobs/${key(id)}/cancel`, { method: "POST" }),
   reprocess: async (id: string): Promise<Job> =>
     USE_MOCKS
       ? (await mocks()).reprocess(id)
@@ -133,10 +155,14 @@ export const api = {
           body: JSON.stringify({ methods: ["rule"] }),
           headers: { "Idempotency-Key": crypto.randomUUID() },
         }),
-  file: (document: DocumentRecord) =>
-    USE_MOCKS
-      ? (document.file_url ?? "")
-      : `${API_URL}/api/v1/documents/${key(document.id)}/file`,
+  original: async (document: Pick<DocumentRecord, "id" | "file_url">, signal?: AbortSignal): Promise<Blob> => {
+    // Mock originals are local fixture/object URLs; never attach API credentials.
+    const response = USE_MOCKS
+      ? await fetch(document.file_url ?? "", { signal, redirect: "error" })
+      : await apiFetch(`/documents/${key(document.id)}/file`, { signal });
+    if (!response.ok) throw await parseProblem(response);
+    return response.blob();
+  },
   review: async (
     documentId: string,
     fieldId: string,
@@ -155,10 +181,51 @@ export const api = {
           { method: "POST", body: JSON.stringify(input) },
         );
   },
-  findings: async (id: string): Promise<Finding[]> =>
+  validate: async (id: string): Promise<ValidationRun> =>
     USE_MOCKS
-      ? (await mocks()).findings(id)
-      : request(`/projects/${key(id)}/findings`),
+      ? (await mocks()).validate(id)
+      : request(`/projects/${key(id)}/validate`, { method: "POST" }),
+  findingsPage: async (id: string, options: FindingsOptions = {}): Promise<FindingsPage> => {
+    if (USE_MOCKS) return (await mocks()).findingsPage(id, options);
+    const params = new URLSearchParams({ limit: "50" });
+    if (options.cursor) params.set("cursor", options.cursor);
+    if (options.run_id) params.set("run_id", options.run_id);
+    return request(`/projects/${key(id)}/findings?${params}`);
+  },
+  findings: async (id: string): Promise<FindingsPage> => {
+    const first = await api.findingsPage(id);
+    const items = [...first.items];
+    let cursor = first.next_cursor;
+    // Pin every page to the first run: a concurrent validation must not mix snapshots.
+    const seen = new Set<string>();
+    while (cursor) {
+      if (!first.run || seen.has(cursor)) throw new Error("Invalid findings pagination");
+      seen.add(cursor);
+      const page = await api.findingsPage(id, { cursor, run_id: first.run.id });
+      if (page.run?.id !== first.run.id) throw new Error("Validation run changed during pagination");
+      items.push(...page.items);
+      cursor = page.next_cursor;
+    }
+    return { ...first, items, next_cursor: null };
+  },
+  finding: async (id: string): Promise<Finding> =>
+    USE_MOCKS ? (await mocks()).finding(id) : request(`/findings/${key(id)}`),
+  updateFinding: async (id: string, input: FindingPatch): Promise<Finding> =>
+    USE_MOCKS
+      ? (await mocks()).updateFinding(id, input)
+      : request(`/findings/${key(id)}`, { method: "PATCH", body: JSON.stringify(input) }),
+  startReview: async (projectId: string): Promise<ReviewSession> =>
+    USE_MOCKS
+      ? (await import("./mocks/reviews")).reviewMock.start(projectId)
+      : request(`/projects/${key(projectId)}/reviews`, { method: "POST" }),
+  reviewSession: async (id: string): Promise<ReviewSession> =>
+    USE_MOCKS
+      ? (await import("./mocks/reviews")).reviewMock.get(id)
+      : request(`/reviews/${key(id)}`),
+  resumeReview: async (id: string, input: SessionDecisionInput): Promise<ReviewSession> =>
+    USE_MOCKS
+      ? (await import("./mocks/reviews")).reviewMock.resume(id, input)
+      : request(`/reviews/${key(id)}/resume`, { method: "POST", body: JSON.stringify(input) }),
   chat: async (id: string, input: ChatRequest): Promise<ChatAnswer> =>
     USE_MOCKS
       ? (await mocks()).chat(id, input)

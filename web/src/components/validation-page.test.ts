@@ -1,0 +1,83 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { Finding, FindingsPage } from "@/lib/api/types";
+import { FINDING_CATEGORIES } from "@/lib/api/types";
+import { findingSources, findingTransitions } from "@/lib/validation";
+import { FindingSummary, FindingHistory } from "./finding-card";
+import { ValidationResults } from "./validation-page";
+
+const finding: Finding = {
+  id: "f", project_id: "p", document_id: "contract", validation_run_id: "run", category: "arithmetic_mismatch",
+  severity: "error", rule_id: "boq.line_arithmetic.v1", subject_key: "s", provenance: "Decimal",
+  explanation: "Арифметическое расхождение <script>", expected: "9007199254740993.01", actual: "0.00", details: {},
+  affected_fields: ["quantity", "line_total"], affected_lines: [2, 3], affected_field_ids: ["actual-uuid"], affected_boq_line_ids: ["row-uuid"],
+  evidence: [
+    { document_id: "contract/a", page_no: 2, bbox: [10, 20, 100, 40], label: "total", text: "x", page_width: 600, page_height: 800 },
+    { document_id: "boq", page_no: 3, bbox: [20, 30, 100, 50], label: "row", text: "x", page_width: 600, page_height: 800 },
+  ], status: "open", version: 1, previous_finding_id: null, created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", events: [],
+};
+const page: FindingsPage = { items: [], next_cursor: null, counts: { total: 0, by_category: {}, by_severity: {}, by_status: {} }, run: { id: "run", project_id: "p", status: "completed", rules_version: "v1", counts: null, error: null, created_at: finding.created_at, finished_at: finding.created_at } };
+
+describe("validation presentation", () => {
+  it("renders backend severity, field names, row numbers and exact decimals, escaping document text", () => {
+    const html = renderToStaticMarkup(createElement(FindingSummary, { finding }));
+    expect(html).toContain("Ошибка");
+    expect(html).toContain("Количество, Стоимость позиции");
+    expect(html).toContain("2, 3");
+    expect(html).toContain("9\u00a0007\u00a0199\u00a0254\u00a0740\u00a0993,01");
+    expect(html).toContain("0,00");
+    expect(html).toContain("boq.line_arithmetic.v1");
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("actual-uuid");
+  });
+  it("links every document source with its own page/bbox, deduplicating identical locations", () => {
+    const sources = findingSources({ ...finding, evidence: [...finding.evidence, finding.evidence[0]] });
+    expect(sources).toHaveLength(2);
+    const params = sources.map((s) => new URL(s.href, "http://localhost").searchParams);
+    expect(params.map((p) => p.get("document"))).toEqual(["contract/a", "boq"]);
+    expect(params.map((p) => p.get("page"))).toEqual(["2", "3"]);
+    expect(params[1].get("bbox")).toBe("20,30,100,50");
+  });
+  it("uses actual field IDs only for fallback links and permits project-level findings without sources", () => {
+    expect(findingSources({ ...finding, evidence: [] })[0].href).toBe("/analyzer?document=contract&field=actual-uuid");
+    expect(findingSources({ ...finding, evidence: [], document_id: null })).toEqual([]);
+  });
+  it("does not put malformed coordinates in evidence links", () => {
+    const sources = findingSources({ ...finding, evidence: [{ ...finding.evidence[0], bbox: [0, 0, NaN, 4] }] });
+    expect(sources[0].href).toContain("page=2");
+    expect(sources[0].href).not.toContain("bbox");
+  });
+  it("distinguishes never-run, failed and successful empty results", () => {
+    const none = renderToStaticMarkup(createElement(ValidationResults, { data: { ...page, run: null } }));
+    const failed = renderToStaticMarkup(createElement(ValidationResults, { data: { ...page, run: { ...page.run!, status: "failed", error: "rule group failed" } } }));
+    const completed = renderToStaticMarkup(createElement(ValidationResults, { data: page }));
+    expect(none).toContain("ещё не запускалась");
+    expect(none).not.toContain("замечаний нет");
+    expect(failed).toContain("rule group failed");
+    expect(failed).toContain("Проверка не завершена");
+    expect(failed).not.toContain("По выполненным правилам замечаний нет");
+    expect(completed).toContain("По выполненным правилам замечаний нет");
+  });
+  it("shows all five API categories and preserves unknown categories", () => {
+    const items = [...FINDING_CATEGORIES, "new_category"].map((category, i) => ({ ...finding, id: String(i), category, explanation: `case-${i}` }));
+    const html = renderToStaticMarkup(createElement(ValidationResults, { data: { ...page, items } }));
+    items.forEach((f) => expect(html).toContain(f.explanation));
+    expect(html).toContain("new_category");
+  });
+  it("renders append-only history as escaped text", () => {
+    const html = renderToStaticMarkup(createElement(FindingHistory, { finding: { ...finding, events: [{ seq: 1, event_type: "status_changed", from_status: "open", to_status: "dismissed", actor: "local", comment: "<script>Комментарий</script>", created_at: finding.created_at }] } }));
+    expect(html).toContain("Не рассмотрено → Отклонено");
+    expect(html).toContain("local");
+    expect(html).toContain("Комментарий");
+    expect(html).not.toContain("<script>");
+  });
+  it("only offers supported transitions, keeping system resolution read-only", () => {
+    expect(findingTransitions.open).toEqual(["confirmed", "dismissed"]);
+    expect(findingTransitions.resolved_by_correction).toEqual(["open"]);
+    Object.entries(findingTransitions).forEach(([status, targets]) => {
+      expect(targets).not.toContain(status);
+      expect(targets).not.toContain("resolved_by_correction");
+    });
+  });
+});

@@ -867,7 +867,25 @@ summary {
 }
 .analyzer-document-bar > div {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+}
+.job-progress {
+  overflow-wrap: anywhere;
+}
+.job-progress-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.job-progress > p:empty {
+  margin: 0;
+}
+.analyzer-document-bar + .job-progress {
+  padding: 12px 16px;
+  border-inline: 1px solid var(--border);
+  background: var(--surface);
 }
 .analyzer-split {
   display: grid;
@@ -965,6 +983,49 @@ summary {
   box-shadow: inset 3px 0 var(--primary);
   background: var(--accent);
 }
+.boq-description, .boq-code {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+}
+.boq-values {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.boq-values dt, .boq-raw dt {
+  color: var(--muted);
+  font-size: 11px;
+}
+.boq-values dd, .boq-raw dd {
+  margin: 3px 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.boq-hint, .boq-run {
+  padding: 12px 20px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.boq-run { padding-bottom: 12px; }
+.boq-flags {
+  margin-top: 14px;
+  padding: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  font-size: 12px;
+}
+.boq-flags ul { padding-left: 18px; }
+.boq-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 12px;
+}
+.boq-sources .button { white-space: normal; text-align: left; }
+.boq-raw { margin-top: 12px; font-size: 12px; }
+.boq-raw summary { cursor: pointer; }
+.boq-raw dl { display: grid; gap: 10px; margin-top: 12px; }
 .field-heading {
   display: flex;
   justify-content: space-between;
@@ -1075,7 +1136,8 @@ summary {
 }
 .finding dl {
   display: flex;
-  gap: 48px;
+  flex-wrap: wrap;
+  gap: 20px 32px;
   margin: 20px 0;
 }
 dt {
@@ -1921,4 +1983,125 @@ a.citation-chip {
 }
 .chat-usage dd {
   overflow-wrap: anywhere;
+}
+
+.validation-actions, .finding-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 20px 0;
+}
+.validation-run {
+  padding: 24px;
+  margin-bottom: 20px;
+}
+.validation-run dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px 32px;
+  margin: 20px 0;
+}
+.finding-review, .finding-review label {
+  display: grid;
+  gap: 8px;
+}
+.finding-review {
+  gap: 16px;
+  margin-top: 20px;
+}
+.finding-review select, .finding-review textarea {
+  width: 100%;
+}
+.finding-history {
+  margin-top: 24px;
+}
+.finding-history summary {
+  cursor: pointer;
+}
+.finding-history ol {
+  display: grid;
+  gap: 16px;
+  padding-left: 20px;
+  margin-top: 16px;
+}
+.finding-history p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.review-session {
+  padding: 24px;
+  min-width: 0;
+}
+.review-session > p, .review-report > p {
+  margin-top: 12px;
+}
+.review-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px 32px;
+  margin: 20px 0;
+}
+.review-progress dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.review-progress dd {
+  margin: 4px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.review-restore {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  margin-top: 20px;
+}
+.review-restore label {
+  display: grid;
+  gap: 8px;
+}
+.review-pending, .review-report {
+  margin-top: 24px;
+  border-top: 1px solid var(--border);
+  padding-top: 24px;
+  min-width: 0;
+}
+.review-pending > h3, .review-pending .form-stack {
+  margin-bottom: 16px;
+}
+.review-pending .form-stack {
+  margin-top: 24px;
+  max-width: 640px;
+}
+.review-pending fieldset {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+}
+.review-suggestion {
+  margin-top: 20px;
+  padding: 16px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.review-answer, .review-session code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.review-report pre {
+  max-height: 420px;
+  overflow: auto;
+  padding: 16px;
+  margin-top: 12px;
+  background: var(--surface-subtle);
+  border-radius: 6px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.review-report summary {
+  cursor: pointer;
+  margin-top: 16px;
 }

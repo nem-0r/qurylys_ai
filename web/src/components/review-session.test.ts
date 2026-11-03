@@ -1,0 +1,45 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import type { ReviewSession } from "@/lib/api/review-types";
+import { ReviewSessionSummary, ReviewSuggestion } from "./review-session";
+
+const base: ReviewSession = {
+  session_id: "s", project_id: "p", status: "awaiting_review", pending: null, report: null, history: [],
+  progress: { iteration: 1, decisions_made: 0, decisions_applied: 0, open_in_queue: 2, validation_status: "completed" },
+};
+const report = { session_id: "s", project_id: "p", generated_at: "2026-01-01", validation_run_id: "v", validation_status: "completed", complete: true, truncated: false, counts: { total: 2, by_status: { confirmed: 1, open: 1 }, by_category: {} }, decision_counts: {}, decisions: [], remaining_open: [{ id: "f", subject_key: "k", rule_id: "r", category: "missing", severity: "info" }], model_assisted_suggestions: [], notes: [] };
+const render = (session: ReviewSession) => renderToStaticMarkup(createElement(ReviewSessionSummary, { session }));
+describe("review session presentation", () => {
+  it("distinguishes waiting, stalled and completed reports without a clean-project claim", () => {
+    expect(render(base)).toContain("Ожидает решения");
+    expect(render(base)).toContain("Решений пока нет");
+    expect(render({ ...base, status: "stalled" })).toContain("Продолжение такой сессии через API недоступно");
+    const html = render({ ...base, status: "completed", report });
+    expect(html).toContain("Подтверждённые замечания"); expect(html).toContain("Открытых замечаний в отчёте: 1");
+    expect(html).not.toContain("замечаний нет");
+  });
+  it.each([{ complete: false }, { truncated: true }, { validation_status: "failed" }])("shows incomplete results for %o", (change) => {
+    const html = render({ ...base, status: "completed", report: { ...report, ...change } });
+    expect(html).toContain("Проверка неполная");
+    expect(html).not.toContain("Обход очереди завершён");
+  });
+  it("renders applied/rejected history and original correction strings as escaped text", () => {
+    const html = render({ ...base, history: [{ seq: 1, finding_id: "f", subject_key: "k", rule_id: "r", category: "missing", decision: "correct", actor: "local", decided_at: "2026-01-01T00:00:00Z", comment: "<script>note</script>", corrected_value: "9007199254740993.02", outcome: "rejected", problem: { status: 409, slug: "conflict", detail: "Changed" }, model_suggestion_shown: false }] });
+    expect(html).toContain("Отклонено сервером"); expect(html).toContain("9007199254740993.02");
+    expect(html).toContain("Changed"); expect(html).not.toContain("<script>");
+  });
+  it("labels advisory model text, strips reasoning, escapes content and links actual evidence", () => {
+    const html = renderToStaticMarkup(createElement(ReviewSuggestion, { suggestion: { label: "model_assisted", applied: false, status: "ok", model: "test", text: "<think>hidden</think>Check <script> [E1]", citations: [{ ref: "E1", document_id: "doc/a", page_no: 2, bbox: [10, 20, 30, 40], label: null, text: null, page_width: 600, page_height: 800 }] } }));
+    expect(html).toContain("автоматически не применяется"); expect(html).not.toContain("hidden");
+    expect(html).not.toContain("<script>"); expect(html).toContain("document=doc%2Fa");
+    expect(html).toContain("page=2"); expect(html).toContain("bbox=10%2C20%2C30%2C40");
+  });
+  it("also removes reasoning tags from the report JSON display without mutating the server snapshot", () => {
+    const suggestion = { subject_key: "s", label: "model_assisted" as const, status: "ok", model: "test", applied: false as const, text: "<think>private-reasoning</think>Public suggestion" };
+    const html = render({ ...base, status: "completed", report: { ...report, model_assisted_suggestions: [suggestion] } });
+    expect(html).not.toContain("private-reasoning");
+    expect(html).toContain("Public suggestion");
+    expect(suggestion.text).toContain("private-reasoning");
+  });
+});

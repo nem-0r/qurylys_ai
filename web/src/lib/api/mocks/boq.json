@@ -1,0 +1,661 @@
+{
+  "data": {
+    "extraction_run_id": "demo-boq-run",
+    "lines": [
+      {
+        "id": "demo-boq-line-0",
+        "row_index": 0,
+        "row_kind": "section",
+        "page_no": 1,
+        "item_code": null,
+        "description": "1-бөлім. Жер және іргетас жұмыстары",
+        "unit_raw": null,
+        "unit_normalized": null,
+        "quantity": null,
+        "unit_price": null,
+        "line_total": null,
+        "quantity_raw": null,
+        "unit_price_raw": null,
+        "line_total_raw": null,
+        "section": null,
+        "method": "rule",
+        "table_mode": "ruled",
+        "parse_flags": [],
+        "row_bbox": [
+          40,
+          174,
+          556,
+          194
+        ],
+        "cells": {
+          "code": {
+            "text": "",
+            "bbox": [
+              40,
+              174,
+              68,
+              194
+            ],
+            "page_no": 1
+          },
+          "unit": {
+            "text": "",
+            "bbox": null,
+            "page_no": 1
+          },
+          "quantity": {
+            "text": "",
+            "bbox": null,
+            "page_no": 1
+          },
+          "line_total": {
+            "text": "",
+            "bbox": null,
+            "page_no": 1
+          },
+          "unit_price": {
+            "text": "",
+            "bbox": null,
+            "page_no": 1
+          },
+          "description": {
+            "text": "1-бөлім. Жер және іргетас жұмыстары",
+            "bbox": [
+              68,
+              174,
+              556,
+              194
+            ],
+            "page_no": 1
+          }
+        },
+        "page_width": 595,
+        "page_height": 842
+      },
+      {
+        "id": "demo-boq-line-1",
+        "row_index": 1,
+        "row_kind": "item",
+        "page_no": 1,
+        "item_code": "1",
+        "description": "Топырақты экскаватормен қазу",
+        "unit_raw": "м3",
+        "unit_normalized": "м3",
+        "quantity": "800.00",
+        "unit_price": "500.00",
+        "line_total": "400000.00",
+        "quantity_raw": "800",
+        "unit_price_raw": "500,00",
+        "line_total_raw": "400 000,00",
+        "section": "1-бөлім. Жер және іргетас жұмыстары",
+        "method": "rule",
+        "table_mode": "ruled",
+        "parse_flags": [],
+        "row_bbox": [
+          40,
+          194,
+          556,
+          214
+        ],
+        "cells": {
+          "code": {
+            "text": "1",
+            "bbox": [
+              40,
+              194,
+              68,
+              214
+            ],
+            "page_no": 1
+          },
+          "unit": {
+            "text": "м3",
+            "bbox": [
+              263,
+              194,
+              333,
+              214
+            ],
+            "page_no": 1
+          },
+          "quantity": {
+            "text": "800",
+            "bbox": [
+              333,
+              194,
+              388,
+              214
+            ],
+            "page_no": 1
+          },
+          "line_total": {
+            "text": "400 000,00",
+            "bbox": [
+              466,
+              194,
+              556,
+              214
+            ],
+            "page_no": 1
+          },
+          "unit_price": {
+            "text": "500,00",
+            "bbox": [
+              388,
+              194,
+              466,
+              214
+            ],
+            "page_no": 1
+          },
+          "description": {
+            "text": "Топырақты экскаватормен қазу",
+            "bbox": [
+              68,
+              194,
+              263,
+              214
+            ],
+            "page_no": 1
+          }
+        },
+        "page_width": 595,
+        "page_height": 842
+      },
+      {
+        "id": "demo-boq-line-2",
+        "row_index": 2,
+        "row_kind": "item",
+        "page_no": 1,
+        "item_code": "2",
+        "description": "Бетон дайындығын орнату және тығыздау",
+        "unit_raw": "текше метр",
+        "unit_normalized": "м3",
+        "quantity": "60.00",
+        "unit_price": "12500.00",
+        "line_total": "750000.00",
+        "quantity_raw": "60",
+        "unit_price_raw": "12 500,00",
+        "line_total_raw": "750 000,00",
+        "section": "1-бөлім. Жер және іргетас жұмыстары",
+        "method": "rule",
+        "table_mode": "ruled",
+        "parse_flags": [
+          "continuation_merged"
+        ],
+        "row_bbox": [
+          40,
+          214,
+          556,
+          254
+        ],
+        "cells": {
+          "code": {
+            "text": "2",
+            "bbox": [
+              40,
+              214,
+              68,
+              254
+            ],
+            "page_no": 1
+          },
+          "unit": {
+            "text": "текше метр",
+            "bbox": [
+              263,
+              214,
+              333,
+              254
+            ],
+            "page_no": 1
+          },
+          "quantity": {
+            "text": "60",
+            "bbox": [
+              333,
+              214,
+              388,
+              254
+            ],
+            "page_no": 1
+          },
+          "line_total": {
+            "text": "750 000,00",
+            "bbox": [
+              466,
+              214,
+              556,
+              254
+            ],
+            "page_no": 1
+          },
+          "unit_price": {
+            "text": "12 500,00",
+            "bbox": [
+              388,
+              214,
+              466,
+              254
+            ],
+            "page_no": 1
+          },
+          "description": {
+            "text": "Бетон дайындығын орнату және",
+            "bbox": [
+              68,
+              214,
+              263,
+              254
+            ],
+            "page_no": 1
+          }
+        },
+        "page_width": 595,
+        "page_height": 842
+      },
+      {
+        "id": "demo-boq-line-3",
+        "row_index": 3,
+        "row_kind": "item",
+        "page_no": 1,
+        "item_code": "3",
+        "description": "Арматураны орнату",
+        "unit_raw": "т",
+        "unit_normalized": "т",
+        "quantity": "4.00",
+        "unit_price": "150000.00",
+        "line_total": "600000.00",
+        "quantity_raw": "4",
+        "unit_price_raw": "150 000,00",
+        "line_total_raw": "600 000,00",
+        "section": "1-бөлім. Жер және іргетас жұмыстары",
+        "method": "rule",
+        "table_mode": "ruled",
+        "parse_flags": [
+          "values_on_next_row"
+        ],
+        "row_bbox": [
+          40,
+          254,
+          556,
+          294
+        ],
+        "cells": {
+          "code": {
+            "text": "3",
+            "bbox": [
+              40,
+              254,
+              68,
+              294
+            ],
+            "page_no": 1
+          },
+          "unit": {
+            "text": "т",
+            "bbox": [
+              263,
+              254,
+              333,
+              294
+            ],
+            "page_no": 1
+          },
+          "quantity": {
+            "text": "4",
+            "bbox": [
+              333,
+              254,
+              388,
+              294
+            ],
+            "page_no": 1
+          },
+          "line_total": {
+            "text": "600 000,00",
+            "bbox": [
+              466,
+              254,
+              556,
+              294
+            ],
+            "page_no": 1
+          },
+          "unit_price": {
+            "text": "150 000,00",
+            "bbox": [
+              388,
+              254,
+              466,
+              294
+            ],
+            "page_no": 1
+          },
+          "description": {
+            "text": "Арматураны орнату",
+            "bbox": [
+              68,
+              254,
+              263,
+              294
+            ],
+            "page_no": 1
+          }
+        },
+        "page_width": 595,
+        "page_height": 842
+      },
+      {
+        "id": "demo-boq-line-4",
+        "row_index": 4,
+        "row_kind": "item",
+        "page_no": 1,
+        "item_code": "4",
+        "description": "Гидрооқшаулау",
+        "unit_raw": "м2",
+        "unit_normalized": "м2",
+        "quantity": "500.00",
+        "unit_price": "500.00",
+        "line_total": "250000.00",
+        "quantity_raw": "500",
+        "unit_price_raw": "500,00",
+        "line_total_raw": "250 000,00",
+        "section": "1-бөлім. Жер және іргетас жұмыстары",
+        "method": "rule",
+        "table_mode": "ruled",
+        "parse_flags": [],
+        "row_bbox": [
+          40,
+          294,
+          556,
+          314
+        ],
+        "cells": {
+          "code": {
+            "text": "4",
+            "bbox": [
+              40,
+              294,
+              68,
+              314
+            ],
+            "page_no": 1
+          },
+          "unit": {
+            "text": "м2",
+            "bbox": [
+              263,
+              294,
+              333,
+              314
+            ],
+            "page_no": 1
+          },
+          "quantity": {
+            "text": "500",
+            "bbox": [
+              333,
+              294,
+              388,
+              314
+            ],
+            "page_no": 1
+          },
+          "line_total": {
+            "text": "250 000,00",
+            "bbox": [
+              466,
+              294,
+              556,
+              314
+            ],
+            "page_no": 1
+          },
+          "unit_price": {
+            "text": "500,00",
+            "bbox": [
+              388,
+              294,
+              466,
+              314
+            ],
+            "page_no": 1
+          },
+          "description": {
+            "text": "Гидрооқшаулау",
+            "bbox": [
+              68,
+              294,
+              263,
+              314
+            ],
+            "page_no": 1
+          }
+        },
+        "page_width": 595,
+        "page_height": 842
+      },
+      {
+        "id": "demo-boq-line-5",
+        "row_index": 5,
+        "row_kind": "total",
+        "page_no": 1,
+        "item_code": null,
+        "description": "Жиыны",
+        "unit_raw": null,
+        "unit_normalized": null,
+        "quantity": null,
+        "unit_price": null,
+        "line_total": "2000000.00",
+        "quantity_raw": null,
+        "unit_price_raw": null,
+        "line_total_raw": "2 000 000,00",
+        "section": null,
+        "method": "rule",
+        "table_mode": "ruled",
+        "parse_flags": [],
+        "row_bbox": [
+          40,
+          314,
+          556,
+          334
+        ],
+        "cells": {
+          "code": {
+            "text": "Жиыны",
+            "bbox": [
+              40,
+              314,
+              466,
+              334
+            ],
+            "page_no": 1
+          },
+          "unit": {
+            "text": "",
+            "bbox": null,
+            "page_no": 1
+          },
+          "quantity": {
+            "text": "",
+            "bbox": null,
+            "page_no": 1
+          },
+          "line_total": {
+            "text": "2 000 000,00",
+            "bbox": [
+              466,
+              314,
+              556,
+              334
+            ],
+            "page_no": 1
+          },
+          "unit_price": {
+            "text": "",
+            "bbox": null,
+            "page_no": 1
+          },
+          "description": {
+            "text": "",
+            "bbox": null,
+            "page_no": 1
+          }
+        },
+        "page_width": 595,
+        "page_height": 842
+      },
+      {
+        "id": "demo-boq-line-6",
+        "row_index": 6,
+        "row_kind": "vat",
+        "page_no": 1,
+        "item_code": null,
+        "description": "ҚҚС 16%",
+        "unit_raw": null,
+        "unit_normalized": null,
+        "quantity": null,
+        "unit_price": null,
+        "line_total": "320000.00",
+        "quantity_raw": null,
+        "unit_price_raw": null,
+        "line_total_raw": "320 000,00",
+        "section": null,
+        "method": "rule",
+        "table_mode": "ruled",
+        "parse_flags": [],
+        "row_bbox": [
+          40,
+          334,
+          556,
+          354
+        ],
+        "cells": {
+          "code": {
+            "text": "ҚҚС 16%",
+            "bbox": [
+              40,
+              334,
+              466,
+              354
+            ],
+            "page_no": 1
+          },
+          "unit": {
+            "text": "",
+            "bbox": null,
+            "page_no": 1
+          },
+          "quantity": {
+            "text": "",
+            "bbox": null,
+            "page_no": 1
+          },
+          "line_total": {
+            "text": "320 000,00",
+            "bbox": [
+              466,
+              334,
+              556,
+              354
+            ],
+            "page_no": 1
+          },
+          "unit_price": {
+            "text": "",
+            "bbox": null,
+            "page_no": 1
+          },
+          "description": {
+            "text": "",
+            "bbox": null,
+            "page_no": 1
+          }
+        },
+        "page_width": 595,
+        "page_height": 842
+      },
+      {
+        "id": "demo-boq-line-7",
+        "row_index": 7,
+        "row_kind": "total_with_vat",
+        "page_no": 1,
+        "item_code": null,
+        "description": "ҚҚС-пен барлығы",
+        "unit_raw": null,
+        "unit_normalized": null,
+        "quantity": null,
+        "unit_price": null,
+        "line_total": "2320000.00",
+        "quantity_raw": null,
+        "unit_price_raw": null,
+        "line_total_raw": "2 320 000,00",
+        "section": null,
+        "method": "rule",
+        "table_mode": "ruled",
+        "parse_flags": [],
+        "row_bbox": [
+          40,
+          354,
+          556,
+          374
+        ],
+        "cells": {
+          "code": {
+            "text": "ҚҚС-пен барлығы",
+            "bbox": [
+              40,
+              354,
+              466,
+              374
+            ],
+            "page_no": 1
+          },
+          "unit": {
+            "text": "",
+            "bbox": null,
+            "page_no": 1
+          },
+          "quantity": {
+            "text": "",
+            "bbox": null,
+            "page_no": 1
+          },
+          "line_total": {
+            "text": "2 320 000,00",
+            "bbox": [
+              466,
+              354,
+              556,
+              374
+            ],
+            "page_no": 1
+          },
+          "unit_price": {
+            "text": "",
+            "bbox": null,
+            "page_no": 1
+          },
+          "description": {
+            "text": "",
+            "bbox": null,
+            "page_no": 1
+          }
+        },
+        "page_width": 595,
+        "page_height": 842
+      }
+    ]
+  },
+  "pages": [
+    {
+      "page_no": 1,
+      "width": 595.0,
+      "height": 842.0,
+      "rotation": 0,
+      "has_text_layer": true,
+      "is_probably_scanned": false
+    }
+  ]
+}

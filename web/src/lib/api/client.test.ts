@@ -50,7 +50,8 @@ describe("mock workflow", () => {
       allow_hosted_llm: false,
     });
     expect(await api.documents(project.id)).toEqual([]);
-    expect(await api.findings(project.id)).toEqual([]);
+    expect((await api.findings(project.id)).items).toEqual([]);
+    expect((await api.findings(project.id)).run).toBeNull();
     expect((await api.experiments())[0].status).toBe("draft");
     expect((await api.experiments())[0]).not.toHaveProperty("results");
   });
@@ -169,9 +170,9 @@ describe("real API contracts", () => {
     const first = fetch.mock.calls[0][1];
     expect(first.body.get("doc_type")).toBe("contract");
     expect(first.body.get("file")).toBeInstanceOf(File);
-    expect(first.headers["Idempotency-Key"]).toMatch(/^[0-9a-f-]{36}$/);
-    expect(first.headers["Idempotency-Key"]).not.toBe(
-      fetch.mock.calls[1][1].headers["Idempotency-Key"],
+    expect(first.headers.get("Idempotency-Key")).toMatch(/^[0-9a-f-]{36}$/);
+    expect(first.headers.get("Idempotency-Key")).not.toBe(
+      fetch.mock.calls[1][1].headers.get("Idempotency-Key"),
     );
   });
 });

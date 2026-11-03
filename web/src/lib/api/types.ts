@@ -1,4 +1,3 @@
-import type { PdfEvidence } from "@/lib/bbox";
 export const JOB_STATUSES = [
   "PENDING",
   "QUEUED",
@@ -127,24 +126,121 @@ export interface FieldsResponse {
   extraction_run_id: string | null;
   fields: ExtractedField[];
 }
+export interface BoqCell {
+  text: string;
+  bbox: number[] | null;
+  page_no: number;
+}
+export interface BoqLine {
+  id: string;
+  row_index: number;
+  row_kind: string;
+  page_no: number;
+  item_code: string | null;
+  description: string | null;
+  unit_raw: string | null;
+  unit_normalized: string | null;
+  quantity: string | null;
+  unit_price: string | null;
+  line_total: string | null;
+  quantity_raw: string | null;
+  unit_price_raw: string | null;
+  line_total_raw: string | null;
+  section: string | null;
+  method: string;
+  table_mode: string;
+  parse_flags: string[];
+  row_bbox: number[];
+  cells: Record<string, BoqCell>;
+  page_width: number;
+  page_height: number;
+}
+export interface BoqLinesResponse {
+  extraction_run_id: string | null;
+  lines: BoqLine[];
+}
 export const FINDING_CATEGORIES = [
   "missing",
-  "arithmetic",
-  "unsupported",
-  "inconsistency",
-  "expert",
+  "arithmetic_mismatch",
+  "unsupported_value",
+  "document_inconsistency",
+  "requires_review",
 ] as const;
 export type FindingCategory = (typeof FINDING_CATEGORIES)[number];
+export type FindingStatus = "open" | "confirmed" | "dismissed" | "resolved_by_correction";
+export type FindingUserStatus = Exclude<FindingStatus, "resolved_by_correction">;
+export interface FindingEvidence {
+  document_id: string;
+  page_no: number;
+  bbox: number[];
+  label: string | null;
+  text: string | null;
+  page_width: number | null;
+  page_height: number | null;
+}
+export interface FindingEvent {
+  seq: number;
+  event_type: string;
+  from_status: string | null;
+  to_status: string;
+  actor: string;
+  comment: string | null;
+  created_at: string;
+}
 export interface Finding {
   id: string;
-  category: FindingCategory;
-  severity: "info" | "warning" | "critical";
+  validation_run_id: string;
+  project_id: string;
+  document_id: string | null;
+  category: string;
+  severity: string;
+  rule_id: string;
+  subject_key: string;
   explanation: string;
-  field_ids: string[];
+  expected: string | null;
+  actual: string | null;
+  details: Record<string, unknown>;
+  affected_fields: string[];
+  affected_lines: number[];
+  affected_field_ids: string[];
+  affected_boq_line_ids: string[];
+  evidence: FindingEvidence[];
   provenance: string;
-  review_status: "open" | "reviewed";
-  document_id: string;
-  evidence?: PdfEvidence;
+  status: FindingStatus;
+  version: number;
+  previous_finding_id: string | null;
+  created_at: string;
+  updated_at: string;
+  events: FindingEvent[] | null;
+}
+export interface FindingPatch {
+  status: FindingUserStatus;
+  expected_version: number;
+  comment?: string | null;
+}
+export interface FindingCounts {
+  total: number;
+  by_category: Record<string, number>;
+  by_severity: Record<string, number>;
+  by_status: Record<string, number>;
+}
+export interface ValidationRun {
+  id: string;
+  project_id: string;
+  status: string;
+  rules_version: string;
+  counts: Record<string, unknown> | null;
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
+}
+export interface FindingsPage extends CursorPage<Finding> {
+  counts: FindingCounts;
+  run: ValidationRun | null;
+}
+export interface FindingsOptions {
+  cursor?: string | null;
+  run_id?: string;
 }
 export type { Experiment, ExperimentStatus } from "./research-types";
 export { EXPERIMENT_STATUSES } from "./research-types";

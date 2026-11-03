@@ -1,9 +1,11 @@
 import type { ChatRequest } from "../chat-types";
 import { syntheticChat } from "./chat";
+import { validationMock } from "./validation";
+import boqFixture from "./boq.json";
 import type {
+  BoqLinesResponse,
   DocumentRecord,
   ExtractedField,
-  Finding,
   Job,
   Project,
   ProjectCreate,
@@ -12,6 +14,7 @@ import type {
   UploadResponse,
 } from "../types";
 import { ru } from "@/lib/i18n";
+import { ApiError } from "../client";
 const projects: Project[] = [
   {
     id: "demo-project",
@@ -19,10 +22,16 @@ const projects: Project[] = [
     description: ru.fixtures.description,
     created_at: "2026-01-01T00:00:00Z",
     allow_hosted_llm: false,
-    document_count: 1,
+    document_count: 2,
   },
 ];
 const documents: DocumentRecord[] = [
+  {
+    id: "demo-boq", project_id: "demo-project", filename_original: ru.fixtures.boq,
+    sha256: "229e6c34c03a4c46627f8432f052d37d92b668778c0d5e332d7ae05c1a6e06a0", size_bytes: 70000, page_count: boqFixture.pages.length,
+    status: "COMPLETED", created_at: "2026-01-01T00:00:00Z", doc_type: "boq", language: "kk",
+    file_url: "/demo-boq.pdf",
+  },
   {
     id: "demo-contract",
     project_id: "demo-project",
@@ -52,7 +61,7 @@ function makeJob(document_id: string, status: Job["status"] = "QUEUED"): Job {
     finished_at: null,
   };
 }
-const jobs: Job[] = [makeJob("demo-contract", "COMPLETED")];
+const jobs: Job[] = [makeJob("demo-contract", "COMPLETED"), makeJob("demo-boq", "COMPLETED")];
 const fields: Record<string, ExtractedField[]> = {
   "demo-contract": [
     {
@@ -135,18 +144,6 @@ const fields: Record<string, ExtractedField[]> = {
     },
   ],
 };
-const findings: Finding[] = [
-  {
-    id: "finding-demo",
-    category: "missing",
-    severity: "warning",
-    explanation: ru.fixtures.finding,
-    field_ids: ["completion_deadline"],
-    provenance: ru.fixtures.provenance,
-    review_status: "open",
-    document_id: "demo-contract",
-  },
-];
 const copy = <T>(value: T): T => structuredClone(value);
 const id = () => crypto.randomUUID();
 export const mockApi = {
@@ -205,6 +202,7 @@ export const mockApi = {
     return copy(doc);
   },
   async pages(documentId: string) {
+    if (documentId === "demo-boq") return copy(boqFixture.pages);
     return documentId === "demo-contract"
       ? [
           {
@@ -221,12 +219,31 @@ export const mockApi = {
   async fields(documentId: string) {
     return copy(fields[documentId] ?? []);
   },
+  async boqLines(documentId: string): Promise<BoqLinesResponse> {
+    await this.document(documentId);
+    if (documentId === "demo-boq") return copy(boqFixture.data);
+    // The contract fixture has no table; uploads are never pretend-processed.
+    return { extraction_run_id: documentId === "demo-contract" ? "demo-run" : null, lines: [] };
+  },
   async jobs(documentId: string) {
     return copy(jobs.filter((j) => j.document_id === documentId));
   },
   async job(jobId: string) {
     const job = jobs.find((j) => j.id === jobId);
     if (!job) throw new Error("Job not found");
+    return copy(job);
+  },
+  async cancelJob(jobId: string) {
+    const job = jobs.find((j) => j.id === jobId);
+    if (!job) throw new ApiError(404, { status: 404, title: "Job not found" });
+    if (["COMPLETED", "PARTIALLY_COMPLETED", "FAILED", "CANCELLED"].includes(job.status)) {
+      throw new ApiError(409, { status: 409, type: "job-terminal", title: "Job already finished", detail: `Job is ${job.status}` });
+    }
+    job.cancel_requested = true;
+    if (job.status !== "PROCESSING") {
+      job.status = "CANCELLED";
+      job.finished_at = new Date().toISOString();
+    }
     return copy(job);
   },
   async reprocess(documentId: string) {
@@ -266,15 +283,7 @@ export const mockApi = {
     field.reviews.push(review);
     return copy(review);
   },
-  async findings(projectId: string) {
-    return copy(
-      findings.filter((f) =>
-        documents.some(
-          (d) => d.id === f.document_id && d.project_id === projectId,
-        ),
-      ),
-    );
-  },
+  ...validationMock,
   async chat(projectId: string, input: ChatRequest) {
     const documentId = documents.find(
       (d) => d.project_id === projectId && d.id === "demo-contract",

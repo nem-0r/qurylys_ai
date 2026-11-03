@@ -1,10 +1,13 @@
 import Link from "next/link";
 import { ApiError } from "@/lib/api/client";
+import { ru } from "@/lib/i18n";
 export function ApiProblem({ error }: { error: Error | null }) {
   if (!error) return null;
   const problem = error instanceof ApiError ? error.problem : undefined;
   const hint =
-    problem?.status === 413
+    problem?.status === 401
+      ? ru.common.unauthorized
+      : problem?.status === 413
       ? "Файл слишком большой."
       : problem && [415, 422].includes(problem.status)
         ? "Проверьте PDF и данные запроса."

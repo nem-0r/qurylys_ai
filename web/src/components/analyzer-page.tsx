@@ -6,7 +6,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { useJob } from "@/lib/api/polling";
 import { ApiProblem } from "./api-problem";
+import { JobControls } from "./job-progress";
 import { api } from "@/lib/api/client";
+import { cacheJob, isActiveJob } from "@/lib/jobs";
 import type { PdfEvidence } from "@/lib/bbox";
 import {
   citationEvidence,
@@ -15,11 +17,13 @@ import {
 } from "@/lib/chat";
 import { ru } from "@/lib/i18n";
 import { PdfViewer } from "./pdf-viewer";
+import { useDocumentSource } from "./use-document-source";
 import { useWorkspace } from "./providers";
 import { FieldCard } from "./field-card";
+import { BoqLines } from "./boq-lines";
 import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
 import { Button } from "./ui/button";
-function AnalyzerDocument({
+export function AnalyzerDocument({
   id,
   fieldId,
   source,
@@ -31,29 +35,40 @@ function AnalyzerDocument({
   const client = useQueryClient();
   const reprocess = useMutation({
     mutationFn: () => api.reprocess(id),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["jobs", id] }),
+    onSuccess: (job) => cacheJob(client, job, true),
+    onSettled: () => client.invalidateQueries({ queryKey: ["jobs", id] }),
+    retry: false,
   });
   const jobs = useQuery({
     queryKey: ["jobs", id],
     queryFn: () => api.jobs(id),
   });
-  const job = useJob(reprocess.data?.id ?? jobs.data?.[0]?.id);
+  const job = useJob(jobs.data?.[0]?.id);
   const pages = useQuery({
-    queryKey: ["pages", id, job.data?.status],
+    queryKey: ["pages", id, job.data?.id, job.data?.status],
     queryFn: () => api.pages(id),
   });
   const document = useQuery({
     queryKey: ["document", id],
     queryFn: () => api.document(id),
   });
+  const original = useDocumentSource(document.data);
   const fields = useQuery({
-    queryKey: ["fields", id, job.data?.status],
+    queryKey: ["fields", id, job.data?.id, job.data?.status],
     queryFn: () => api.fields(id),
   });
+  const boq = useQuery({
+    queryKey: ["boq-lines", id, job.data?.id, job.data?.status],
+    queryFn: () => api.boqLines(id),
+  });
+  const snapshot = `${job.data?.id}:${job.data?.status}:${boq.data?.extraction_run_id}`;
   const [selected, setSelected] = useState<{
     id: string;
-    evidence: PdfEvidence;
+    evidence?: PdfEvidence;
+    page: number;
+    snapshot: string;
   }>();
+  const currentSelection = selected?.snapshot === snapshot ? selected : undefined;
   const initial = fields.data?.find((f) => f.id === fieldId);
   const toPdf = (e: import("@/lib/api/types").Evidence): PdfEvidence => ({
     page: e.page_no,
@@ -61,36 +76,37 @@ function AnalyzerDocument({
     pageWidth: e.page_width,
     pageHeight: e.page_height,
   });
-  const evidence =
-    selected?.evidence ??
+  const evidence = currentSelection ? currentSelection.evidence :
     citationEvidence(source, pages.data) ??
     (initial?.evidence[0] ? toPdf(initial.evidence[0]) : undefined);
   if (document.isPending) return <Loading />;
   if (document.isError)
     return <ErrorState retry={document.refetch} error={document.error} />;
+  const showBoq = document.data.doc_type === "boq" || !!boq.data?.lines.length;
   return (
     <>
       <div className="analyzer-document-bar">
         <span>{document.data.filename_original}</span>
         <div>
-          <Button asChild variant="ghost" size="sm">
-            <a href={api.file(document.data)} target="_blank" rel="noreferrer">
-              {ru.common.original}
-              <ExternalLink size={14} />
-            </a>
-          </Button>
+          {original.source?.url ? (
+            <Button asChild variant="ghost" size="sm">
+              <a href={original.source.url} target="_blank" rel="noreferrer">
+                {ru.common.original}
+                <ExternalLink size={14} />
+              </a>
+            </Button>
+          ) : (
+            <Button variant="ghost" size="sm" disabled>{ru.common.original}</Button>
+          )}
           <Button
             variant="outline"
             size="sm"
             disabled={
               reprocess.isPending ||
-              (!!job.data &&
-                ![
-                  "COMPLETED",
-                  "PARTIALLY_COMPLETED",
-                  "FAILED",
-                  "CANCELLED",
-                ].includes(job.data.status))
+              !jobs.isSuccess ||
+              (!!jobs.data?.length && !job.data) ||
+              (!!job.data && isActiveJob(job.data.status)) ||
+              job.isError
             }
             onClick={() => reprocess.mutate()}
           >
@@ -98,15 +114,31 @@ function AnalyzerDocument({
           </Button>
         </div>
       </div>
+      {jobs.isError && <ErrorState retry={jobs.refetch} error={jobs.error} />}
+      {jobs.isPending && <Loading />}
+      {job.data ? <JobControls key={job.data.id} job={job.data} pollError={job.error} retry={job.refetch} showAnalyzerLink={false} /> :
+        job.isError ? <ErrorState retry={job.refetch} error={job.error} /> :
+        !!jobs.data?.length && <Loading />}
       <ApiProblem error={reprocess.error} />
       <div className="analyzer-split">
-        <PdfViewer
-          fileUrl={api.file(document.data)}
-          evidence={evidence}
-          sourcePage={source.page}
-          pages={pages.data}
-        />
-        <section className="fields-panel" aria-label={ru.analyzer.fields}>
+        {original.source?.error ? (
+          <ErrorState error={original.source.error} retry={original.retry} />
+        ) : original.source?.url ? (
+          <PdfViewer
+            fileUrl={original.source.url}
+            evidence={evidence}
+            sourcePage={currentSelection?.page ?? source.page}
+            pages={pages.data}
+          />
+        ) : <Loading />}
+        <section className="fields-panel" aria-label={showBoq ? ru.boq.title : ru.analyzer.fields}>
+          {showBoq && <>
+            <div className="fields-title"><h2>{ru.boq.title}</h2><span className="count">{boq.data?.lines.length.toLocaleString("ru-RU") ?? "—"}</span></div>
+            {boq.isPending ? <Loading /> : boq.isError ? <ErrorState retry={boq.refetch} error={boq.error} /> :
+              <BoqLines data={boq.data} pages={pages.data} activeId={currentSelection?.id} onSource={(lineId, location) => setSelected({ id: lineId, evidence: location.evidence, page: location.page, snapshot })} />}
+          </>}
+          {!showBoq && boq.isError && <ErrorState retry={boq.refetch} error={boq.error} />}
+          {(!showBoq || fields.isError || !!fields.data?.length) && <>
           <div className="fields-title">
             <h2>{ru.analyzer.fields}</h2>
             <span className="count">
@@ -125,17 +157,20 @@ function AnalyzerDocument({
                 key={field.id}
                 field={field}
                 documentId={id}
-                active={(selected?.id ?? fieldId) === field.id}
+                active={(currentSelection?.id ?? fieldId) === field.id}
                 onSource={() => {
                   if (field.evidence[0])
                     setSelected({
                       id: field.id,
                       evidence: toPdf(field.evidence[0]),
+                      page: field.evidence[0].page_no,
+                      snapshot,
                     });
                 }}
               />
             ))
           )}
+          </>}
         </section>
       </div>
     </>

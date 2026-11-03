@@ -1,4 +1,4 @@
-import { API_URL, USE_MOCKS, parseProblem } from "./client";
+import { apiFetch, USE_MOCKS } from "./client";
 import type { CursorPage } from "./types";
 import type {
   CallsOptions,
@@ -27,13 +27,11 @@ export function parseResearchJson(text: string): unknown {
   );
 }
 async function researchRequest<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(`${API_URL}/api/v1/research${path}`, {
+  const response = await apiFetch(`/research${path}`, {
     ...(body === undefined
       ? {}
       : { method: "POST", body: JSON.stringify(body) }),
-    headers: { "Content-Type": "application/json" },
   });
-  if (!response.ok) throw await parseProblem(response);
   return parseResearchJson(await response.text()) as T;
 }
 const key = encodeURIComponent;

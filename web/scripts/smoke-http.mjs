@@ -6,6 +6,7 @@ const pages = [
   "/projects/demo-project",
   "/analyzer",
   "/validation",
+  "/reviews",
   "/assistant",
   "/research",
   "/settings",
@@ -23,6 +24,7 @@ assert.equal(missing.status, 404);
 console.log("PASS 404 unknown route");
 for (const path of [
   "/demo-contract.pdf",
+  "/demo-boq.pdf",
   "/pdf.worker.min.mjs",
   "/fonts/noto-sans.woff2",
 ]) {
@@ -34,4 +36,4 @@ for (const path of [
     assert.equal(new TextDecoder().decode(bytes.slice(0, 5)), "%PDF-");
   console.log(`PASS 200 ${path} (${bytes.length} bytes)`);
 }
-console.log("12 HTTP checks passed; browser interactions are not covered.");
+console.log("14 HTTP checks passed; browser interactions are not covered.");

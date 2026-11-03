@@ -77,7 +77,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               key={href}
               href={href}
               aria-current={
-                (href === "/" ? pathname === "/" : pathname.startsWith(href))
+                (href === "/" ? pathname === "/" : pathname.startsWith(href) || (href === "/validation" && pathname === "/reviews"))
                   ? "page"
                   : undefined
               }
@@ -135,6 +135,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
                   if (pathname.startsWith("/projects/"))
                     router.push(`/projects/${encodeURIComponent(id)}`);
                   if (pathname === "/analyzer") router.push("/analyzer");
+                  if (pathname === "/reviews") router.push(`/reviews?project=${encodeURIComponent(id)}`);
                 }}
               >
                 <option value="" disabled>

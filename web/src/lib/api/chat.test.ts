@@ -34,9 +34,10 @@ describe("chat wire contract", () => {
       expect.objectContaining({
         method: "POST",
         body: JSON.stringify(input),
-        headers: { "Content-Type": "application/json" },
+        headers: expect.any(Headers),
       }),
     );
+    expect(fetch.mock.calls[0][1].headers.get("Content-Type")).toBe("application/json");
   });
   it.each([
     [503, "model-not-configured"],
