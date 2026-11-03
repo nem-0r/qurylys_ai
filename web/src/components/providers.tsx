@@ -1,0 +1,58 @@
+"use client";
+import { createContext, useContext, useState } from "react";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
+import { api } from "@/lib/api/client";
+import type { Project } from "@/lib/api/types";
+interface Workspace {
+  projectId: string;
+  setProjectId: (id: string) => void;
+  projects: Project[];
+  isPending: boolean;
+  isError: boolean;
+  refetch: () => unknown;
+}
+const WorkspaceContext = createContext<Workspace | undefined>(undefined);
+function WorkspaceProvider({ children }: { children: React.ReactNode }) {
+  const [selected, setSelected] = useState("");
+  const query = useQuery({ queryKey: ["projects"], queryFn: api.projects });
+  const projects = query.data ?? [];
+  const projectId = projects.some((p) => p.id === selected)
+    ? selected
+    : (projects[0]?.id ?? "");
+  return (
+    <WorkspaceContext
+      value={{
+        projectId,
+        setProjectId: setSelected,
+        projects,
+        isPending: query.isPending,
+        isError: query.isError,
+        refetch: query.refetch,
+      }}
+    >
+      {children}
+    </WorkspaceContext>
+  );
+}
+export function Providers({ children }: { children: React.ReactNode }) {
+  const [client] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: { queries: { staleTime: 30_000, retry: 1 } },
+      }),
+  );
+  return (
+    <QueryClientProvider client={client}>
+      <WorkspaceProvider>{children}</WorkspaceProvider>
+    </QueryClientProvider>
+  );
+}
+export function useWorkspace() {
+  const context = useContext(WorkspaceContext);
+  if (!context) throw new Error("Workspace provider missing");
+  return context;
+}

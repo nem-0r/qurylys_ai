@@ -1,0 +1,6 @@
+node_modules/
+.next/
+.env*.local
+*.tsbuildinfo
+public/pdf.worker.min.mjs
+coverage/
