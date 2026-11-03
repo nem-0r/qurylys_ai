@@ -130,7 +130,10 @@ export const ru = {
       review: "Нужна проверка",
       invalid: "Замечание",
     },
-    types: { string: "Текст", date: "Дата", decimal: "Число" },
+    types: {
+      string: "Текст", text: "Текст", date: "Дата", decimal: "Сумма",
+      party: "Организация", deadline: "Срок", currency: "Валюта", number: "Номер",
+    },
   },
   fields: {
     contract_number: "Номер договора",

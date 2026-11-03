@@ -3,7 +3,8 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api/client";
 import type { ExtractedField, ReviewInput } from "@/lib/api/types";
-import { formatFieldValue } from "@/lib/decimal";
+import { displayFieldValue } from "@/lib/field-values";
+import { FieldValueInputs, correctionValue } from "./field-value-inputs";
 import { ru } from "@/lib/i18n";
 import { ApiProblem } from "./api-problem";
 import { Badge } from "./ui/badge";
@@ -35,7 +36,19 @@ export function FieldCard({
   });
   const label =
     ru.fields[field.field_name as keyof typeof ru.fields] ?? field.field_name;
-  const value = (v: string | null) => formatFieldValue(v, field.value_type);
+  const value = (v: string | null) => {
+    const display = displayFieldValue(v, field.value_type);
+    return (
+      <span className={display.raw ? "field-raw" : undefined} title={display.title}>
+        {display.text}
+      </span>
+    );
+  };
+  const evidenceTexts = [
+    ...new Set(
+      field.evidence.map((e) => e.text_span).filter((text) => text?.trim()),
+    ),
+  ];
   return (
     <article
       className={`field-card ${active ? "field-active" : ""}`}
@@ -65,6 +78,11 @@ export function FieldCard({
       <div className="field-value tabular-nums">
         {value(field.current_value)}
       </div>
+      {evidenceTexts.map((text) => (
+        <p className="small muted field-evidence" key={text}>
+          {text}
+        </p>
+      ))}
       {field.candidate_value !== null && (
         <p>
           Новое извлечение: {value(field.candidate_value)} · Текущее:{" "}
@@ -185,7 +203,7 @@ export function FieldCard({
               mutation.mutate({
                 action: "correct",
                 expected_seq: field.review_seq,
-                value: String(data.get("value")).trim(),
+                value: correctionValue(data),
                 reason_code: data.get(
                   "reason_code",
                 ) as ReviewInput["reason_code"],
@@ -193,15 +211,10 @@ export function FieldCard({
               });
             }}
           >
-            <label>
-              {ru.analyzer.value}
-              <input
-                name="value"
-                defaultValue={field.current_value ?? ""}
-                required
-                maxLength={2000}
-              />
-            </label>
+            <FieldValueInputs
+              type={field.value_type}
+              value={field.current_value}
+            />
             {field.value_type === "decimal" && (
               <p className="small muted">
                 Введите десятичное число с точкой, без разделителей тысяч.
