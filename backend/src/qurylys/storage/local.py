@@ -18,11 +18,26 @@ from qurylys.storage.base import (
 )
 
 
+def _private_dirs(stop: Path, leaf: Path) -> None:
+    """Create `leaf` and every missing parent down from `stop` as 0700, and tighten `stop`.
+
+    Storage holds contracts: only the service's OS user may traverse it (finding #21).
+    """
+    stop.mkdir(parents=True, exist_ok=True)
+    os.chmod(stop, 0o700)
+    rel = leaf.relative_to(stop)
+    cur = stop
+    for part in rel.parts:
+        cur = cur / part
+        cur.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(cur, 0o700)
+
+
 class LocalStorage:
     def __init__(self, root: Path) -> None:
         self._root = root.resolve()
         self._tmp = self._root / "tmp"
-        self._tmp.mkdir(parents=True, exist_ok=True)
+        _private_dirs(self._root, self._tmp)
 
     def _resolve(self, area: Area, key: str) -> Path:
         if area not in ("originals", "derived"):
@@ -73,15 +88,16 @@ class LocalStorage:
         """Atomically move a staged file to its final key (originals become read-only)."""
         path = self._resolve(area, key)
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
+            _private_dirs(self._root, path.parent)
             if area == "originals":
-                os.chmod(staged.path, 0o444)
+                os.chmod(staged.path, 0o400)  # read-only AND owner-only
                 try:  # link() fails if the target exists: no overwrite, even under a race
                     os.link(staged.path, path)
                 except FileExistsError as exc:
                     raise ObjectExists(key) from exc
                 os.unlink(staged.path)
             else:
+                os.chmod(staged.path, 0o600)
                 os.replace(staged.path, path)
         except OSError as exc:
             raise StorageError(str(exc)) from exc

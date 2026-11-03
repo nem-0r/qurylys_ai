@@ -6,14 +6,15 @@ import uuid
 from collections.abc import Iterator
 from typing import Any, BinaryIO
 
-import pymupdf
 import structlog
-from sqlalchemy import select, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from qurylys.api.errors import ApiProblem
 from qurylys.api.schemas import JobOut, UploadAccepted
+from qurylys.core.config import get_settings
 from qurylys.db.ids import new_id
 from qurylys.db.models import Document, IdempotencyRecord, ProcessingJob
 from qurylys.jobs import state
@@ -40,29 +41,51 @@ def _chunks(head: bytes, rest: BinaryIO) -> Iterator[bytes]:
         yield chunk
 
 
+def _corrupt() -> ApiProblem:
+    return ApiProblem(
+        422,
+        "corrupt-pdf",
+        "Corrupt PDF",
+        "File cannot be parsed as a PDF",
+        code="E_CORRUPT_PDF",
+    )
+
+
 def _inspect_pdf(path: str) -> int:
-    """Return page count or raise ApiProblem 422 (corrupt/encrypted)."""
+    """Return page count or raise ApiProblem 422/415 (corrupt/encrypted/too hostile).
+
+    Opening a PDF already runs native parser code, so with `pipeline_isolation` it happens in a
+    limited child process (memory/CPU/wall clock); a crash or limit hit is reported as corrupt.
+    """
+    from qurylys.documents.inspect import inspect_pdf
+    from qurylys.jobs.isolation import IsolationError, run_isolated
+
+    settings = get_settings()
     try:
-        with pymupdf.open(path) as pdf:  # type: ignore[no-untyped-call]
-            if pdf.needs_pass or pdf.is_encrypted:
-                raise ApiProblem(
-                    415,
-                    "encrypted-pdf",
-                    "Encrypted PDF",
-                    "Password-protected PDFs are not supported",
-                    code="E_ENCRYPTED",
-                )
-            count = int(pdf.page_count)
-    except ApiProblem:
-        raise
+        if settings.pipeline_isolation:
+            info = run_isolated(
+                "inspect",
+                path,
+                memory_mb=settings.upload_inspect_memory_limit_mb,
+                cpu_s=max(1, int(settings.upload_inspect_timeout_s)),
+                wall_timeout_s=settings.upload_inspect_timeout_s,
+            )
+        else:
+            info = inspect_pdf(path)
+    except IsolationError as exc:
+        log.warning("upload.inspect_limit", kind=exc.kind)
+        raise _corrupt() from exc
     except Exception as exc:  # PyMuPDF raises several unrelated types for broken files
+        raise _corrupt() from exc
+    if info["encrypted"]:
         raise ApiProblem(
-            422,
-            "corrupt-pdf",
-            "Corrupt PDF",
-            "File cannot be parsed as a PDF",
-            code="E_CORRUPT_PDF",
-        ) from exc
+            415,
+            "encrypted-pdf",
+            "Encrypted PDF",
+            "Password-protected PDFs are not supported",
+            code="E_ENCRYPTED",
+        )
+    count = int(info["page_count"])
     if count < 1:
         raise ApiProblem(
             422, "corrupt-pdf", "Corrupt PDF", "PDF has no pages", code="E_CORRUPT_PDF"
@@ -82,16 +105,55 @@ def _duplicate(existing_id: uuid.UUID) -> ApiProblem:
     )
 
 
-def _replay_or_conflict(
+IDEMPOTENCY_WAIT_MS = 10_000
+
+
+def _claim_idempotency(
     session: Session, scope: str, key: str, request_hash: str
 ) -> dict[str, Any] | None:
+    """Serialize requests that share an Idempotency-Key (finding #14).
+
+    Inserts the idempotency row FIRST, inside the request transaction. A concurrent request with
+    the same key blocks on the unique index until we commit (then it replays our response) or
+    roll back (then it takes over). Waiting is bounded: past IDEMPOTENCY_WAIT_MS the caller gets
+    409 `idempotency-in-progress` and may retry. Returns the stored body when the key was already
+    answered, None when this request now owns the key (fill the body before committing).
+    """
+    session.execute(text(f"SET LOCAL lock_timeout = {int(IDEMPOTENCY_WAIT_MS)}"))
+    stmt = (
+        pg_insert(IdempotencyRecord)
+        .values(
+            id=new_id(),
+            key=key,
+            scope=scope,
+            request_hash=request_hash,
+            response_status=202,
+            response_body={},
+        )
+        .on_conflict_do_nothing(constraint="uq_idempotency_record_scope_key")
+        .returning(IdempotencyRecord.id)
+    )
+    try:
+        claimed = session.execute(stmt).scalar_one_or_none()
+    except DBAPIError as exc:
+        session.rollback()
+        if getattr(exc.orig, "sqlstate", None) == "55P03":  # lock_not_available
+            raise ApiProblem(
+                409,
+                "idempotency-in-progress",
+                "Request in progress",
+                "A request with this Idempotency-Key is still being processed; retry shortly",
+                code="E_IDEMPOTENCY_IN_PROGRESS",
+            ) from exc
+        raise
+    if claimed is not None:
+        return None
     record = session.scalar(
         select(IdempotencyRecord).where(
             IdempotencyRecord.scope == scope, IdempotencyRecord.key == key
         )
     )
-    if record is None:
-        return None
+    assert record is not None
     if record.request_hash != request_hash:
         raise ApiProblem(
             422,
@@ -99,6 +161,45 @@ def _replay_or_conflict(
             "Idempotency key reused with a different request",
         )
     return record.response_body
+
+
+def _store_idempotent_body(session: Session, scope: str, key: str, body: dict[str, Any]) -> None:
+    session.execute(
+        update(IdempotencyRecord)
+        .where(IdempotencyRecord.scope == scope, IdempotencyRecord.key == key)
+        .values(response_body=body)
+    )
+
+
+def _enforce_quotas(session: Session, project_id: uuid.UUID, new_bytes: int) -> None:
+    """Global/project caps so a stream of unique PDFs cannot fill disk or the queue (#9)."""
+    s = get_settings()
+    if s.max_documents_per_project:
+        n = session.scalar(
+            select(func.count()).select_from(Document).where(Document.project_id == project_id)
+        )
+        if (n or 0) >= s.max_documents_per_project:
+            raise _quota("project document limit reached")
+    if s.max_project_storage_bytes:
+        used = session.scalar(
+            select(func.coalesce(func.sum(Document.size_bytes), 0)).where(
+                Document.project_id == project_id
+            )
+        )
+        if int(used or 0) + new_bytes > s.max_project_storage_bytes:
+            raise _quota("project storage quota exceeded")
+    if s.max_active_jobs:
+        active = session.scalar(
+            select(func.count())
+            .select_from(ProcessingJob)
+            .where(ProcessingJob.status.in_((state.QUEUED, state.PROCESSING, state.RETRYING)))
+        )
+        if (active or 0) >= s.max_active_jobs:
+            raise _quota("processing queue is full, retry later")
+
+
+def _quota(detail: str) -> ApiProblem:
+    return ApiProblem(429, "quota-exceeded", "Quota exceeded", detail, code="E_QUOTA")
 
 
 def upload_document(
@@ -157,7 +258,7 @@ def upload_document(
         scope = f"upload:{project_id}"
         request_hash = hashlib.sha256(f"{staged.sha256}|{doc_type or ''}".encode()).hexdigest()
         if idempotency_key:
-            replay = _replay_or_conflict(session, scope, idempotency_key, request_hash)
+            replay = _claim_idempotency(session, scope, idempotency_key, request_hash)
             if replay is not None:
                 storage.discard(staged)
                 return replay
@@ -170,6 +271,7 @@ def upload_document(
         if existing is not None:
             raise _duplicate(existing)
 
+        _enforce_quotas(session, project_id, staged.size_bytes)
         page_count = _inspect_pdf(str(staged.path))
         try:
             storage.promote(staged, "originals", key)
@@ -191,35 +293,27 @@ def upload_document(
             page_count=page_count,
         )
         job = ProcessingJob(id=new_id(), document_id=doc_id)
-        session.add_all([document, job])
-        session.flush()
-        job = state.transition(session, job.id, state.QUEUED)
-        body = UploadAccepted(
-            document_id=doc_id,
-            job_id=job.id,
-            job=JobOut(
-                id=job.id,
-                document_id=doc_id,
-                kind=job.kind,
-                status=job.status,
-                attempts=0,
-                error=None,
-                stage_timings=None,
-                created_at=job.created_at,
-                finished_at=None,
-            ),
-        ).model_dump(mode="json")
-        if idempotency_key:
-            session.add(
-                IdempotencyRecord(
-                    key=idempotency_key,
-                    scope=scope,
-                    request_hash=request_hash,
-                    response_status=202,
-                    response_body=body,
-                )
-            )
         try:
+            session.add_all([document, job])
+            session.flush()  # unique(project_id, sha256) fires here for a concurrent duplicate
+            job = state.transition(session, job.id, state.QUEUED)
+            body = UploadAccepted(
+                document_id=doc_id,
+                job_id=job.id,
+                job=JobOut(
+                    id=job.id,
+                    document_id=doc_id,
+                    kind=job.kind,
+                    status=job.status,
+                    attempts=0,
+                    error=None,
+                    stage_timings=None,
+                    created_at=job.created_at,
+                    finished_at=None,
+                ),
+            ).model_dump(mode="json")
+            if idempotency_key:
+                _store_idempotent_body(session, scope, idempotency_key, body)
             session.commit()
         except IntegrityError as exc:
             session.rollback()
@@ -230,12 +324,6 @@ def upload_document(
             )
             if winner is not None:
                 raise _duplicate(winner) from exc
-            if idempotency_key:  # concurrent request with the same key won
-                replay = _replay_or_conflict(session, scope, idempotency_key, request_hash)
-                if replay is not None:
-                    storage.delete("originals", key)
-                    promoted = False
-                    return replay
             raise
     except BaseException:
         session.rollback()
@@ -294,11 +382,12 @@ def start_job(
     scope = f"{kind}:{document_id}"
     request_hash = hashlib.sha256(f"{kind}|{','.join(methods)}".encode()).hexdigest()
     if idempotency_key:
-        replay = _replay_or_conflict(session, scope, idempotency_key, request_hash)
+        replay = _claim_idempotency(session, scope, idempotency_key, request_hash)
         if replay is not None:
             return replay
     active = _active_job_id(session, document_id)
     if active is not None:
+        session.rollback()  # releases the idempotency claim: nothing was answered
         raise _active_conflict(active)
 
     try:
@@ -318,25 +407,13 @@ def start_job(
             finished_at=None,
         ).model_dump(mode="json")
         if idempotency_key:
-            session.add(
-                IdempotencyRecord(
-                    key=idempotency_key,
-                    scope=scope,
-                    request_hash=request_hash,
-                    response_status=202,
-                    response_body=body,
-                )
-            )
+            _store_idempotent_body(session, scope, idempotency_key, body)
         session.commit()
     except IntegrityError as exc:
         session.rollback()
         winner = _active_job_id(session, document_id)
         if winner is not None:
             raise _active_conflict(winner) from exc
-        if idempotency_key:
-            replay = _replay_or_conflict(session, scope, idempotency_key, request_hash)
-            if replay is not None:
-                return replay
         raise
     try:
         enqueue(job.id)

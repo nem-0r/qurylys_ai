@@ -20,6 +20,7 @@ from qurylys.agents.schemas import ChatAnswer
 from qurylys.agents.tools import ToolRuntime
 from qurylys.agents.trace import CompositeTraceSink, InMemoryTraceSink, JsonlTraceSink, TraceSink
 from qurylys.api.errors import ApiProblem
+from qurylys.api.limits import heavy_slot
 from qurylys.api.v1.projects import get_project_or_404
 from qurylys.core.config import Settings, get_settings
 from qurylys.db.session import SessionLocal, get_db
@@ -128,7 +129,8 @@ def chat(
         trace=trace,
     )
     try:
-        return runner.run(body.message, conversation_id=body.conversation_id)
+        with heavy_slot("chat", settings.max_concurrent_chats):
+            return runner.run(body.message, conversation_id=body.conversation_id)
     except AgentFailure as f:
         extra = {
             "tool_trace": [t.model_dump(mode="json") for t in f.tool_trace],

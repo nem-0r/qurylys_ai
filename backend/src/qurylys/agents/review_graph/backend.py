@@ -1,0 +1,244 @@
+"""Data access of the review graph behind a small protocol.
+
+The graph never touches the database directly: ``SqlReviewBackend`` delegates to the existing
+validation service (rules, runs, PATCH semantics) and the existing field-review service, so the
+graph adds orchestration only, no second implementation of any business rule. Unit tests use an
+in-memory fake of the same protocol.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections import Counter
+from collections.abc import Callable, Iterable
+from typing import Any, Protocol
+
+from sqlalchemy import case, select
+from sqlalchemy.orm import Session
+
+from qurylys.api.errors import ApiProblem
+from qurylys.db.models import (
+    ExtractedField,
+    ExtractionRun,
+    FindingField,
+    ValidationFinding,
+)
+from qurylys.documents import review as review_service
+from qurylys.validation import service
+
+REASON_CODE = "wrong_value"  # field_review.reason_code used for graph-applied corrections
+
+
+class ReviewBackend(Protocol):
+    def load_project_data(self, project_id: str) -> dict[str, Any]: ...
+
+    def run_checks(self, project_id: str) -> dict[str, Any]:
+        """Deterministic validation. -> {run_id, status, error, counts}."""
+
+    def review_queue(self, project_id: str, severities: frozenset[str]) -> list[dict[str, Any]]:
+        """Open findings of the latest run that need a human, most severe first."""
+
+    def snapshot(self, project_id: str) -> dict[str, Any]:
+        """{run_id, total, by_status, by_category, remaining_open: [brief...]} of the latest run."""
+
+    def apply_decision(
+        self, project_id: str, finding: dict[str, Any], decision: dict[str, Any]
+    ) -> dict[str, Any]:
+        """-> {outcome: 'applied'|'rejected', problem: {status, slug, detail}|None}."""
+
+
+def _problem(exc: ApiProblem) -> dict[str, Any]:
+    return {"status": exc.status, "slug": exc.slug, "detail": exc.detail or exc.title}
+
+
+def finding_view(f: ValidationFinding, field_ids: list[str]) -> dict[str, Any]:
+    return {
+        "id": str(f.id),
+        "subject_key": f.subject_key,
+        "rule_id": f.rule_id,
+        "category": f.category,
+        "severity": f.severity,
+        "explanation": f.explanation,
+        "expected": None if f.expected is None else str(f.expected),
+        "actual": None if f.actual is None else str(f.actual),
+        "details": f.details,
+        "evidence": list(f.evidence),
+        "affected_fields": list(f.affected_fields),
+        "affected_lines": list(f.affected_lines),
+        "field_ids": field_ids,
+        "document_id": None if f.document_id is None else str(f.document_id),
+        "status": f.status,
+        "version": f.version,
+    }
+
+
+class SqlReviewBackend:
+    def __init__(self, session_factory: Callable[[], Session]) -> None:
+        self._sf = session_factory
+
+    def load_project_data(self, project_id: str) -> dict[str, Any]:
+        with self._sf() as s:
+            boqs, contracts = service.load_inputs(s, uuid.UUID(project_id))
+        return {
+            "boq_documents": len(boqs),
+            "contract_documents": len(contracts),
+            "boq_lines": sum(len(b.lines) for b in boqs),
+            "contract_fields": sum(len(c.field_ids) for c in contracts),
+        }
+
+    def run_checks(self, project_id: str) -> dict[str, Any]:
+        with self._sf() as s:
+            run = service.run_validation(s, uuid.UUID(project_id))
+            return {
+                "run_id": str(run.id),
+                "status": run.status,
+                "error": run.error,
+                "counts": run.counts,
+            }
+
+    def _latest_findings(self, s: Session, project_id: str) -> tuple[Any, list[ValidationFinding]]:
+        run = service.latest_run(s, uuid.UUID(project_id))
+        if run is None:
+            return None, []
+        rows = list(
+            s.scalars(
+                select(ValidationFinding)
+                .where(ValidationFinding.validation_run_id == run.id)
+                .order_by(ValidationFinding.created_at, ValidationFinding.id)
+            )
+        )
+        return run, rows
+
+    def _field_ids(self, s: Session, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, list[str]]:
+        out: dict[uuid.UUID, list[str]] = {}
+        for fid, xid in s.execute(
+            select(FindingField.finding_id, FindingField.extracted_field_id).where(
+                FindingField.finding_id.in_(list(ids))
+            )
+        ):
+            out.setdefault(fid, []).append(str(xid))
+        return out
+
+    def review_queue(self, project_id: str, severities: frozenset[str]) -> list[dict[str, Any]]:
+        with self._sf() as s:
+            run = service.latest_run(s, uuid.UUID(project_id))
+            if run is None:
+                return []
+            rank = case(
+                (ValidationFinding.severity == "error", 0),
+                (ValidationFinding.severity == "warning", 1),
+                else_=2,
+            )
+            rows = list(
+                s.scalars(
+                    select(ValidationFinding)
+                    .where(
+                        ValidationFinding.validation_run_id == run.id,
+                        ValidationFinding.status == "open",
+                        ValidationFinding.severity.in_(sorted(severities)),
+                    )
+                    .order_by(rank, ValidationFinding.created_at, ValidationFinding.id)
+                )
+            )
+            fields = self._field_ids(s, [f.id for f in rows])
+            return [finding_view(f, fields.get(f.id, [])) for f in rows]
+
+    def snapshot(self, project_id: str) -> dict[str, Any]:
+        with self._sf() as s:
+            run, rows = self._latest_findings(s, project_id)
+            return {
+                "run_id": None if run is None else str(run.id),
+                "total": len(rows),
+                "by_status": dict(Counter(f.status for f in rows)),
+                "by_category": dict(Counter(f.category for f in rows)),
+                "remaining_open": [
+                    {
+                        "id": str(f.id),
+                        "subject_key": f.subject_key,
+                        "rule_id": f.rule_id,
+                        "category": f.category,
+                        "severity": f.severity,
+                    }
+                    for f in rows
+                    if f.status == "open"
+                ],
+            }
+
+    def apply_decision(
+        self, project_id: str, finding: dict[str, Any], decision: dict[str, Any]
+    ) -> dict[str, Any]:
+        try:
+            with self._sf() as s:
+                self._apply(s, finding, decision)
+        except ApiProblem as exc:
+            return {"outcome": "rejected", "problem": _problem(exc)}
+        return {"outcome": "applied", "problem": None}
+
+    def _apply(self, s: Session, finding: dict[str, Any], d: dict[str, Any]) -> None:
+        fid = uuid.UUID(finding["id"])
+        actor = str(d.get("reviewer") or "local")
+        comment = d.get("comment")
+        kind = d["decision"]
+        if kind in ("confirm", "dismiss"):
+            service.update_finding_status(
+                s,
+                fid,
+                status="confirmed" if kind == "confirm" else "dismissed",
+                comment=comment,
+                expected_version=int(d["expected_version"]),
+                actor=actor,
+            )
+            return
+        # correct: append-only field review through the existing review service; the finding
+        # is then closed by the revalidation node (resolved_by_correction) if the data now pass.
+        row = s.get(ValidationFinding, fid)
+        if row is None:
+            raise ApiProblem(404, "not-found", "Finding not found")
+        if row.version != int(d["expected_version"]):
+            raise ApiProblem(
+                409, "finding-conflict", "Finding conflict",
+                "The finding was changed since you loaded it", current_version=row.version,
+            )  # fmt: skip
+        if row.status != "open":
+            raise ApiProblem(409, "not-pending", "Finding is not open", f"status={row.status}")
+        candidates: list[str] = finding.get("field_ids", [])
+        wanted = d.get("field_id")
+        if wanted is not None:
+            if wanted not in candidates:
+                raise ApiProblem(
+                    422, "validation-error", "Validation error",
+                    "field_id is not linked to this finding",
+                )  # fmt: skip
+            field_id = wanted
+        elif len(candidates) == 1:
+            field_id = candidates[0]
+        else:
+            raise ApiProblem(
+                422, "not-correctable", "Finding cannot be corrected here",
+                "A correction needs exactly one linked extracted field (pass field_id)"
+                if candidates
+                else "This finding is not linked to an extracted field",
+            )  # fmt: skip
+        field = s.get(ExtractedField, uuid.UUID(field_id))
+        if field is None:
+            raise ApiProblem(404, "not-found", "Field not found")
+        run = s.get(ExtractionRun, field.extraction_run_id)
+        assert run is not None
+        latest = review_service.latest_review(s, run.document_id, field.field_name)
+        review_service.add_review(
+            s,
+            field,
+            run.document_id,
+            action="correct",
+            value=d.get("corrected_value"),
+            reason_code=REASON_CODE,
+            comment=comment,
+            reviewer=actor,
+            expected_seq=latest.seq if latest else 0,
+        )
+        service.add_event(
+            s, fid, service._next_seq(s, fid), "comment", row.status, row.status, actor,
+            f"correction of {field.field_name} applied via review session"
+            + (f": {comment}" if comment else ""),
+        )  # fmt: skip
+        s.commit()

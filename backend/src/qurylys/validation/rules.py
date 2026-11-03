@@ -1,0 +1,790 @@
+# ruff: noqa: RUF001
+"""Pure rule evaluation: inputs (``BoqDoc``/``ContractDoc``) -> ``FindingDraft`` list.
+
+Rule groups (``boq``, ``contract``, ``compare``) are isolated: an exception in one becomes a
+``rule_error`` finding and the group is reported in ``EvalResult.failed_groups`` (BP-05 F3);
+the other groups still report."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections import defaultdict
+from collections.abc import Callable, Sequence
+from decimal import Decimal
+from functools import partial
+from typing import Any
+
+from qurylys.extraction.rules.contract import homoglyph_candidate
+from qurylys.validation import vat as vat_mod
+from qurylys.validation.arithmetic import check_line, check_sum
+from qurylys.validation.config import ValidationConfig
+from qurylys.validation.messages import render
+from qurylys.validation.model import (
+    BoqDoc,
+    ContractDoc,
+    EvalResult,
+    Evidence,
+    FindingDraft,
+    LineIn,
+)
+from qurylys.validation.money import dec_str, fmt_ru, quant2
+
+REQUIRED_FIELDS = ("description", "unit", "quantity", "unit_price", "line_total")
+_FIELD_RU = {
+    "description": "наименование",
+    "unit": "единица измерения",
+    "quantity": "количество",
+    "unit_price": "цена",
+    "line_total": "сумма",
+}
+_RAW_ATTR = {
+    "quantity": "quantity_raw",
+    "unit_price": "unit_price_raw",
+    "line_total": "line_total_raw",
+}
+_BASIS_RU = {
+    "computed_sum": "сумма позиций",
+    "stated_total": "итог ведомости",
+    "total_with_vat": "итог ведомости с НДС",
+}
+
+
+# --------------------------------------------------------------------------- evidence
+
+
+def _ev(
+    doc: BoqDoc | ContractDoc, page_no: int, bbox: Any, label: str, text: str | None
+) -> Evidence:
+    dims = doc.page_dims.get(page_no) if isinstance(doc, BoqDoc) else None
+    return {
+        "document_id": str(doc.document_id),
+        "page_no": page_no,
+        "bbox": [float(x) for x in bbox],
+        "label": label,
+        "text": text,
+        "page_width": dims[0] if dims else None,
+        "page_height": dims[1] if dims else None,
+    }
+
+
+def _line_evidence(doc: BoqDoc, line: LineIn, roles: Sequence[str]) -> list[Evidence]:
+    out: list[Evidence] = []
+    for role in roles:
+        cell = line.cells.get(role)
+        if cell and cell.get("bbox"):
+            out.append(_ev(doc, int(cell["page_no"]), cell["bbox"], role, cell.get("text")))
+    if not out:
+        out.append(_ev(doc, line.page_no, line.row_bbox, "row", line.description))
+    return out
+
+
+def _line_ids(*lines: LineIn) -> tuple[Any, ...]:
+    return tuple(ln.boq_line_id for ln in lines if ln.boq_line_id is not None)
+
+
+# --------------------------------------------------------------------------- BoQ rules
+
+
+def _items(doc: BoqDoc) -> list[LineIn]:
+    return [ln for ln in doc.lines if ln.row_kind == "item"]
+
+
+def _boq_line_findings(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
+    out: list[FindingDraft] = []
+    did = doc.document_id
+    for ln in _items(doc):
+        base: dict[str, Any] = {"row": ln.row_index, "code": ln.code}
+        bad_fields: set[str] = set()
+        for role, attr in _RAW_ATTR.items():
+            raw = getattr(ln, attr)
+            if f"unparseable:{role}" in ln.flags:
+                bad_fields.add(role)
+                out.append(
+                    FindingDraft(
+                        "boq.unparseable_number.v1",
+                        f"boq.unparseable_number:{did}:{ln.row_index}:{role}",
+                        "unsupported_value",
+                        "warning",
+                        render("boq.unparseable_number", **base, raw=raw, field=_FIELD_RU[role]),
+                        did,
+                        details={"field": role, "raw": raw},
+                        affected_fields=(role,),
+                        affected_lines=(ln.row_index,),
+                        evidence=tuple(_line_evidence(doc, ln, [role])),
+                        line_ids=_line_ids(ln),
+                    )
+                )
+            if f"ambiguous:{role}" in ln.flags:
+                out.append(
+                    FindingDraft(
+                        "boq.number_ambiguous.v1",
+                        f"boq.number_ambiguous:{did}:{ln.row_index}:{role}",
+                        "requires_review",
+                        "warning",
+                        render("boq.number_ambiguous", **base, raw=raw, field=_FIELD_RU[role]),
+                        did,
+                        details={"field": role, "raw": raw},
+                        affected_fields=(role,),
+                        affected_lines=(ln.row_index,),
+                        evidence=tuple(_line_evidence(doc, ln, [role])),
+                        line_ids=_line_ids(ln),
+                    )
+                )
+        missing = [
+            f
+            for f in REQUIRED_FIELDS
+            if f not in bad_fields
+            and not (getattr(ln, _RAW_ATTR.get(f, f if f != "unit" else "unit_raw")) or "").strip()
+        ]
+        if missing:
+            out.append(
+                FindingDraft(
+                    "boq.missing_value.v1",
+                    f"boq.missing_value:{did}:{ln.row_index}",
+                    "missing",
+                    "warning",
+                    render(
+                        "boq.missing_value", **base, fields=", ".join(_FIELD_RU[f] for f in missing)
+                    ),
+                    did,
+                    details={"missing": missing},
+                    affected_fields=tuple(missing),
+                    affected_lines=(ln.row_index,),
+                    evidence=tuple(_line_evidence(doc, ln, ["code", "description"])),
+                    line_ids=_line_ids(ln),
+                )
+            )
+        q, p, t = ln.quantity, ln.unit_price, ln.line_total
+        if q is not None and p is not None and t is not None:
+            chk = check_line(q, p, t, cfg.line_tolerance)
+            if not chk.within_tolerance:
+                out.append(
+                    FindingDraft(
+                        "boq.line_arithmetic.v1",
+                        f"boq.line_arithmetic:{did}:{ln.row_index}",
+                        "arithmetic_mismatch",
+                        "error",
+                        render(
+                            "boq.line_arithmetic",
+                            **base,
+                            quantity=fmt_ru(q),
+                            unit_price=fmt_ru(p),
+                            computed=fmt_ru(chk.computed),
+                            stated=fmt_ru(t),
+                            difference=fmt_ru(chk.difference),
+                            tolerance=fmt_ru(cfg.line_tolerance),
+                        ),
+                        did,
+                        expected=chk.computed,
+                        actual=t,
+                        details={
+                            "quantity": dec_str(q),
+                            "unit_price": dec_str(p),
+                            "computed": dec_str(chk.computed),
+                            "stated": dec_str(t),
+                            "difference": dec_str(chk.difference),
+                            "tolerance": dec_str(cfg.line_tolerance),
+                        },
+                        affected_fields=("quantity", "unit_price", "line_total"),
+                        affected_lines=(ln.row_index,),
+                        evidence=tuple(
+                            _line_evidence(doc, ln, ["quantity", "unit_price", "line_total"])
+                        ),
+                        line_ids=_line_ids(ln),
+                    )
+                )
+        for fname, val in (("quantity", q), ("unit_price", p)):
+            if val is not None and val <= 0:
+                out.append(
+                    FindingDraft(
+                        "boq.nonpositive.v1",
+                        f"boq.nonpositive:{did}:{ln.row_index}:{fname}",
+                        "document_inconsistency",
+                        "warning",
+                        render(
+                            "boq.nonpositive", **base, field=_FIELD_RU[fname], value=fmt_ru(val)
+                        ),
+                        did,
+                        actual=val,
+                        details={"field": fname, "value": dec_str(val)},
+                        affected_fields=(fname,),
+                        affected_lines=(ln.row_index,),
+                        evidence=tuple(_line_evidence(doc, ln, [fname])),
+                        line_ids=_line_ids(ln),
+                    )
+                )
+        if ln.unit_raw and ln.unit_normalized is None:
+            out.append(
+                FindingDraft(
+                    "boq.unknown_unit.v1",
+                    f"boq.unknown_unit:{did}:{ln.row_index}",
+                    "unsupported_value",
+                    "info",
+                    render("boq.unknown_unit", **base, unit=ln.unit_raw),
+                    did,
+                    details={"unit_raw": ln.unit_raw},
+                    affected_fields=("unit",),
+                    affected_lines=(ln.row_index,),
+                    evidence=tuple(_line_evidence(doc, ln, ["unit"])),
+                    line_ids=_line_ids(ln),
+                )
+            )
+    return out
+
+
+def _duplicate_codes(doc: BoqDoc) -> list[FindingDraft]:
+    by_code: dict[str, list[LineIn]] = defaultdict(list)
+    for ln in _items(doc):
+        if ln.item_code:
+            by_code[ln.item_code].append(ln)
+    out: list[FindingDraft] = []
+    for code, lines in by_code.items():
+        if len(lines) > 1:
+            rows = ", ".join(str(ln.row_index) for ln in lines)
+            out.append(
+                FindingDraft(
+                    "boq.duplicate_code.v1",
+                    f"boq.duplicate_code:{doc.document_id}:{code}",
+                    "document_inconsistency",
+                    "warning",
+                    render("boq.duplicate_code", code=code, rows=rows),
+                    doc.document_id,
+                    details={"code": code, "rows": [ln.row_index for ln in lines]},
+                    affected_fields=("item_code",),
+                    affected_lines=tuple(ln.row_index for ln in lines),
+                    evidence=tuple(e for ln in lines for e in _line_evidence(doc, ln, ["code"])),
+                    line_ids=_line_ids(*lines),
+                )
+            )
+    return out
+
+
+def _sums(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
+    out: list[FindingDraft] = []
+    did = doc.document_id
+    items = _items(doc)
+    totals = [ln for ln in doc.lines if ln.row_kind == "total" and ln.line_total is not None]
+    unknown = [ln.row_index for ln in items if ln.line_total is None]
+    if totals and not unknown:
+        total = totals[0]
+        assert total.line_total is not None
+        parts = [ln.line_total for ln in items if ln.line_total is not None]
+        chk = check_sum(parts, total.line_total, cfg.line_tolerance)
+        if not chk.within_tolerance:
+            allowed = cfg.line_tolerance * max(1, len(parts))
+            out.append(
+                FindingDraft(
+                    "boq.sum_total.v1",
+                    f"boq.sum_total:{did}",
+                    "arithmetic_mismatch",
+                    "error",
+                    render(
+                        "boq.sum_total",
+                        computed=fmt_ru(chk.computed),
+                        stated=fmt_ru(total.line_total),
+                        difference=fmt_ru(chk.difference),
+                        tolerance=fmt_ru(allowed),
+                    ),
+                    did,
+                    expected=chk.computed,
+                    actual=total.line_total,
+                    details={
+                        "computed": dec_str(chk.computed),
+                        "stated": dec_str(total.line_total),
+                        "difference": dec_str(chk.difference),
+                        "lines": len(parts),
+                        "tolerance": dec_str(allowed),
+                    },
+                    affected_fields=("line_total",),
+                    affected_lines=(total.row_index,),
+                    evidence=tuple(_line_evidence(doc, total, ["line_total"])),
+                    line_ids=_line_ids(total),
+                )
+            )
+    elif not totals:
+        known = sum((ln.line_total for ln in items if ln.line_total is not None), Decimal(0))
+        out.append(
+            FindingDraft(
+                "boq.total_missing.v1",
+                f"boq.total_missing:{did}",
+                "missing",
+                "info",
+                render("boq.total_missing", computed=fmt_ru(known)),
+                did,
+                actual=known,
+                details={"computed_sum": dec_str(known)},
+            )
+        )
+    else:
+        out.append(
+            FindingDraft(
+                "boq.sum_skipped.v1",
+                f"boq.sum_skipped:{did}",
+                "missing",
+                "info",
+                render("boq.sum_skipped", rows=", ".join(map(str, unknown))),
+                did,
+                details={"rows": unknown},
+                affected_lines=tuple(unknown),
+            )
+        )
+
+    # Section subtotals: running sum since the last section or subtotal row.
+    run: list[Decimal] = []
+    incomplete = False
+    for ln in doc.lines:
+        if ln.row_kind == "item":
+            if ln.line_total is None:
+                incomplete = True
+            else:
+                run.append(ln.line_total)
+        elif ln.row_kind == "section":
+            run, incomplete = [], False
+        elif ln.row_kind == "subtotal":
+            if ln.line_total is not None and not incomplete:
+                chk = check_sum(run, ln.line_total, cfg.line_tolerance)
+                if not chk.within_tolerance:
+                    allowed = cfg.line_tolerance * max(1, len(run))
+                    out.append(
+                        FindingDraft(
+                            "boq.subtotal.v1",
+                            f"boq.subtotal:{did}:{ln.row_index}",
+                            "arithmetic_mismatch",
+                            "error",
+                            render(
+                                "boq.subtotal",
+                                section=ln.section or "",
+                                row=ln.row_index,
+                                computed=fmt_ru(chk.computed),
+                                stated=fmt_ru(ln.line_total),
+                                difference=fmt_ru(chk.difference),
+                                tolerance=fmt_ru(allowed),
+                            ),
+                            did,
+                            expected=chk.computed,
+                            actual=ln.line_total,
+                            details={
+                                "computed": dec_str(chk.computed),
+                                "stated": dec_str(ln.line_total),
+                                "difference": dec_str(chk.difference),
+                            },
+                            affected_fields=("line_total",),
+                            affected_lines=(ln.row_index,),
+                            evidence=tuple(_line_evidence(doc, ln, ["line_total"])),
+                            line_ids=_line_ids(ln),
+                        )
+                    )
+            run, incomplete = [], False
+    return out
+
+
+_PERCENT = re.compile(r"(\d{1,2}(?:[.,]\d+)?)\s*%")
+
+
+def _vat_chain(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
+    def first(kind: str) -> LineIn | None:
+        return next(
+            (ln for ln in doc.lines if ln.row_kind == kind and ln.line_total is not None), None
+        )
+
+    net, vat, gross = first("total"), first("vat"), first("total_with_vat")
+    out: list[FindingDraft] = []
+    did = doc.document_id
+    if net and vat and gross and None not in (net.line_total, vat.line_total, gross.line_total):
+        assert net.line_total is not None and vat.line_total is not None
+        assert gross.line_total is not None
+        chk = check_sum([net.line_total, vat.line_total], gross.line_total, cfg.line_tolerance)
+        if not chk.within_tolerance:
+            out.append(
+                FindingDraft(
+                    "boq.vat_total.v1",
+                    f"boq.vat_total:{did}",
+                    "document_inconsistency",
+                    "warning",
+                    render(
+                        "boq.vat_total",
+                        net=fmt_ru(net.line_total),
+                        vat=fmt_ru(vat.line_total),
+                        computed=fmt_ru(chk.computed),
+                        stated=fmt_ru(gross.line_total),
+                        difference=fmt_ru(chk.difference),
+                        tolerance=fmt_ru(cfg.line_tolerance * 2),
+                    ),
+                    did,
+                    expected=chk.computed,
+                    actual=gross.line_total,
+                    details={
+                        "computed": dec_str(chk.computed),
+                        "stated": dec_str(gross.line_total),
+                    },
+                    affected_fields=("line_total",),
+                    affected_lines=(net.row_index, vat.row_index, gross.row_index),
+                    evidence=tuple(
+                        e
+                        for ln in (net, vat, gross)
+                        for e in _line_evidence(doc, ln, ["line_total"])
+                    ),
+                    line_ids=_line_ids(net, vat, gross),
+                )
+            )
+    if net and vat and net.line_total is not None and vat.line_total is not None:
+        m = _PERCENT.search(vat.description or "")
+        if m:
+            rate = Decimal(m.group(1).replace(",", ".")) / 100
+            expected = quant2(net.line_total * rate)
+            diff = expected - vat.line_total
+            if abs(diff) > cfg.line_tolerance:
+                out.append(
+                    FindingDraft(
+                        "boq.vat_rate.v1",
+                        f"boq.vat_rate:{did}",
+                        "document_inconsistency",
+                        "warning",
+                        render(
+                            "boq.vat_rate",
+                            rate=m.group(1),
+                            net=fmt_ru(net.line_total),
+                            computed=fmt_ru(expected),
+                            stated=fmt_ru(vat.line_total),
+                            difference=fmt_ru(diff),
+                            tolerance=fmt_ru(cfg.line_tolerance),
+                        ),
+                        did,
+                        expected=expected,
+                        actual=vat.line_total,
+                        details={"rate": str(rate), "difference": dec_str(diff)},
+                        affected_fields=("line_total",),
+                        affected_lines=(vat.row_index,),
+                        evidence=tuple(_line_evidence(doc, vat, ["line_total"])),
+                        line_ids=_line_ids(vat),
+                    )
+                )
+    return out
+
+
+def boq_findings(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
+    if not _items(doc):
+        return [
+            FindingDraft(
+                "boq.no_lines.v1",
+                f"boq.no_lines:{doc.document_id}",
+                "missing",
+                "warning",
+                render("boq.no_lines"),
+                doc.document_id,
+            )
+        ]
+    return [
+        *_boq_line_findings(doc, cfg),
+        *_duplicate_codes(doc),
+        *_sums(doc, cfg),
+        *_vat_chain(doc, cfg),
+    ]
+
+
+# --------------------------------------------------------------------------- contract rules
+
+
+def contract_findings(doc: ContractDoc, cfg: ValidationConfig) -> list[FindingDraft]:
+    out: list[FindingDraft] = []
+    if doc.contract_number:
+        # Contracts here are RU/KZ documents: the surrounding text is Cyrillic.
+        candidate = homoglyph_candidate(doc.contract_number)
+        if candidate:
+            fid = doc.field_ids.get("contract_number")
+            out.append(
+                FindingDraft(
+                    "contract.number_homoglyph.v1",
+                    f"contract.number_homoglyph:{doc.document_id}",
+                    "requires_review",
+                    "warning",
+                    render(
+                        "contract.number_homoglyph", raw=doc.contract_number, candidate=candidate
+                    ),
+                    doc.document_id,
+                    details={
+                        "flag": "homoglyph_suspected",
+                        "raw": doc.contract_number,
+                        "candidate": candidate,
+                    },
+                    affected_fields=("contract_number",),
+                    evidence=tuple(doc.evidence.get("contract_number", [])),
+                    field_ids=(fid,) if fid else (),
+                )
+            )
+    return out
+
+
+# --------------------------------------------------------------------------- compare
+
+
+def _variant_label(v: vat_mod.Variant) -> str:
+    basis = _BASIS_RU[v.basis]
+    pct = f"{(v.rate * 100).normalize():f}%" if v.rate is not None else ""
+    if v.code == "plus_vat":
+        return f"{basis} + НДС {pct}"
+    if v.code == "minus_vat":
+        return f"{basis} без НДС {pct}"
+    return basis
+
+
+def _boq_values(boq: BoqDoc) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
+    items = _items(boq)
+    computed = (
+        sum((ln.line_total for ln in items if ln.line_total is not None), Decimal(0))
+        if items and all(ln.line_total is not None for ln in items)
+        else None
+    )
+
+    def stated(kind: str) -> Decimal | None:
+        return next(
+            (
+                ln.line_total
+                for ln in boq.lines
+                if ln.row_kind == kind and ln.line_total is not None
+            ),
+            None,
+        )
+
+    return computed, stated("total"), stated("total_with_vat")
+
+
+def compare_findings(
+    contract: ContractDoc, boq: BoqDoc, cfg: ValidationConfig
+) -> list[FindingDraft]:
+    key = f"compare.contract_boq_total:{contract.document_id}:{boq.document_id}"
+    rid = "compare.contract_boq_total.v1"
+    docs = contract.document_id
+    cfield = tuple(
+        fid for n, fid in contract.field_ids.items() if n in ("total_amount", "contract_date")
+    )
+
+    def missing(what: str) -> list[FindingDraft]:
+        return [
+            FindingDraft(
+                rid,
+                key,
+                "missing",
+                "warning",
+                render("compare.missing", what=what),
+                docs,
+                details={"missing": what},
+                affected_fields=("total_amount",),
+                evidence=tuple(contract.evidence.get("total_amount", [])),
+                field_ids=cfield,
+            )
+        ]
+
+    if contract.total_amount is None:
+        return missing("не извлечена сумма договора")
+    computed, stated_total, with_vat = _boq_values(boq)
+    if computed is None and stated_total is None and with_vat is None:
+        return missing("в ведомости нет распознанных итоговых значений")
+
+    end = vat_mod.deadline_end(contract.contract_date, contract.deadline)
+    decision = vat_mod.applicable_rates(contract.contract_date, end, cfg.vat_periods)
+    variants = vat_mod.build_variants(computed, stated_total, with_vat, decision.rates)
+    total = contract.total_amount
+    matched = [v for v in variants if abs(total - v.value) <= cfg.compare_tolerance]
+    closest = min(variants, key=lambda v: abs(total - v.value))
+    independent = [v for v in matched if not v.rate_dependent]
+
+    def labels(vs: Sequence[vat_mod.Variant]) -> str:
+        return "; ".join(dict.fromkeys(_variant_label(v) for v in vs))
+
+    rates_txt = ", ".join(f"{(r * 100).normalize():f}%" for r in decision.rates)
+    details: dict[str, Any] = {
+        "contract_total": dec_str(total),
+        "contract_date": contract.contract_date.isoformat() if contract.contract_date else None,
+        "boq": {
+            "computed_sum": dec_str(computed) if computed is not None else None,
+            "stated_total": dec_str(stated_total) if stated_total is not None else None,
+            "total_with_vat": dec_str(with_vat) if with_vat is not None else None,
+        },
+        "vat_rates_tried": [str(r) for r in decision.rates],
+        "vat_decision": decision.reason,
+        "vat_rate_certain": decision.certain,
+        "tolerance": dec_str(cfg.compare_tolerance),
+        "currency": {
+            "contract": contract.currency,
+            "boq": None,
+            "note": "BoQ currency is not extracted",
+        },
+        "variants": [
+            {
+                "label": _variant_label(v),
+                "value": dec_str(v.value),
+                "matched": v in matched,
+            }
+            for v in variants
+        ],
+    }
+    evidence = (
+        *contract.evidence.get("total_amount", []),
+        *(
+            e
+            for ln in boq.lines
+            if ln.row_kind in ("total", "total_with_vat")
+            for e in _line_evidence(boq, ln, ["line_total"])
+        ),
+    )
+    line_ids = _line_ids(*(ln for ln in boq.lines if ln.row_kind in ("total", "total_with_vat")))
+    common: dict[str, Any] = {
+        "document_id": docs,
+        "expected": closest.value,
+        "actual": total,
+        "details": details,
+        "affected_fields": ("total_amount",),
+        "evidence": tuple(evidence),
+        "line_ids": line_ids,
+        "field_ids": cfield,
+    }
+    diff = total - closest.value
+    contract_s = fmt_ru(total)
+
+    certain_match = independent or (matched if decision.certain else [])
+    if certain_match:
+        return [
+            FindingDraft(
+                rid,
+                key,
+                "document_inconsistency",
+                "info",
+                render("compare.consistent", contract=contract_s, variants=labels(certain_match)),
+                **{**common, "expected": certain_match[0].value},
+            )
+        ]
+    if matched:  # only rate-dependent matches and the rate is not certain
+        details["consistent_under"] = labels(matched)
+        return [
+            FindingDraft(
+                rid,
+                key,
+                "requires_review",
+                "warning",
+                render(
+                    "compare.rate_uncertain",
+                    reason=_RATE_REASON[decision.reason],
+                    rates=rates_txt,
+                    contract=contract_s,
+                    matched=labels(matched),
+                ),
+                **{**common, "expected": matched[0].value},
+            )
+        ]
+    template = "compare.review" if decision.certain else "compare.rate_uncertain_nomatch"
+    return [
+        FindingDraft(
+            rid,
+            key,
+            "requires_review",
+            "warning",
+            render(
+                template,
+                reason=_RATE_REASON[decision.reason],
+                rates=rates_txt,
+                contract=contract_s,
+                variants=labels(variants),
+                closest=_variant_label(closest),
+                closest_value=fmt_ru(closest.value),
+                difference=fmt_ru(diff),
+            ),
+            **common,
+        )
+    ]
+
+
+_RATE_REASON = {
+    "date_missing": "дата договора не извлечена",
+    "spans_boundary": "срок договора пересекает дату смены ставки",
+    "single": "ставка определена по дате договора",
+    "deadline_unknown": "ставка определена по дате договора, срок договора не установлен",
+}
+
+
+# --------------------------------------------------------------------------- evaluate
+
+
+def inputs_digest(boqs: Sequence[BoqDoc], contracts: Sequence[ContractDoc]) -> str:
+    payload = {
+        "boq": [
+            {
+                "doc": str(b.document_id),
+                "lines": [
+                    [
+                        ln.row_index, ln.row_kind, ln.item_code, ln.description, ln.unit_raw,
+                        ln.quantity_raw, ln.unit_price_raw, ln.line_total_raw, list(ln.flags),
+                    ]
+                    for ln in b.lines
+                ],
+            }
+            for b in boqs
+        ],
+        "contracts": [
+            {
+                "doc": str(c.document_id),
+                "number": c.contract_number,
+                "date": c.contract_date,
+                "total": c.total_amount,
+                "currency": c.currency,
+                "deadline": c.deadline,
+            }
+            for c in contracts
+        ],
+    }  # fmt: skip
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode()
+    ).hexdigest()
+
+
+def _group(result: EvalResult, name: str, key: str, fn: Callable[[], list[FindingDraft]]) -> None:
+    try:
+        result.drafts.extend(fn())
+    except Exception as exc:  # isolation: reported as rule_error, never a silent pass
+        result.failed_groups.append(name)
+        result.drafts.append(
+            FindingDraft(
+                "rule_error.v1",
+                f"rule_error:{key}",
+                "rule_error",
+                "error",
+                render("rule_error", group=name, error=type(exc).__name__),
+                details={"group": name, "error": type(exc).__name__, "message": str(exc)[:500]},
+            )
+        )
+
+
+def evaluate(
+    boqs: Sequence[BoqDoc], contracts: Sequence[ContractDoc], cfg: ValidationConfig | None = None
+) -> EvalResult:
+    """Run all rules. ``boqs``/``contracts`` are ordered oldest -> newest; the comparison uses
+    the newest of each kind and notes when several exist (the reviewer confirms the choice)."""
+    cfg = cfg or ValidationConfig()
+    result = EvalResult(inputs_hash=inputs_digest(boqs, contracts))
+    for b in boqs:
+        _group(result, "boq", f"boq:{b.document_id}", partial(boq_findings, b, cfg))
+    for c in contracts:
+        _group(result, "contract", f"contract:{c.document_id}", partial(contract_findings, c, cfg))
+    if contracts and boqs:
+        contract, boq = contracts[-1], boqs[-1]
+
+        def compare() -> list[FindingDraft]:
+            out = compare_findings(contract, boq, cfg)
+            for kind, docs in (("договор", contracts), ("ведомость объёмов", boqs)):
+                if len(docs) > 1:
+                    out.append(
+                        FindingDraft(
+                            "compare.selection.v1",
+                            f"compare.selection:{kind}",
+                            "requires_review",
+                            "info",
+                            render("compare.selection", kind=kind, count=len(docs)),
+                            details={"kind": kind, "count": len(docs)},
+                        )
+                    )
+            return out
+
+        _group(result, "compare", "compare", compare)
+    return result

@@ -117,7 +117,10 @@ class FieldOut(BaseModel):
     evidence_status: str
     evidence: list[EvidenceOut]
     validation_status: Literal["ok", "warning", "error", "unchecked"] = "unchecked"
+    # At most the newest REVIEWS_INLINE_CAP reviews; page the rest via
+    # GET /documents/{id}/fields/{field_id}/reviews.
     reviews: list[ReviewOut]
+    reviews_truncated: bool = False
 
 
 class FieldsOut(BaseModel):

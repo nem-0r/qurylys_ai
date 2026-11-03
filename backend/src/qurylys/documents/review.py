@@ -13,6 +13,32 @@ from qurylys.api.errors import ApiProblem
 from qurylys.db.ids import new_id
 from qurylys.db.models import ExtractedField, ExtractionRun, FieldReview
 
+MAX_DECIMAL_INPUT_CHARS = 64
+MAX_DECIMAL_DIGITS = 28
+MAX_DECIMAL_ADJUSTED = 30  # |10^n| bound: 1e30 is far beyond any contract amount
+MAX_DECIMAL_SCALE = 12
+
+
+def _bounded_decimal(raw: str) -> Decimal:
+    """Parse a decimal with every dimension bounded BEFORE it is ever expanded to text.
+
+    `Decimal("1e1000000000")` parses instantly but `format(x, "f")` would allocate a gigabyte.
+    """
+    if len(raw) > MAX_DECIMAL_INPUT_CHARS:
+        raise InvalidOperation
+    number = Decimal(raw)
+    if not number.is_finite():
+        raise InvalidOperation
+    sign, digits, exponent = number.as_tuple()
+    del sign
+    if not isinstance(exponent, int) or len(digits) > MAX_DECIMAL_DIGITS:
+        raise InvalidOperation
+    if number != 0 and abs(number.adjusted()) > MAX_DECIMAL_ADJUSTED:
+        raise InvalidOperation
+    if exponent < -MAX_DECIMAL_SCALE or exponent > MAX_DECIMAL_ADJUSTED:
+        raise InvalidOperation
+    return number
+
 
 def normalize_correction(value_type: str, value: str) -> str:
     """Validate a corrected value against the field type; return its canonical form."""
@@ -22,9 +48,7 @@ def normalize_correction(value_type: str, value: str) -> str:
         )
     try:
         if value_type == "decimal":
-            number = Decimal(re.sub(r"[\s\u00a0]", "", value).replace(",", "."))
-            if not number.is_finite():
-                raise InvalidOperation
+            number = _bounded_decimal(re.sub(r"[\s\u00a0]", "", value).replace(",", "."))
             return format(number, "f")
         if value_type == "date":
             return date.fromisoformat(value).isoformat()

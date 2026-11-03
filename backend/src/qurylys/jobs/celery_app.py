@@ -1,4 +1,16 @@
-"""Celery app. Reliability: late acks + reject on worker loss, one task at a time per worker."""
+"""Celery app. Reliability: late acks + reject on worker loss, one task at a time per worker.
+
+Recovery (findings #12/#15): `beat_schedule` runs the sweeper every `sweeper_interval_s`
+(default 60 s). It needs a beat process next to the worker:
+
+    uv run celery -A qurylys.jobs.celery_app beat --loglevel=info          # separate process
+    uv run celery -A qurylys.jobs.celery_app worker -B --loglevel=info     # solo dev: worker + beat
+
+Without beat, a QUEUED job whose publish failed or a PROCESSING job whose worker died stays
+stuck until someone calls `qurylys.sweep_stuck_jobs` manually. Hard limits: the solo pool cannot
+enforce `task_time_limit`; the PDF pipeline therefore runs in a supervised child process with
+its own wall/CPU/memory limits (jobs/isolation.py).
+"""
 
 from celery import Celery
 
@@ -23,4 +35,11 @@ celery_app.conf.update(
     # "expected 3, got 0"). One solo process also fits the 8 GB dev envelope; scale out by
     # running more worker processes, not prefork children. Override with `--pool` if needed.
     worker_pool="solo",
+    beat_schedule={
+        "sweep-stuck-jobs": {
+            "task": "qurylys.sweep_stuck_jobs",
+            "schedule": float(get_settings().sweeper_interval_s),
+            "options": {"expires": float(get_settings().sweeper_interval_s)},
+        }
+    },
 )

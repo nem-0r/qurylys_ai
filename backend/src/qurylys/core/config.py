@@ -1,5 +1,6 @@
 """Application settings loaded from environment variables (12-factor style)."""
 
+import re
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -7,6 +8,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+
+_MASK_RE = re.compile(r"(://[^:/@]*:)[^@]*@")
 
 # backend/ directory: relative paths in settings resolve here, never against the process cwd.
 BACKEND_DIR = Path(__file__).resolve().parents[3]
@@ -49,6 +53,51 @@ class Settings(BaseSettings):
     pipeline_runner: Literal["pymupdf", "unconfigured"] = "pymupdf"
 
     ollama_base_url: str = "http://localhost:11434"
+
+    # --- security hardening (docs/SECURITY_HARDENING.md) ---
+    # Single-tenant bearer token. Unset = open API (local dev only; loud warning when env != dev).
+    api_token: SecretStr | None = None
+    # Hosted OpenAI-compatible endpoints must be https and their host must be listed here; the
+    # API key is only ever sent to such hosts. Loopback hosts are local (never hosted, no key).
+    hosted_llm_allowed_hosts: list[str] = [
+        "api.openai.com",
+        "openrouter.ai",
+        "generativelanguage.googleapis.com",
+    ]
+
+    # Child-process isolation of PDF parsing (RLIMIT_AS / RLIMIT_CPU + wall clock). On macOS
+    # RLIMIT_AS is not enforced by the kernel; the CPU and wall limits still are.
+    pipeline_isolation: bool = True
+    pipeline_memory_limit_mb: int = Field(default=3072, ge=64)
+    pipeline_cpu_limit_s: int = Field(default=600, ge=1)
+    pipeline_wall_timeout_s: float = Field(default=900.0, gt=0)
+    upload_inspect_memory_limit_mb: int = Field(default=1024, ge=64)
+    upload_inspect_timeout_s: float = Field(default=30.0, gt=0)
+
+    # Global resource caps (0 disables a cap).
+    max_json_body_bytes: int = Field(default=1024 * 1024, gt=0)
+    max_documents_per_project: int = Field(default=500, ge=0)
+    max_project_storage_bytes: int = Field(default=5 * 1024**3, ge=0)
+    max_active_jobs: int = Field(default=200, ge=0)
+    max_concurrent_uploads: int = Field(default=4, ge=0)
+    max_concurrent_chats: int = Field(default=4, ge=0)
+
+    sweeper_interval_s: int = Field(default=60, ge=5)
+
+    def __repr_args__(self):  # type: ignore[no-untyped-def]
+        """Mask credentials embedded in URLs so repr()/logging never leaks them."""
+        for name, value in super().__repr_args__():
+            if name in ("database_url", "redis_url") and isinstance(value, str):
+                value = mask_url(value)
+            yield name, value
+
+
+def mask_url(url: str) -> str:
+    """Replace the password in a URL with ``***`` (best effort, never raises)."""
+    try:
+        return make_url(url).render_as_string(hide_password=True)
+    except Exception:
+        return _MASK_RE.sub(r"\1***@", url)
 
 
 @lru_cache

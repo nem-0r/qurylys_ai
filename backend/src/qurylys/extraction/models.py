@@ -43,6 +43,13 @@ class ExtractedField(BaseModel):
     reason: str | None = Field(
         default=None, description="Why a not_found field was rejected (e.g. negative_amount)"
     )
+    flags: tuple[str, ...] = Field(
+        default=(), description="Review flags, e.g. 'homoglyph_suspected' (value is NOT rewritten)"
+    )
+    normalized_candidate: str | None = Field(
+        default=None,
+        description="Suggested alternative value for a flagged field; never replaces the raw value",
+    )
 
     @classmethod
     def not_found(

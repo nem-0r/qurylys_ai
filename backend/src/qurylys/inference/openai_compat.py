@@ -29,6 +29,7 @@ from qurylys.inference.base import (
     ModelConfig,
     StructuredRequest,
 )
+from qurylys.inference.endpoint import base_url_is_local, validate_extra_body
 
 
 class OpenAICompatResponse(LlmResponse):
@@ -58,8 +59,15 @@ class OpenAICompatibleLlm:
     ) -> None:
         self._config = config
         self._base_url = base_url.rstrip("/")
-        self._is_hosted = is_hosted
-        self._api_key = api_key
+        # Derived from the URL, never trusted from the caller: remote => hosted, loopback => not.
+        self._is_hosted = not base_url_is_local(self._base_url)
+        # The key goes only to hosted https endpoints (the factory also enforces the allowlist).
+        self._api_key = (
+            api_key if self._is_hosted and self._base_url.startswith("https://") else None
+        )
+        self._extra_body = validate_extra_body(
+            config.extra.get("extra_body"), hosted=self._is_hosted
+        )
         self._price = (prices or {}).get(config.model_id)
         self._client = httpx.Client(transport=transport, timeout=config.timeout_s)
 
@@ -113,7 +121,7 @@ class OpenAICompatibleLlm:
             body["seed"] = c.seed
         if "reasoning_effort" in c.extra:
             body["reasoning_effort"] = c.extra["reasoning_effort"]
-        body.update(c.extra.get("extra_body", {}))
+        body.update(self._extra_body)
         return body
 
     def _post(self, body: dict[str, Any]) -> httpx.Response:
@@ -121,10 +129,14 @@ class OpenAICompatibleLlm:
             return self._client.post(
                 f"{self._base_url}/chat/completions", json=body, headers=self._headers()
             )
-        except httpx.TimeoutException as e:
+        except (httpx.ConnectTimeout, httpx.PoolTimeout) as e:  # never reached the provider
             raise LlmCallError(f"timeout: {type(e).__name__}") from e
-        except httpx.TransportError as e:
-            raise LlmCallError(f"connection error: {type(e).__name__}: {e}") from e
+        except httpx.TimeoutException as e:  # request was sent: generation may be billed
+            raise LlmCallError(f"timeout: {type(e).__name__}", possibly_billed=True) from e
+        except (httpx.ConnectError, httpx.UnsupportedProtocol) as e:
+            raise LlmCallError(f"connection error: {type(e).__name__}") from e
+        except httpx.TransportError as e:  # broke after (possibly) sending
+            raise LlmCallError(f"connection error: {type(e).__name__}", possibly_billed=True) from e
 
     def complete_structured(self, request: StructuredRequest) -> OpenAICompatResponse:
         if self._is_hosted and self._price is None:
@@ -142,14 +154,16 @@ class OpenAICompatibleLlm:
                 mode, fallback = "json_object", True
                 resp = self._post(self._body(request, mode))
         latency_ms = int((time.monotonic() - start) * 1000)
-        self._raise_for_status(resp)
+        self._raise_for_status(resp, hosted=self._is_hosted)
 
         try:
             data = resp.json()
             choice = data["choices"][0]
             raw = choice["message"].get("content") or ""
         except (ValueError, KeyError, IndexError, TypeError, AttributeError) as e:
-            raise LlmCallError(f"malformed provider response: {e}") from e
+            raise LlmCallError(
+                f"malformed provider response: {type(e).__name__}", possibly_billed=True
+            ) from e
 
         parsed: dict[str, Any] | None = None
         err: str | None = None
@@ -185,18 +199,19 @@ class OpenAICompatibleLlm:
         )
 
     @staticmethod
-    def _raise_for_status(resp: httpx.Response) -> None:
+    def _raise_for_status(resp: httpx.Response, *, hosted: bool = True) -> None:
         code = resp.status_code
         if code < 400:
             return
-        snippet = resp.text[:300]
+        # Hosted bodies can echo the prompt or secrets: never copy them into errors/ledgers.
+        snippet = "" if hosted else f": {resp.text[:300]}"
         if code == 429:
-            raise LlmCallError(f"rate limited (429): {snippet}")
+            raise LlmCallError(f"rate limited (429){snippet}")
         if code >= 500:
-            raise LlmCallError(f"provider error ({code}): {snippet}")
+            raise LlmCallError(f"provider error ({code}){snippet}", possibly_billed=True)
         if code in (400, 422):
             raise LlmCallError(
-                f"request rejected ({code}), check schema/params: {snippet}",
+                f"request rejected ({code}), check schema/params{snippet}",
                 kind=FailureKind.MODEL,
             )
-        raise LlmCallError(f"HTTP {code}: {snippet}")
+        raise LlmCallError(f"HTTP {code}{snippet}")

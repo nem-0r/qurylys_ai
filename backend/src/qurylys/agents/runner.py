@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 import re
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
@@ -65,15 +68,50 @@ class AgentRunner:
         self._trace = trace
 
     def run(self, message: str, *, conversation_id: str | None = None) -> ChatAnswer:
+        """Hard deadline (#18): the loop runs in a worker thread and the caller waits at most
+        `total_timeout_s`. On expiry the loop is flagged cancelled (it stops before its next
+        model/tool call; an in-flight HTTP call is bounded by the client timeout, which is
+        capped to the same total) and a partial, clearly marked answer is returned."""
         conv = conversation_id or str(uuid.uuid4())
+        trace: list[ToolTraceEntry] = []
+        usage = Usage()
+        cancelled = threading.Event()
+        pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="chat-turn")
+        future = pool.submit(self._run_loop, message, conv, trace, usage, cancelled)
+        try:
+            return future.result(timeout=self._timeout)
+        except FutureTimeout:
+            cancelled.set()
+            self._fill_usage(usage)
+            return self._timeout_answer(conv, list(trace), usage)
+        finally:
+            pool.shutdown(wait=False)
+
+    def _timeout_answer(self, conv: str, trace: list[ToolTraceEntry], usage: Usage) -> ChatAnswer:
+        return ChatAnswer(
+            conversation_id=conv,
+            answer="Не удалось завершить ответ: превышено время ответа. "
+            "Трассировка вызовов приложена.",
+            tool_trace=trace,
+            model=self._chat.config.model_id,
+            usage=usage,
+            warnings=["timeout"],
+        )
+
+    def _run_loop(
+        self,
+        message: str,
+        conv: str,
+        trace: list[ToolTraceEntry],
+        usage: Usage,
+        cancelled: threading.Event,
+    ) -> ChatAnswer:
         started = time.monotonic()
         tools = self._rt.langchain_tools()
         messages: list[BaseMessage] = [SystemMessage(SYSTEM_PROMPT), HumanMessage(message)]
-        trace: list[ToolTraceEntry] = []
         citations: dict[str, Citation] = {}
         tool_texts: list[str] = [message]
         warnings: list[str] = []
-        usage = Usage()
         final_text: str | None = None
         invalid_calls = 0
         executed = 0
@@ -85,7 +123,7 @@ class AgentRunner:
             )
 
         for _ in range(self._max_iter):
-            if time.monotonic() - started > self._timeout:
+            if cancelled.is_set() or time.monotonic() - started > self._timeout:
                 stop_reason = "timeout"
                 break
             try:
@@ -120,6 +158,9 @@ class AgentRunner:
                 break
 
             for c in calls:
+                if cancelled.is_set():
+                    stop_reason = "timeout"
+                    break
                 if c.get("malformed"):
                     ex = self._rt.execute("__malformed__", None)
                 elif executed >= MAX_TOOL_CALLS:

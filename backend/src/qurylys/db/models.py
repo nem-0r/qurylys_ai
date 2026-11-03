@@ -356,4 +356,195 @@ class FieldReview(Base):
     )
 
 
+BOQ_ROW_KINDS = ("item", "section", "subtotal", "total", "vat", "total_with_vat")
+
+
+class BoqLine(Base):
+    """One structured BoQ row (docs/DATA_MODEL.md boq_line). Raw strings and parsed Decimals are
+    stored side by side; ``cells`` keeps the bbox of every source cell (JSONB: role -> {text,
+    bbox, page_no}); ``row_bbox`` is the displayed-space [x0, y0, x1, y1] of the whole row."""
+
+    __tablename__ = "boq_line"
+    __table_args__ = (
+        UniqueConstraint(
+            "extraction_run_id", "row_index", name="uq_boq_line_extraction_run_id_row_index"
+        ),
+        CheckConstraint(_in("row_kind", BOQ_ROW_KINDS), name="row_kind"),
+        CheckConstraint(_in("method", ("rule", "ocr", "llm", "vlm")), name="method"),
+        CheckConstraint(_in("table_mode", ("ruled", "borderless")), name="table_mode"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    extraction_run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("extraction_run.id", ondelete="CASCADE")
+    )
+    document_page_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("document_page.id"))
+    row_index: Mapped[int] = mapped_column(Integer)
+    row_kind: Mapped[str] = mapped_column(Text, default="item", server_default="item")
+    item_code: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
+    unit_raw: Mapped[str | None] = mapped_column(Text)
+    unit_normalized: Mapped[str | None] = mapped_column(Text)
+    quantity: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    unit_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+    line_total: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    quantity_raw: Mapped[str | None] = mapped_column(Text)
+    unit_price_raw: Mapped[str | None] = mapped_column(Text)
+    line_total_raw: Mapped[str | None] = mapped_column(Text)
+    section: Mapped[str | None] = mapped_column(Text)
+    method: Mapped[str] = mapped_column(Text, default="rule", server_default="rule")
+    table_mode: Mapped[str] = mapped_column(Text)
+    parse_flags: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), default=list, server_default=text("'{}'")
+    )
+    row_bbox: Mapped[list[Decimal]] = mapped_column(ARRAY(Numeric(10, 2)))
+    cells: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    created_at: Mapped[datetime] = _ts()
+
+    page: Mapped[DocumentPage] = relationship(viewonly=True)
+
+
+FINDING_CATEGORIES = (
+    "missing",
+    "arithmetic_mismatch",
+    "unsupported_value",
+    "document_inconsistency",
+    "requires_review",
+    "rule_error",
+)
+FINDING_SEVERITIES = ("info", "warning", "error")
+FINDING_STATUSES = ("open", "confirmed", "dismissed", "resolved_by_correction")
+FINDING_EVENT_TYPES = ("created", "status_changed", "carried_over", "auto_resolved", "comment")
+
+
+class ValidationRun(Base):
+    __tablename__ = "validation_run"
+    __table_args__ = (
+        CheckConstraint(_in("status", ("running", "completed", "failed")), name="status"),
+        Index("ix_validation_run_project_id_created_at", "project_id", text("created_at DESC")),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(Text, default="running")
+    rules_version: Mapped[str] = mapped_column(Text)
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    inputs_hash: Mapped[str | None] = mapped_column(String(64))
+    counts: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _ts()
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ValidationFinding(Base):
+    """A deterministic finding. One row per (validation_run, subject_key); status and version
+    are the only mutable columns, every status change is appended to ``finding_event``."""
+
+    __tablename__ = "validation_finding"
+    __table_args__ = (
+        UniqueConstraint(
+            "validation_run_id",
+            "subject_key",
+            name="uq_validation_finding_validation_run_id_subject_key",
+        ),
+        CheckConstraint(_in("category", FINDING_CATEGORIES), name="category"),
+        CheckConstraint(_in("severity", FINDING_SEVERITIES), name="severity"),
+        CheckConstraint(_in("status", FINDING_STATUSES), name="status"),
+        CheckConstraint(_in("provenance", ("rule", "model")), name="provenance"),
+        Index("ix_validation_finding_project_id_created_at", "project_id", "created_at"),
+        Index("ix_validation_finding_validation_run_id_status", "validation_run_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    validation_run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("validation_run.id", ondelete="CASCADE")
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"))
+    document_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("document.id", ondelete="SET NULL")
+    )
+    category: Mapped[str] = mapped_column(Text)
+    severity: Mapped[str] = mapped_column(Text)
+    rule_id: Mapped[str] = mapped_column(Text)
+    subject_key: Mapped[str] = mapped_column(Text)
+    provenance: Mapped[str] = mapped_column(Text, default="rule", server_default="rule")
+    explanation: Mapped[str] = mapped_column(Text)
+    expected: Mapped[Decimal | None] = mapped_column(Numeric(24, 6))
+    actual: Mapped[Decimal | None] = mapped_column(Numeric(24, 6))
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    affected_fields: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), default=list, server_default=text("'{}'")
+    )
+    affected_lines: Mapped[list[int]] = mapped_column(
+        ARRAY(Integer), default=list, server_default=text("'{}'")
+    )
+    evidence: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(Text, default="open", server_default="open")
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default=text("1"))
+    previous_finding_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("validation_finding.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = _ts()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    events: Mapped[list["FindingEvent"]] = relationship(viewonly=True, order_by="FindingEvent.seq")
+
+
+class FindingEvent(Base):
+    """Append-only history of a finding (a DB trigger rejects UPDATE)."""
+
+    __tablename__ = "finding_event"
+    __table_args__ = (
+        UniqueConstraint("finding_id", "seq", name="uq_finding_event_finding_id_seq"),
+        CheckConstraint(_in("event_type", FINDING_EVENT_TYPES), name="event_type"),
+        CheckConstraint(
+            "from_status IS NULL OR " + _in("from_status", FINDING_STATUSES), name="from_status"
+        ),
+        CheckConstraint(_in("to_status", FINDING_STATUSES), name="to_status"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("validation_finding.id", ondelete="CASCADE")
+    )
+    seq: Mapped[int] = mapped_column(Integer)
+    event_type: Mapped[str] = mapped_column(Text)
+    from_status: Mapped[str | None] = mapped_column(Text)
+    to_status: Mapped[str] = mapped_column(Text)
+    actor: Mapped[str] = mapped_column(Text, default="system")
+    comment: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+
+
+class FindingField(Base):
+    """finding -> extracted_field link (fields affected by the finding)."""
+
+    __tablename__ = "validation_finding_field"
+
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("validation_finding.id", ondelete="CASCADE"), primary_key=True
+    )
+    extracted_field_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("extracted_field.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
+class FindingBoqLine(Base):
+    """finding -> boq_line link (lines affected by the finding)."""
+
+    __tablename__ = "validation_finding_boq_line"
+
+    finding_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("validation_finding.id", ondelete="CASCADE"), primary_key=True
+    )
+    boq_line_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("boq_line.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
 from qurylys.db import research_models  # noqa: E402, F401  (register research tables)

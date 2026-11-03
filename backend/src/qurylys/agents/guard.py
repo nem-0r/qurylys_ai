@@ -83,7 +83,10 @@ class _ChatProvider:
         except LlmCallError:
             raise
         except Exception as e:  # SDK/network errors -> infra failure (ledgered by the guard)
-            raise LlmCallError(f"{type(e).__name__}: chat model call failed") from e
+            # SDK errors are opaque: the request may have been sent and billed (hosted only).
+            raise LlmCallError(
+                f"{type(e).__name__}: chat model call failed", possibly_billed=self._is_hosted
+            ) from e
         if not isinstance(msg, AIMessage):
             raise LlmCallError("chat model returned a non-AI message")
         self.last = msg

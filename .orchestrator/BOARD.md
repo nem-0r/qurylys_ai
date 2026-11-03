@@ -44,3 +44,5 @@ LangChain tools + tool-calling eval; LangGraph review with interrupt/checkpoint;
 - 2026-11-03 iter10 (after limit reset 23:50): OCR (bfac08d) + web UX (bdf6ed6) committed; research-integration agent resumed; dispatched BoQ+validation (owns migrations), LangChain assistant, Codex Research Lab UI.
 - iter11: research integration+CLI committed; fixed normalize idempotence bug (v1.1.0). Codex running: Research Lab UI + research review + security review (high effort).
 - iter12: Codex goal loop started (.orchestrator/codex_goal_loop.sh): Codex owns web/ + read-only reviewer; orchestrator verifies & commits each iteration (reports in .orchestrator/codex_reports/). Stop: touch .orchestrator/CODEX_STOP.
+- iter13: BoQ+validation verified (152u+37i, alembic 0004 clean); commit deferred until security agent finishes (shared jobs/service.py, api/main.py).
+- iter14: assistant UI (bba2230) committed+browser-verified; LangGraph review graph verified (14u+5i); dep fix langchain-core 1.7.4 / uuid-utils<1 committed. Pending combined commit: BoQ+validation+review_graph after security agent finishes (shared files).

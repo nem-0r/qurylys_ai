@@ -277,6 +277,220 @@ def make_scans(out: Path, font: Path) -> None:
     })  # fmt: skip
 
 
+# --------------------------------------------------------------------------- BoQ fixtures
+# A cell is text, or (text, span) for a cell merged over ``span`` columns.
+
+Cell = str | tuple[str, int]
+BOQ_COLS_W = [28.0, 195.0, 70.0, 55.0, 78.0, 90.0]  # code, description, unit, qty, price, total
+BOQ_X0 = 40.0
+BOQ_Y0 = 150.0
+BOQ_ROW_H = 20.0
+BOQ_PAD = 8.0
+BOQ_ALIGN = [1, 0, 1, 2, 2, 2]  # 0 left, 1 center, 2 right
+
+
+def draw_boq_table(
+    page: pymupdf.Page,
+    rows: list[list[Cell]],
+    *,
+    grid: bool,
+    row_heights: list[float] | None = None,
+) -> None:
+    """Draw ``rows`` as a ruled grid (vector rectangles) or as bare aligned text."""
+    y = BOQ_Y0
+    for r_idx, row in enumerate(rows):
+        h = row_heights[r_idx] if row_heights else BOQ_ROW_H
+        col = 0
+        for cell in row:
+            text, span = (cell, 1) if isinstance(cell, str) else cell
+            x0 = BOQ_X0 + sum(BOQ_COLS_W[:col])
+            x1 = x0 + sum(BOQ_COLS_W[col : col + span])
+            rect = pymupdf.Rect(x0, y, x1, y + h)
+            if grid:
+                page.draw_rect(rect, color=(0, 0, 0), width=0.6)
+            if text:
+                align = BOQ_ALIGN[col] if span == 1 else 0
+                inner = pymupdf.Rect(x0 + BOQ_PAD, y + 4, x1 - BOQ_PAD, y + h)
+                page.insert_textbox(inner, text, fontname="F0", fontsize=9, align=align)
+            col += span
+        y += h
+
+
+BOQ_HEADER_RU: list[Cell] = [
+    "№",
+    "Наименование работ",
+    "Ед.изм.",
+    "Кол-во",
+    "Цена, тг",
+    "Сумма, тг",
+]
+BOQ_HEADER_KK: list[Cell] = ["№", "Жұмыс атауы", "Өлш.бір.", "Саны", "Бағасы, тг", "Сомасы, тг"]
+
+
+def boq_lines_ru() -> list[list[Cell]]:
+    return [
+        ["", ("Раздел 1. Земляные и фундаментные работы", 5)],
+        ["1", "Разработка грунта экскаватором", "м3", "500", "400,00", "200 000,00"],
+        ["2", "Устройство бетонной подготовки", "куб.м", "40,5", "10 000,00", "405 000,00"],
+        ["3", "Армирование фундамента", "т", "2,5", "120 000,00", "300 000,00"],
+        ["4", "Гидроизоляция фундамента", "м2", "190", "500,00", "95 000,00"],
+        [("Итого", 5), "1 000 000,00"],
+        [("НДС 12%", 5), "120 000,00"],
+        [("Всего с НДС", 5), "1 120 000,00"],
+    ]
+
+
+def boq_lines_kk() -> list[list[Cell]]:
+    return [
+        ["", ("1-бөлім. Жер және іргетас жұмыстары", 5)],
+        ["1", "Топырақты экскаватормен қазу", "м3", "800", "500,00", "400 000,00"],
+        ["2", "Бетон дайындығын орнату", "текше метр", "60", "12 500,00", "750 000,00"],
+        ["3", "Арматураны орнату", "т", "4", "150 000,00", "600 000,00"],
+        ["4", "Гидрооқшаулау", "м2", "500", "500,00", "250 000,00"],
+        [("Жиыны", 5), "2 000 000,00"],
+        [("ҚҚС 16%", 5), "320 000,00"],
+        [("ҚҚС-пен барлығы", 5), "2 320 000,00"],
+    ]
+
+
+def _boq_expected_item(
+    code: str, desc: str, unit_raw: str, unit: str, qty: str, price: str, total: str, section: str
+) -> dict[str, Any]:
+    return {"row_kind": "item", "item_code": code, "description": desc, "unit_raw": unit_raw,
+            "unit_normalized": unit, "quantity": qty, "unit_price": price, "line_total": total,
+            "section": section}  # fmt: skip
+
+
+def _boq_expected_total(kind: str, total: str) -> dict[str, Any]:
+    return {"row_kind": kind, "line_total": total}
+
+
+RU_SECTION = "Раздел 1. Земляные и фундаментные работы"
+KK_SECTION = "1-бөлім. Жер және іргетас жұмыстары"
+RU_ITEMS = [
+    _boq_expected_item("1", "Разработка грунта экскаватором", "м3", "м3", "500", "400.00",
+                       "200000.00", RU_SECTION),
+    _boq_expected_item("2", "Устройство бетонной подготовки", "куб.м", "м3", "40.5", "10000.00",
+                       "405000.00", RU_SECTION),
+    _boq_expected_item("3", "Армирование фундамента", "т", "т", "2.5", "120000.00", "300000.00",
+                       RU_SECTION),
+    _boq_expected_item("4", "Гидроизоляция фундамента", "м2", "м2", "190", "500.00", "95000.00",
+                       RU_SECTION),
+]  # fmt: skip
+KK_ITEMS = [
+    _boq_expected_item("1", "Топырақты экскаватормен қазу", "м3", "м3", "800", "500.00",
+                       "400000.00", KK_SECTION),
+    _boq_expected_item("2", "Бетон дайындығын орнату", "текше метр", "м3", "60", "12500.00",
+                       "750000.00", KK_SECTION),
+    _boq_expected_item("3", "Арматураны орнату", "т", "т", "4", "150000.00", "600000.00",
+                       KK_SECTION),
+    _boq_expected_item("4", "Гидрооқшаулау", "м2", "м2", "500", "500.00", "250000.00",
+                       KK_SECTION),
+]  # fmt: skip
+
+
+def boq_pdf(
+    title: str, header: list[Cell], rows: list[list[Cell]], font: Path, *, grid: bool
+) -> pymupdf.Document:
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_font(fontname="F0", fontfile=str(font))
+    page.insert_text((BOQ_X0, 80), title, fontname="F0", fontsize=13)
+    page.insert_text((BOQ_X0, 110), "Объект: «Демонстрационное здание». Все данные вымышлены.",
+                     fontname="F0", fontsize=9)  # fmt: skip
+    draw_boq_table(
+        page, [header, *rows], grid=grid, row_heights=[BOQ_ROW_H + 4, *([BOQ_ROW_H] * len(rows))]
+    )
+    return doc
+
+
+def make_boq_fixtures(out: Path, font: Path) -> None:
+    """BoQ PDFs + goldens: ruled RU / KZ, borderless RU, deliberate arithmetic error, a line
+    split over two rows, and a contract whose total matches the RU BoQ plus 12% VAT."""
+    page = {"width": 595.0, "height": 842.0, "rotation": 0}
+
+    def emit(
+        name: str, lang: str, doc: pymupdf.Document, mode: str, golden: dict[str, Any]
+    ) -> None:
+        p = out / f"{name}.pdf"
+        write_pdf(doc, p)
+        sidecar(p, {"file": p.name, "language": lang, "doc_type": "boq", "pages": [page],
+                    "table_mode": mode, **golden})  # fmt: skip
+
+    ru_totals = [_boq_expected_total("total", "1000000.00"),
+                 _boq_expected_total("vat", "120000.00"),
+                 _boq_expected_total("total_with_vat", "1120000.00")]  # fmt: skip
+    kk_totals = [_boq_expected_total("total", "2000000.00"),
+                 _boq_expected_total("vat", "320000.00"),
+                 _boq_expected_total("total_with_vat", "2320000.00")]  # fmt: skip
+    emit("boq_ru_grid", "ru", boq_pdf("ВЕДОМОСТЬ ОБЪЁМОВ РАБОТ (ЛОКАЛЬНАЯ СМЕТА) № 1",
+         BOQ_HEADER_RU, boq_lines_ru(), font, grid=True), "ruled",
+         {"expected_items": RU_ITEMS, "expected_totals": ru_totals,
+          "expected_findings": []})  # fmt: skip
+    emit("boq_kk_grid", "kk", boq_pdf("ЖҰМЫС КӨЛЕМДЕРІНІҢ ВЕДОМОСІ № 2",
+         BOQ_HEADER_KK, boq_lines_kk(), font, grid=True), "ruled",
+         {"expected_items": KK_ITEMS, "expected_totals": kk_totals,
+          "expected_findings": []})  # fmt: skip
+    emit("boq_ru_borderless", "ru", boq_pdf("ВЕДОМОСТЬ ОБЪЁМОВ РАБОТ № 3 (без линий таблицы)",
+         BOQ_HEADER_RU, boq_lines_ru(), font, grid=False), "borderless",
+         {"expected_items": RU_ITEMS, "expected_totals": ru_totals,
+          "expected_findings": []})  # fmt: skip
+
+    # Deliberate arithmetic error: line 3 states 330 000,00 instead of 2,5 x 120 000,00.
+    bad_rows = boq_lines_ru()
+    bad_rows[3] = ["3", "Армирование фундамента", "т", "2,5", "120 000,00", "330 000,00"]
+    bad_rows[5] = [("Итого", 5), "1 030 000,00"]
+    bad_rows[6] = [("НДС 12%", 5), "123 600,00"]
+    bad_rows[7] = [("Всего с НДС", 5), "1 153 600,00"]
+    bad_items = [dict(i) for i in RU_ITEMS]
+    bad_items[2]["line_total"] = "330000.00"
+    emit("boq_ru_arith_error", "ru", boq_pdf("ВЕДОМОСТЬ ОБЪЁМОВ РАБОТ № 4",
+         BOQ_HEADER_RU, bad_rows, font, grid=True), "ruled",
+         {"expected_items": bad_items,
+          "expected_totals": [_boq_expected_total("total", "1030000.00"),
+                              _boq_expected_total("vat", "123600.00"),
+                              _boq_expected_total("total_with_vat", "1153600.00")],
+          "expected_findings": [{"rule_id": "boq.line_arithmetic.v1", "row_item_code": "3",
+                                 "computed": "300000.00", "stated": "330000.00",
+                                 "difference": "30000.00"}]})  # fmt: skip
+
+    # A line spanning two rows: item 2's description continues on the next row; item 3's
+    # numbers sit on the row below its code and description.
+    kk_rows: list[list[Cell]] = [
+        ["", ("1-бөлім. Жер және іргетас жұмыстары", 5)],
+        ["1", "Топырақты экскаватормен қазу", "м3", "800", "500,00", "400 000,00"],
+        ["2", "Бетон дайындығын орнату және", "текше метр", "60", "12 500,00", "750 000,00"],
+        ["", "тығыздау", "", "", "", ""],
+        ["3", "Арматураны орнату", "", "", "", ""],
+        ["", "", "т", "4", "150 000,00", "600 000,00"],
+        ["4", "Гидрооқшаулау", "м2", "500", "500,00", "250 000,00"],
+        [("Жиыны", 5), "2 000 000,00"],
+        [("ҚҚС 16%", 5), "320 000,00"],
+        [("ҚҚС-пен барлығы", 5), "2 320 000,00"],
+    ]
+    split_items = [dict(i) for i in KK_ITEMS]
+    split_items[1]["description"] = "Бетон дайындығын орнату және тығыздау"
+    emit("boq_kk_split_rows", "kk", boq_pdf("ЖҰМЫС КӨЛЕМДЕРІНІҢ ВЕДОМОСІ № 5",
+         BOQ_HEADER_KK, kk_rows, font, grid=True), "ruled",
+         {"expected_items": split_items, "expected_totals": kk_totals,
+          "note": "Item 2: description continues on the next row. Item 3: values on the row "
+                  "below the code and description.", "expected_findings": []})  # fmt: skip
+
+    # Contract for the RU BoQ: dated 2025-03-15 (VAT 12%): 1 000 000 + 12% = 1 120 000.
+    lines = [list(t) for t in RU_LINES]
+    lines[0] = ("ДОГОВОР ПОДРЯДА № 21/СМР-2025", 14)
+    lines[9] = ("2. Общая стоимость работ составляет 1 120 000,00 (один миллион сто двадцать", 10)
+    lines[10] = ("тысяч) тенге, включая НДС 12%.", 10)
+    contract_lines: list[Line] = [(str(t), float(s)) for t, s in lines]
+    p = out / "contract_ru_boq.pdf"
+    write_pdf(text_pdf(contract_lines, font), p)
+    verify_roundtrip(p, contract_lines)
+    sidecar(p, {"file": p.name, "language": "ru", "pages": [page],
+                "note": "Total = boq_ru_grid.pdf net sum + 12% VAT (contract dated 2025-03-15).",
+                "expected": {**RU_EXPECTED, "contract_number": "21/СМР-2025",
+                             "total_amount": "1120000.00"}})  # fmt: skip
+
+
 # --------------------------------------------------------------------------- main
 
 
@@ -284,11 +498,21 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--font", default=None)
+    ap.add_argument(
+        "--only",
+        choices=("all", "boq"),
+        default="all",
+        help="'boq' regenerates only the BoQ / contract-for-BoQ fixtures",
+    )
     args = ap.parse_args()
     out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)
     font = find_font(args.font)
     print(f"font: {font}")
+    if args.only == "boq":
+        make_boq_fixtures(out, font)
+        print(f"wrote BoQ fixtures to {out}")
+        return
 
     base_page = {"width": 595.0, "height": 842.0, "rotation": 0}
 
@@ -372,6 +596,7 @@ def main() -> None:
     )
 
     make_scans(out, font)
+    make_boq_fixtures(out, font)
     print(f"wrote synthetic PDFs to {out}")
 
 

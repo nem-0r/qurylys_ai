@@ -129,6 +129,7 @@ def test_chat_openai_built_without_hidden_retries_and_with_our_endpoint() -> Non
         hosted_llm_enabled=True,
         hosted_llm_api_key="k",  # type: ignore[arg-type]
         hosted_llm_base_url="https://llm.example/v1",
+        hosted_llm_allowed_hosts=["llm.example"],
     )
     model, is_hosted = build_chat_model(CFG, s)
     assert is_hosted is True

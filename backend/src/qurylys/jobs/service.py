@@ -1,10 +1,12 @@
 """Worker-side job execution. Pure functions over a session factory so tests need no Celery."""
 
 import socket
+import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 
 import structlog
@@ -16,6 +18,7 @@ from sqlalchemy.orm import Session
 from qurylys.db.ids import new_id
 from qurylys.db.models import (
     STAGE_NAMES,
+    BoqLine,
     Document,
     DocumentPage,
     ExtractedField,
@@ -25,6 +28,7 @@ from qurylys.db.models import (
     JobStage,
     ProcessingJob,
 )
+from qurylys.document_processing.cancel import PipelineCancelled, cancel_scope
 from qurylys.jobs import state
 from qurylys.jobs.runner import (
     PermanentPipelineError,
@@ -47,6 +51,7 @@ class Outcome(StrEnum):
     FAILED = "failed"
     RETRYING = "retrying"
     DISCARDED = "discarded"  # zombie: attempt was reclaimed or superseded, results thrown away
+    CANCELLED = "cancelled"  # cancel requested while the pipeline ran; partial work discarded
 
 
 # Hard task time limit is 1800 s (celery_app); the lease must outlive it.
@@ -112,6 +117,9 @@ def _persist_results(
 ) -> uuid.UUID:
     assert job.document_id is not None
     _lock_job(session, job.id)
+    # The ORM row was loaded before the lock: re-read it so a cancel that committed meanwhile is
+    # seen here and the job cannot finish COMPLETED behind the user's back.
+    session.refresh(job)
     if not session.scalar(select(attempt_is_current(job.id, attempt.id))):
         raise state.IllegalTransition(None, "result-write by a non-current attempt")
     document = session.get_one(Document, job.document_id)
@@ -186,7 +194,38 @@ def _persist_results(
                 )
             )
 
-    document.page_count = len(output.pages) or document.page_count
+    for ln in output.boq_lines:
+        session.add(
+            BoqLine(
+                id=new_id(),
+                extraction_run_id=run.id,
+                document_page_id=page_ids[ln.page_no],
+                row_index=ln.row_index,
+                row_kind=ln.row_kind,
+                item_code=ln.item_code,
+                description=ln.description,
+                unit_raw=ln.unit_raw,
+                unit_normalized=ln.unit_normalized,
+                quantity=ln.quantity,
+                unit_price=ln.unit_price,
+                line_total=ln.line_total,
+                quantity_raw=ln.quantity_raw,
+                unit_price_raw=ln.unit_price_raw,
+                line_total_raw=ln.line_total_raw,
+                section=ln.section,
+                method=ln.method,
+                table_mode=ln.table_mode,
+                parse_flags=list(ln.flags),
+                row_bbox=[Decimal(repr(round(x, 2))) for x in ln.row_bbox],
+                cells=ln.cells_json(),
+            )
+        )
+
+    # Never shrink the real page count to the processed subset (truncation / page errors).
+    document.page_count = (
+        max(document.page_count or 0, getattr(output, "page_count", None) or 0, len(output.pages))
+        or None
+    )
     if output.doc_type != "unknown":  # never overwrite the uploaded type with "unknown"
         document.doc_type = output.doc_type
     if output.language != "unknown":
@@ -287,14 +326,19 @@ def run_job(
         session.commit()  # end the read transaction while the pipeline runs
 
     try:
-        output = runner.run(storage.local_path("originals", storage_key))
+        with cancel_scope(_cancel_check(session_factory, job_id)):
+            output = runner.run(storage.local_path("originals", storage_key))
+    except PipelineCancelled:
+        with session_factory() as session:
+            return _finish_cancelled(session, job_id, attempt_id)
     except PipelineError as exc:
         with session_factory() as session:
             retry = isinstance(exc, TransientPipelineError) and attempt_no < max_attempts
             return _fail(session, job_id, attempt_id, exc, retry=retry)
     except Exception as exc:  # unknown bug: fail loudly, never retry blindly
         log.exception("job.unexpected_error", job_id=str(job_id))
-        err = PermanentPipelineError("internal", f"{type(exc).__name__}: {exc}")
+        # Exception text can embed SQL parameters / document text: type only (finding #11).
+        err = PermanentPipelineError("internal", f"unexpected {type(exc).__name__}")
         with session_factory() as session:
             return _fail(session, job_id, attempt_id, err, retry=False)
 
@@ -314,16 +358,77 @@ def run_job(
                 attempt_no=attempt_no,
             )
             return Outcome.DISCARDED
-        except IntegrityError:
-            # A run for this attempt already exists: another delivery won. Keep its result.
+        except IntegrityError as exc:
             session.rollback()
-            log.warning("job.duplicate_run", job_id=str(job_id))
-            return Outcome.SKIPPED
+            if _constraint_name(exc) == DUPLICATE_RUN_CONSTRAINT:
+                # A run for this attempt already exists: another delivery won. Keep its result.
+                log.warning("job.duplicate_run", job_id=str(job_id))
+                return Outcome.SKIPPED
+            # FK / CHECK / any other unique: a real persistence failure, never a duplicate.
+            log.error(
+                "job.persist_integrity_error",
+                job_id=str(job_id),
+                constraint=_constraint_name(exc),
+            )
+            err = PermanentPipelineError("persist_error", "integrity error while saving results")
+            return _fail(session, job_id, attempt_id, err, retry=False)
         except Exception as exc:
-            log.exception("job.persist_failed", job_id=str(job_id))
-            err = PermanentPipelineError("persist_error", f"{type(exc).__name__}: {exc}")
+            log.error("job.persist_failed", job_id=str(job_id), exc_type=type(exc).__name__)
+            err = PermanentPipelineError("persist_error", f"{type(exc).__name__} while saving")
             return _fail(session, job_id, attempt_id, err, retry=False)
     return Outcome.PARTIAL if output.stage_errors else Outcome.COMPLETED
+
+
+DUPLICATE_RUN_CONSTRAINT = "uq_extraction_run_job_attempt_id"
+
+
+def _constraint_name(exc: IntegrityError) -> str | None:
+    diag = getattr(exc.orig, "diag", None)
+    return getattr(diag, "constraint_name", None)
+
+
+def _cancel_check(session_factory: SessionFactory, job_id: uuid.UUID) -> Callable[[], bool]:
+    """DB-backed cancel poll, throttled so per-page calls cost at most one query per second."""
+    last = [0.0, False]
+
+    def check() -> bool:
+        if last[1]:
+            return True
+        now = time.monotonic()
+        if now - last[0] < 1.0:
+            return False
+        last[0] = now
+        with session_factory() as session:
+            last[1] = bool(
+                session.scalar(
+                    select(ProcessingJob.cancel_requested).where(ProcessingJob.id == job_id)
+                )
+            )
+        return bool(last[1])
+
+    return check
+
+
+def _finish_cancelled(session: Session, job_id: uuid.UUID, attempt_id: uuid.UUID) -> Outcome:
+    """Cancel observed mid-pipeline: finish the job CANCELLED, fenced by the current attempt."""
+    session.rollback()
+    _lock_job(session, job_id)
+    if not session.scalar(select(attempt_is_current(job_id, attempt_id))):
+        session.rollback()
+        return Outcome.DISCARDED
+    try:  # fenced UPDATE first: the guard still needs the attempt to be "running"
+        state.transition(
+            session, job_id, state.CANCELLED, guard=attempt_is_current(job_id, attempt_id)
+        )
+    except state.IllegalTransition:
+        session.rollback()
+        return Outcome.DISCARDED
+    attempt = session.get_one(JobAttempt, attempt_id)
+    attempt.status = "failed"
+    attempt.error = {"category": "cancelled", "message": "cancelled by user"}
+    attempt.finished_at = datetime.now(UTC)
+    session.commit()
+    return Outcome.CANCELLED
 
 
 def heartbeat(session: Session, attempt_id: uuid.UUID) -> None:
@@ -359,43 +464,71 @@ def sweep_stuck_jobs(
     republish: list[uuid.UUID] = []
     reclaimed = failed = 0
     with session_factory() as session:
+        # Lock order everywhere is job row first, then attempt rows (same as _fail/_persist).
+        # SKIP LOCKED: a job a worker or another sweeper is touching right now is left alone.
         stale_queued = session.scalars(
-            select(ProcessingJob.id).where(
+            select(ProcessingJob.id)
+            .where(
                 ProcessingJob.status == state.QUEUED,
                 ProcessingJob.queued_at < now - queued_older_than,
             )
+            .with_for_update(skip_locked=True)
         ).all()
         republish.extend(stale_queued)
 
-        expired = session.execute(
-            select(JobAttempt, ProcessingJob)
-            .join(ProcessingJob, ProcessingJob.id == JobAttempt.job_id)
+        processing = session.scalars(
+            select(ProcessingJob)
             .where(
                 ProcessingJob.status == state.PROCESSING,
-                JobAttempt.status == "running",
-                JobAttempt.lease_expires_at < now,
+                exists().where(
+                    JobAttempt.job_id == ProcessingJob.id,
+                    JobAttempt.status == "running",
+                    JobAttempt.lease_expires_at < now,
+                ),
             )
+            .with_for_update(skip_locked=True)
         ).all()
-        for attempt, job in expired:
-            attempt.status = "failed"
-            attempt.error = {"category": "lease_expired", "message": "worker lease expired"}
-            attempt.finished_at = now
-            try:
-                if attempt.attempt_no < max_attempts:
-                    state.transition(
-                        session, job.id, state.RETRYING, error_category="lease_expired"
-                    )
-                    state.transition(session, job.id, state.QUEUED)
-                    republish.append(job.id)
-                    reclaimed += 1
-                else:
-                    state.transition(session, job.id, state.FAILED, error_category="lease_expired")
-                    if job.document_id is not None:
-                        session.get_one(Document, job.document_id).status = "PROCESSING_FAILED"
-                    failed += 1
-            except state.IllegalTransition:
-                session.rollback()  # job moved on concurrently: nothing to reclaim
+        for job in processing:
+            # Fencing: re-read the CURRENT attempt under the job lock. A newer attempt with a
+            # live lease (job was re-claimed since the candidate query) is never touched.
+            attempt = session.scalar(
+                select(JobAttempt)
+                .where(JobAttempt.job_id == job.id)
+                .order_by(JobAttempt.attempt_no.desc())
+                .limit(1)
+            )
+            if (
+                attempt is None
+                or attempt.status != "running"
+                or attempt.lease_expires_at is None
+                or attempt.lease_expires_at >= now
+            ):
                 continue
+            try:
+                with session.begin_nested():  # savepoint: one bad job must not undo the others
+                    attempt.status = "failed"
+                    attempt.error = {
+                        "category": "lease_expired",
+                        "message": "worker lease expired",
+                    }
+                    attempt.finished_at = now
+                    session.flush()
+                    if attempt.attempt_no < max_attempts:
+                        state.transition(
+                            session, job.id, state.RETRYING, error_category="lease_expired"
+                        )
+                        state.transition(session, job.id, state.QUEUED)
+                        republish.append(job.id)
+                        reclaimed += 1
+                    else:
+                        state.transition(
+                            session, job.id, state.FAILED, error_category="lease_expired"
+                        )
+                        if job.document_id is not None:
+                            session.get_one(Document, job.document_id).status = "PROCESSING_FAILED"
+                        failed += 1
+            except state.IllegalTransition:
+                continue  # job moved on concurrently: nothing to reclaim
         session.commit()
     for job_id in republish:
         enqueue(job_id)

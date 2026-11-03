@@ -1,13 +1,17 @@
 """Adapter: `document_processing.pipeline.run` (PipelineResult) -> worker DTOs (PipelineOutput)."""
 
 import json
+import time
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
 from qurylys.document_processing import pipeline
+from qurylys.document_processing.tables import extract_tables
 from qurylys.extraction.models import ExtractedField, FieldStatus
+from qurylys.extraction.rules.boq import BoqLineRecord, build_boq_lines
 from qurylys.jobs.runner import (
     EvidenceOutput,
     FieldOutput,
@@ -137,9 +141,30 @@ def adapt(result: pipeline.PipelineResult) -> PipelineOutput:
         methods=("rule", "ocr") if result.ocr_pages else ("rule",),
         stage_timings=timings,
         stage_errors={stage: "; ".join(msgs) for stage, msgs in stage_errors.items()},
+        # Real document page count, even when inspection was truncated by max_pages (sec #20).
+        page_count=result.inspection.page_count if result.inspection else None,
     )
+
+
+def extract_boq(pdf_path: Path, output: PipelineOutput) -> PipelineOutput:
+    """Add BoQ lines (stage ``tables``) to ``output``. Never raises: a failure is recorded as a
+    stage error (job becomes PARTIALLY_COMPLETED) and everything else is kept."""
+    t0 = time.perf_counter()
+    errors = dict(output.stage_errors)
+    lines: tuple[BoqLineRecord, ...] = ()
+    try:
+        found = extract_tables(pdf_path)
+        lines = tuple(build_boq_lines(found.tables))
+        if found.errors:
+            errors["tables"] = "; ".join(found.errors)
+    except Exception as exc:  # isolation: reported, not swallowed
+        errors["tables"] = f"{type(exc).__name__}: {exc}"
+    timings = dict(output.stage_timings)
+    if lines or "tables" in errors:  # a document without any table records no tables stage
+        timings["tables"] = round((time.perf_counter() - t0) * 1000)
+    return replace(output, boq_lines=lines, stage_timings=timings, stage_errors=errors)
 
 
 class PymupdfPipelineRunner:
     def run(self, pdf_path: Path) -> PipelineOutput:
-        return adapt(pipeline.run(pdf_path))
+        return extract_boq(pdf_path, adapt(pipeline.run(pdf_path)))

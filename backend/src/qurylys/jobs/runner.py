@@ -10,6 +10,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Protocol
 
+from qurylys.extraction.rules.boq import BoqLineRecord
+
 
 class PipelineError(Exception):
     def __init__(self, category: str, message: str) -> None:
@@ -74,6 +76,10 @@ class PipelineOutput:
     stage_timings: dict[str, int] = field(default_factory=dict)
     # stage -> message. Non-empty means PARTIALLY_COMPLETED (results are still kept).
     stage_errors: dict[str, str] = field(default_factory=dict)
+    # Real page count of the PDF (may exceed len(pages) when processing was truncated).
+    page_count: int | None = None
+    # BoQ table rows (docs/DATA_MODEL.md boq_line); empty for documents without a BoQ table.
+    boq_lines: tuple[BoqLineRecord, ...] = ()
 
 
 class PipelineRunner(Protocol):
@@ -96,8 +102,13 @@ def get_runner() -> PipelineRunner:
         return _runner
     from qurylys.core.config import get_settings
 
-    if get_settings().pipeline_runner == "unconfigured":
+    settings = get_settings()
+    if settings.pipeline_runner == "unconfigured":
         return UnconfiguredRunner()
+    if settings.pipeline_isolation:  # untrusted PDFs are parsed in a limited child process
+        from qurylys.jobs.isolation import SubprocessPipelineRunner
+
+        return SubprocessPipelineRunner(settings)
     from qurylys.jobs.pymupdf_runner import PymupdfPipelineRunner
 
     return PymupdfPipelineRunner()

@@ -1,0 +1,30 @@
+{
+  "file": "contract_ru_boq.pdf",
+  "language": "ru",
+  "pages": [
+    {
+      "width": 595.0,
+      "height": 842.0,
+      "rotation": 0
+    }
+  ],
+  "note": "Total = boq_ru_grid.pdf net sum + 12% VAT (contract dated 2025-03-15).",
+  "expected": {
+    "contract_number": "21/СМР-2025",
+    "contract_date": "2025-03-15",
+    "customer": {
+      "legal_form": "ТОО",
+      "name": "Демо Строй"
+    },
+    "contractor": {
+      "legal_form": "АО",
+      "name": "Тест Монтаж"
+    },
+    "total_amount": "1120000.00",
+    "currency": "KZT",
+    "completion_deadline": {
+      "kind": "date",
+      "date": "2025-12-31"
+    }
+  }
+}

@@ -26,7 +26,7 @@ def request_hash(request: StructuredRequest) -> str:
 
 
 def timeout_error() -> LlmCallError:
-    return LlmCallError("mock: request timed out", kind=FailureKind.INFRA)
+    return LlmCallError("mock: request timed out", kind=FailureKind.INFRA, possibly_billed=True)
 
 
 def rate_limit_error() -> LlmCallError:

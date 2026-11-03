@@ -34,7 +34,7 @@ def ok_body(content: str = '{"a": "x"}') -> dict:
 def make(handler, *, hosted=False, cfg=None, key=None) -> OpenAICompatibleLlm:
     return OpenAICompatibleLlm(
         cfg or ModelConfig(provider="openai_compatible", model_id="m", seed=7),
-        base_url="http://x/v1",
+        base_url="https://x/v1" if hosted else "http://localhost/v1",
         is_hosted=hosted,
         api_key=key,
         prices=PRICES,
@@ -68,7 +68,7 @@ def test_reasoning_effort_passthrough_and_auth_header() -> None:
         return httpx.Response(200, json=ok_body())
 
     cfg = ModelConfig(provider="ollama", model_id="m", extra={"reasoning_effort": "none"})
-    make(h, cfg=cfg, key=SecretStr("sekret")).complete_structured(REQ)
+    make(h, cfg=cfg, hosted=True, key=SecretStr("sekret")).complete_structured(REQ)
     assert json.loads(seen[0].content)["reasoning_effort"] == "none"
     assert seen[0].headers["authorization"] == "Bearer sekret"
 

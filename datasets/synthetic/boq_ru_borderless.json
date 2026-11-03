@@ -1,0 +1,74 @@
+{
+  "file": "boq_ru_borderless.pdf",
+  "language": "ru",
+  "doc_type": "boq",
+  "pages": [
+    {
+      "width": 595.0,
+      "height": 842.0,
+      "rotation": 0
+    }
+  ],
+  "table_mode": "borderless",
+  "expected_items": [
+    {
+      "row_kind": "item",
+      "item_code": "1",
+      "description": "Разработка грунта экскаватором",
+      "unit_raw": "м3",
+      "unit_normalized": "м3",
+      "quantity": "500",
+      "unit_price": "400.00",
+      "line_total": "200000.00",
+      "section": "Раздел 1. Земляные и фундаментные работы"
+    },
+    {
+      "row_kind": "item",
+      "item_code": "2",
+      "description": "Устройство бетонной подготовки",
+      "unit_raw": "куб.м",
+      "unit_normalized": "м3",
+      "quantity": "40.5",
+      "unit_price": "10000.00",
+      "line_total": "405000.00",
+      "section": "Раздел 1. Земляные и фундаментные работы"
+    },
+    {
+      "row_kind": "item",
+      "item_code": "3",
+      "description": "Армирование фундамента",
+      "unit_raw": "т",
+      "unit_normalized": "т",
+      "quantity": "2.5",
+      "unit_price": "120000.00",
+      "line_total": "300000.00",
+      "section": "Раздел 1. Земляные и фундаментные работы"
+    },
+    {
+      "row_kind": "item",
+      "item_code": "4",
+      "description": "Гидроизоляция фундамента",
+      "unit_raw": "м2",
+      "unit_normalized": "м2",
+      "quantity": "190",
+      "unit_price": "500.00",
+      "line_total": "95000.00",
+      "section": "Раздел 1. Земляные и фундаментные работы"
+    }
+  ],
+  "expected_totals": [
+    {
+      "row_kind": "total",
+      "line_total": "1000000.00"
+    },
+    {
+      "row_kind": "vat",
+      "line_total": "120000.00"
+    },
+    {
+      "row_kind": "total_with_vat",
+      "line_total": "1120000.00"
+    }
+  ],
+  "expected_findings": []
+}

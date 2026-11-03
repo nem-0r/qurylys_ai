@@ -34,6 +34,20 @@ class InMemoryLedger:
             return sum((e.cost_usd or Decimal(0) for e in self.entries if e.is_hosted), Decimal(0))
 
 
+# Process-wide reservation registry: every BudgetGuard in this process (research runner, chat
+# turns that build a guard per request, CLI) shares one lock and one in-flight total, so two
+# guards can never both spend the same remaining budget. Spend itself comes from the ledger (DB).
+# Limitation: separate OS processes (API + worker) still race between "read spend" and "ledger
+# row written"; closing that needs a DB-side reservation row (docs/SECURITY_HARDENING.md).
+_RESERVATION_LOCK = threading.Lock()
+_reserved_in_flight = Decimal(0)
+
+
+def reserved_in_flight() -> Decimal:
+    with _RESERVATION_LOCK:
+        return _reserved_in_flight
+
+
 class BudgetGuard:
     """Wraps a provider. Reservations of in-flight calls count against the cap (D27)."""
 
@@ -57,8 +71,6 @@ class BudgetGuard:
         self._purpose = purpose
         self._project_id = project_id
         self._run_id = experiment_run_id
-        self._lock = threading.Lock()
-        self._reserved = Decimal(0)
 
     @property
     def config(self) -> ModelConfig:
@@ -92,20 +104,21 @@ class BudgetGuard:
     def complete_structured(
         self, request: StructuredRequest, *, attempt_no: int = 1
     ) -> LlmResponse:
+        global _reserved_in_flight
         reserved = Decimal(0)
         if self.is_hosted:
             try:
                 if not self._enabled:
                     raise BudgetExceededError("hosted LLM calls are disabled (opt-in)")
                 estimate = self.estimate_cost_usd(request)
-                with self._lock:
+                with _RESERVATION_LOCK:
                     spent = self._ledger.hosted_spend_usd()
-                    if spent + self._reserved + estimate > self._budget:
+                    if spent + _reserved_in_flight + estimate > self._budget:
                         raise BudgetExceededError(
-                            f"hosted budget exceeded: spent {spent} + reserved {self._reserved} "
-                            f"+ estimate {estimate} > cap {self._budget} USD"
+                            f"hosted budget exceeded: spent {spent} + reserved "
+                            f"{_reserved_in_flight} + estimate {estimate} > cap {self._budget} USD"
                         )
-                    self._reserved += estimate
+                    _reserved_in_flight += estimate
                     reserved = estimate
             except BudgetExceededError as e:
                 self._ledger.record(
@@ -126,8 +139,13 @@ class BudgetGuard:
                     if e.kind is FailureKind.INFRA
                     else "model_failure"
                 )
+                # A timeout after send / 5xx / unreadable reply may still have been billed:
+                # charge the pessimistic estimate until reconciled with the provider.
+                charged = reserved if (reserved and e.possibly_billed) else None
                 self._ledger.record(
-                    self._entry(outcome, attempt_no, failure_kind=e.kind, error=str(e))
+                    self._entry(
+                        outcome, attempt_no, failure_kind=e.kind, error=str(e), cost_usd=charged
+                    )
                 )
                 raise
             cost = resp.cost_usd
@@ -148,5 +166,5 @@ class BudgetGuard:
             return resp
         finally:
             if reserved:
-                with self._lock:
-                    self._reserved -= reserved
+                with _RESERVATION_LOCK:
+                    _reserved_in_flight -= reserved

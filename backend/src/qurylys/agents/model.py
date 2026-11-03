@@ -12,6 +12,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from qurylys.agents.guard import GuardedChat
 from qurylys.core.config import Settings
 from qurylys.inference.base import LedgerWriter, LlmCallError, ModelConfig
+from qurylys.inference.endpoint import (
+    base_url_is_local,
+    openai_compatible_endpoint,
+    validate_extra_body,
+)
 
 
 class ChatSettings(BaseSettings):
@@ -37,7 +42,8 @@ class ChatSettings(BaseSettings):
             model_id=self.model_id,
             temperature=self.temperature,
             max_output_tokens=self.max_output_tokens,
-            timeout_s=self.timeout_s,
+            # an in-flight call can never outlive the whole-turn deadline
+            timeout_s=min(self.timeout_s, self.total_timeout_s),
         )
 
 
@@ -46,16 +52,18 @@ def build_chat_model(config: ModelConfig, settings: Settings) -> tuple[BaseChatM
     if config.provider == "ollama":
         base_url = settings.ollama_base_url.rstrip("/") + "/v1"
         api_key = SecretStr("ollama")  # Ollama ignores it; the SDK requires a non-empty value
-        hosted = False
+        hosted = not base_url_is_local(base_url)  # remote Ollama counts as hosted
     elif config.provider == "openai_compatible":
-        base = config.extra.get("base_url") or settings.hosted_llm_base_url
-        if not base:
-            raise LlmCallError("openai_compatible needs extra.base_url or hosted_llm_base_url")
-        base_url = str(base)
-        if settings.hosted_llm_api_key is None:
-            raise LlmCallError("hosted_llm_api_key is not configured")
-        api_key = settings.hosted_llm_api_key
-        hosted = bool(config.extra.get("is_hosted", True))
+        ep = openai_compatible_endpoint(config, settings)
+        validate_extra_body(config.extra.get("extra_body"), hosted=ep.is_hosted)
+        base_url = ep.base_url
+        hosted = ep.is_hosted
+        if ep.send_key:
+            if settings.hosted_llm_api_key is None:
+                raise LlmCallError("hosted_llm_api_key is not configured")
+            api_key = settings.hosted_llm_api_key
+        else:
+            api_key = SecretStr("local")  # the SDK requires a non-empty value; never the real key
     else:
         raise LlmCallError(f"unsupported chat provider {config.provider!r}")
     model = ChatOpenAI(

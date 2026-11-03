@@ -66,9 +66,18 @@ class LlmResponse(BaseModel):
 class LlmCallError(Exception):
     """Raised for infra failures. Model-quality failures are returned in LlmResponse."""
 
-    def __init__(self, message: str, *, kind: FailureKind = FailureKind.INFRA) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        kind: FailureKind = FailureKind.INFRA,
+        possibly_billed: bool = False,
+    ) -> None:
         super().__init__(message)
         self.kind = kind
+        # True when the request may have reached the provider and been billed (timeout after
+        # send, 5xx, unreadable response). BudgetGuard then charges the pessimistic estimate.
+        self.possibly_billed = possibly_billed
 
 
 class BudgetExceededError(LlmCallError):

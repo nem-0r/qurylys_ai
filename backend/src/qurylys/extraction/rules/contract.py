@@ -113,6 +113,30 @@ ROLES: dict[str, tuple[str, str]] = {
 _ROLE_PRE = r"(?<!\w)(?<!қосалқы )(?<!қосалқы\n)(?<!суб-)(?<!суб )"
 
 
+# Latin letters that look like Cyrillic ones (OCR benchmark: 15/СМР-2025 read as 15/CMP-2025).
+_LATIN_TO_CYRILLIC = {
+    "A": "А", "B": "В", "C": "С", "E": "Е", "H": "Н", "K": "К", "M": "М", "O": "О",
+    "P": "Р", "T": "Т", "X": "Х", "Y": "У",
+    "a": "а", "c": "с", "e": "е", "o": "о", "p": "р", "x": "х", "y": "у",
+}  # fmt: skip
+HOMOGLYPH_FLAG = "homoglyph_suspected"
+
+
+def homoglyph_candidate(token: str) -> str | None:
+    """Cyrillic reading of ``token`` when it holds Latin look-alikes, else None.
+
+    Meant for identifiers found in a Cyrillic context (a contract title in RU/KZ). A token is
+    suspicious when it has at least one Latin letter and *every* Latin letter has a Cyrillic
+    look-alike (``CMP``, ``C-МР``); a token with a Latin letter that has no look-alike (``D``,
+    ``F``) is a genuine Latin identifier. The value is never rewritten by the extractor: the
+    result is only a candidate for a reviewer.
+    """
+    latin = [ch for ch in token if ch.isascii() and ch.isalpha()]
+    if not latin or any(ch not in _LATIN_TO_CYRILLIC for ch in latin):
+        return None
+    return "".join(_LATIN_TO_CYRILLIC.get(ch, ch) for ch in token)
+
+
 @dataclass(frozen=True)
 class _Hit:
     page: PageText
@@ -122,6 +146,8 @@ class _Hit:
     rule_id: str
     normalized: str | dict[str, Any]
     anchor: int = -1  # start of the surrounding construct (e.g. the contract word of a header)
+    flags: tuple[str, ...] = ()
+    candidate: str | None = None
 
 
 def _evidence(hit: _Hit) -> Evidence | None:
@@ -150,6 +176,8 @@ def _field(name: str, vtype: str, hit: _Hit | None, reason: str | None = None) -
         normalized_value=hit.normalized,
         rule_id=hit.rule_id,
         evidence=_evidence(hit),
+        flags=hit.flags,
+        normalized_candidate=hit.candidate,
     )
 
 
@@ -170,7 +198,11 @@ def _find_number(page: PageText) -> _Hit | None:
         return None
     num = m.group("num").rstrip(".-/_")
     start = m.start("num")
-    return _Hit(page, start, start + len(num), num, "contract_number.v1", num, anchor=m.start())
+    candidate = homoglyph_candidate(num)
+    return _Hit(
+        page, start, start + len(num), num, "contract_number.v1", num, anchor=m.start(),
+        flags=(HOMOGLYPH_FLAG,) if candidate else (), candidate=candidate,
+    )  # fmt: skip
 
 
 _NOT_CONCLUSION_PREP = re.compile(r"(?<!\w)(?:до|по|с|не\s+позднее|не\s+позже)\s*[«\"“]?$", FLAGS)

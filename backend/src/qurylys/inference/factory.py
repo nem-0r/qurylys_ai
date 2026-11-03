@@ -8,11 +8,11 @@ from qurylys.core.config import Settings
 from qurylys.inference.base import (
     CallPurpose,
     LedgerWriter,
-    LlmCallError,
     LlmProvider,
     ModelConfig,
 )
 from qurylys.inference.budget import BudgetGuard
+from qurylys.inference.endpoint import openai_compatible_endpoint
 from qurylys.inference.mock import MockLlm
 from qurylys.inference.openai_compat import OpenAICompatibleLlm
 
@@ -30,14 +30,12 @@ def build_provider(
             transport=transport,
         )
     if config.provider == "openai_compatible":
-        base = config.extra.get("base_url") or settings.hosted_llm_base_url
-        if not base:
-            raise LlmCallError("openai_compatible needs extra.base_url or hosted_llm_base_url")
+        ep = openai_compatible_endpoint(config, settings)
         return OpenAICompatibleLlm(
             config,
-            base_url=str(base),
-            is_hosted=bool(config.extra.get("is_hosted", True)),
-            api_key=settings.hosted_llm_api_key,
+            base_url=ep.base_url,
+            is_hosted=ep.is_hosted,
+            api_key=settings.hosted_llm_api_key if ep.send_key else None,
             prices=settings.llm_prices,
             transport=transport,
         )

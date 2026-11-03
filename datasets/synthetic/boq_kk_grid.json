@@ -1,0 +1,74 @@
+{
+  "file": "boq_kk_grid.pdf",
+  "language": "kk",
+  "doc_type": "boq",
+  "pages": [
+    {
+      "width": 595.0,
+      "height": 842.0,
+      "rotation": 0
+    }
+  ],
+  "table_mode": "ruled",
+  "expected_items": [
+    {
+      "row_kind": "item",
+      "item_code": "1",
+      "description": "Топырақты экскаватормен қазу",
+      "unit_raw": "м3",
+      "unit_normalized": "м3",
+      "quantity": "800",
+      "unit_price": "500.00",
+      "line_total": "400000.00",
+      "section": "1-бөлім. Жер және іргетас жұмыстары"
+    },
+    {
+      "row_kind": "item",
+      "item_code": "2",
+      "description": "Бетон дайындығын орнату",
+      "unit_raw": "текше метр",
+      "unit_normalized": "м3",
+      "quantity": "60",
+      "unit_price": "12500.00",
+      "line_total": "750000.00",
+      "section": "1-бөлім. Жер және іргетас жұмыстары"
+    },
+    {
+      "row_kind": "item",
+      "item_code": "3",
+      "description": "Арматураны орнату",
+      "unit_raw": "т",
+      "unit_normalized": "т",
+      "quantity": "4",
+      "unit_price": "150000.00",
+      "line_total": "600000.00",
+      "section": "1-бөлім. Жер және іргетас жұмыстары"
+    },
+    {
+      "row_kind": "item",
+      "item_code": "4",
+      "description": "Гидрооқшаулау",
+      "unit_raw": "м2",
+      "unit_normalized": "м2",
+      "quantity": "500",
+      "unit_price": "500.00",
+      "line_total": "250000.00",
+      "section": "1-бөлім. Жер және іргетас жұмыстары"
+    }
+  ],
+  "expected_totals": [
+    {
+      "row_kind": "total",
+      "line_total": "2000000.00"
+    },
+    {
+      "row_kind": "vat",
+      "line_total": "320000.00"
+    },
+    {
+      "row_kind": "total_with_vat",
+      "line_total": "2320000.00"
+    }
+  ],
+  "expected_findings": []
+}

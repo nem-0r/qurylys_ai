@@ -14,7 +14,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from qurylys.document_processing import pdf
+from qurylys.document_processing import cancel, pdf
 from qurylys.document_processing.ocr.base import OcrEngine, OcrError, OcrUnavailableError
 from qurylys.document_processing.ocr.convert import ocr_page_to_blocks
 from qurylys.document_processing.ocr.preprocess import preprocess
@@ -24,8 +24,8 @@ from qurylys.extraction.rules.contract import extract_contract_fields
 from qurylys.extraction.rules.text import PageText
 
 DEFAULT_MAX_PAGES = 500
-# Wall-clock budget for the whole document, checked between pages (finding #1). Future
-# hardening: run in an isolated process with hard CPU/memory limits.
+# Wall-clock budget for the whole document, checked between pages (finding #1). The worker also
+# runs the pipeline in a supervised child with hard CPU/memory/wall limits (jobs/isolation.py).
 MAX_SECONDS_PER_DOC = 120.0
 DEFAULT_OCR_DPI = 300
 DEFAULT_OCR_LANGS: tuple[str, ...] = ("kk", "ru", "en")
@@ -89,6 +89,7 @@ def _run_ocr(
     binarize_image: bool,
     force: bool,
     deadline: float,
+    should_cancel: cancel.CancelCheck | None = None,
 ) -> None:
     """OCR stage: scanned / text-less pages -> blocks, replacing that page's entry in
     ``result.pages`` and ``page_texts``. Page errors are recorded and the page keeps its
@@ -100,6 +101,7 @@ def _run_ocr(
     result.ocr_engine = engine.name
     try:
         for info in targets:
+            cancel.raise_if_cancelled(should_cancel)
             if time.monotonic() > deadline:
                 result.errors.append(StageError(
                     stage="ocr", page_no=info.page_no, error_type="limit_exceeded",
@@ -176,13 +178,19 @@ def run(
     ocr_deskew: bool = True,
     ocr_binarize: bool = False,
     force_ocr: bool = False,
+    should_cancel: cancel.CancelCheck | None = None,
 ) -> PipelineResult:
     """Run the pipeline. Never raises for document problems; they land in ``errors``.
 
     OCR (stage ``ocr``) runs only for pages that are probably scanned or have no text layer
     (or all pages with ``force_ocr``). Missing tesseract -> stage error ``ocr_unavailable``,
-    everything else is kept."""
+    everything else is kept.
+
+    ``should_cancel`` (default: the check installed by ``cancel.cancel_scope``) is polled between
+    stages and pages; a True result raises ``cancel.PipelineCancelled`` and discards the run."""
     result = PipelineResult(status=PipelineStatus.FAILED)
+    should_cancel = should_cancel or cancel.current_cancel_check()
+    cancel.raise_if_cancelled(should_cancel)
 
     started = time.monotonic()
     deadline = started + MAX_SECONDS_PER_DOC
@@ -198,6 +206,7 @@ def run(
         return result
     result.timings_ms["inspect"] = _ms(t0)
     insp = result.inspection
+    cancel.raise_if_cancelled(should_cancel)
 
     result.ocr_candidate_pages = [p.page_no for p in insp.pages if p.probable_scanned]
     if insp.page_count > max_pages:
@@ -219,6 +228,7 @@ def run(
     try:
         with pdf.open_pdf(pdf_path) as doc:
             for info in insp.pages:
+                cancel.raise_if_cancelled(should_cancel)
                 if chars_total >= pdf.MAX_CHARS_PER_DOC:
                     result.errors.append(StageError(
                         stage="text_extraction", page_no=info.page_no,
@@ -261,13 +271,16 @@ def run(
                                         message=str(exc)))  # fmt: skip
     result.timings_ms["text_extraction"] = _ms(t0)
 
+    cancel.raise_if_cancelled(should_cancel)
     if enable_ocr:
         _run_ocr(
             pdf_path, insp, result, page_texts,
             engine=ocr_engine or TesseractCli(), langs=ocr_langs, dpi=ocr_dpi,
             deskew=ocr_deskew, binarize_image=ocr_binarize, force=force_ocr, deadline=deadline,
+            should_cancel=should_cancel,
         )  # fmt: skip
 
+    cancel.raise_if_cancelled(should_cancel)
     t0 = time.perf_counter()
     try:
         result.fields = _mark_ocr_fields(extract_contract_fields(page_texts), set(result.ocr_pages))

@@ -3,11 +3,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, Header, Request, Response, UploadFile
 from fastapi.responses import FileResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from qurylys.api.deps import get_enqueuer, get_storage
 from qurylys.api.errors import ApiProblem
+from qurylys.api.limits import heavy_slot
 from qurylys.api.pagination import Cursor, Limit, paginate
 from qurylys.api.schemas import (
     DocumentOut,
@@ -22,7 +23,7 @@ from qurylys.api.schemas import (
     ReviewOut,
     UploadAccepted,
 )
-from qurylys.api.v1.jobs import job_out
+from qurylys.api.v1.jobs import jobs_out
 from qurylys.api.v1.projects import get_project_or_404
 from qurylys.core.config import get_settings
 from qurylys.db.models import (
@@ -39,6 +40,8 @@ from qurylys.documents import review as review_service
 from qurylys.documents.service import start_job, upload_document
 from qurylys.jobs.dispatch import Enqueuer
 from qurylys.storage import Storage
+
+REVIEWS_INLINE_CAP = 20  # newest reviews embedded per field; older ones via the paged endpoint
 
 router = APIRouter(tags=["documents"])
 Db = Annotated[Session, Depends(get_db)]
@@ -63,17 +66,19 @@ def upload(
     idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
 ) -> UploadAccepted:
     get_project_or_404(db, project_id)
-    body = upload_document(
-        db,
-        storage,
-        enqueue,
-        project_id=project_id,
-        file=file.file,
-        filename=file.filename,
-        doc_type=doc_type,
-        idempotency_key=idempotency_key,
-        max_bytes=get_settings().max_upload_bytes,
-    )
+    settings = get_settings()
+    with heavy_slot("upload", settings.max_concurrent_uploads):
+        body = upload_document(
+            db,
+            storage,
+            enqueue,
+            project_id=project_id,
+            file=file.file,
+            filename=file.filename,
+            doc_type=doc_type,
+            idempotency_key=idempotency_key,
+            max_bytes=settings.max_upload_bytes,
+        )
     response.headers["Location"] = f"/api/v1/jobs/{body['job_id']}"
     return UploadAccepted.model_validate(body)
 
@@ -191,14 +196,22 @@ def reprocess(
 
 
 @router.get("/documents/{document_id}/jobs", response_model=list[JobOut])
-def list_jobs(document_id: uuid.UUID, db: Db) -> list[JobOut]:
+def list_jobs(
+    document_id: uuid.UUID, response: Response, db: Db, limit: Limit = 50, cursor: Cursor = None
+) -> list[JobOut]:
+    """Newest first. The body stays a plain list; the next page cursor is in `X-Next-Cursor`."""
     get_document_or_404(db, document_id)
-    jobs = db.scalars(
-        select(ProcessingJob)
-        .where(ProcessingJob.document_id == document_id)
-        .order_by(ProcessingJob.created_at.desc(), ProcessingJob.id.desc())
+    rows, nxt = paginate(
+        db,
+        select(ProcessingJob).where(ProcessingJob.document_id == document_id),
+        ProcessingJob.created_at,
+        ProcessingJob.id,
+        limit,
+        cursor,
     )
-    return [job_out(db, j) for j in jobs]
+    if nxt is not None:
+        response.headers["X-Next-Cursor"] = nxt
+    return jobs_out(db, rows)
 
 
 def _review_out(r: FieldReview, value_type: str) -> ReviewOut:
@@ -221,7 +234,7 @@ def _field_out(
     reviews: list[FieldReview],
     reviewed_prediction: dict[uuid.UUID, str | None],
 ) -> FieldOut:
-    """`reviews` are all reviews of this field's (document, field_name), ordered by seq."""
+    """`reviews` are the newest reviews of this field's (document, field_name), ordered by seq."""
     latest = reviews[-1] if reviews else None
     current = review_service.effective_value(field, latest)
     candidate: str | None = None
@@ -261,6 +274,7 @@ def _field_out(
             for e in field.evidence
         ],
         reviews=[_review_out(r, vt) for r in reviews],
+        reviews_truncated=latest is not None and latest.seq > len(reviews),
     )
 
 
@@ -302,9 +316,20 @@ def get_fields(document_id: uuid.UUID, db: Db, run_id: uuid.UUID | None = None) 
         )
     )
     reviews: dict[str, list[FieldReview]] = {f.field_name: [] for f in fields}
+    rank = (
+        func.row_number()
+        .over(partition_by=FieldReview.field_name, order_by=FieldReview.seq.desc())
+        .label("rk")
+    )
+    newest = (
+        select(FieldReview.id, rank)
+        .where(FieldReview.document_id == document_id, FieldReview.field_name.in_(reviews))
+        .subquery()
+    )
     for r in db.scalars(
         select(FieldReview)
-        .where(FieldReview.document_id == document_id, FieldReview.field_name.in_(reviews))
+        .join(newest, newest.c.id == FieldReview.id)
+        .where(newest.c.rk <= REVIEWS_INLINE_CAP)
         .order_by(FieldReview.seq)
     ):
         reviews[r.field_name].append(r)
@@ -345,3 +370,23 @@ def create_review(
     if not created:
         response.status_code = 200
     return _review_out(review, field.value_type)
+
+
+@router.get("/documents/{document_id}/fields/{field_id}/reviews", response_model=Page[ReviewOut])
+def list_reviews(
+    document_id: uuid.UUID, field_id: uuid.UUID, db: Db, limit: Limit = 50, cursor: Cursor = None
+) -> Page[ReviewOut]:
+    """Full review history of the field's (document, field_name), newest first, cursor-paged."""
+    get_document_or_404(db, document_id)
+    field = review_service.get_field_for_document(db, document_id, field_id)
+    rows, nxt = paginate(
+        db,
+        select(FieldReview).where(
+            FieldReview.document_id == document_id, FieldReview.field_name == field.field_name
+        ),
+        FieldReview.created_at,
+        FieldReview.id,
+        limit,
+        cursor,
+    )
+    return Page(items=[_review_out(r, field.value_type) for r in rows], next_cursor=nxt)

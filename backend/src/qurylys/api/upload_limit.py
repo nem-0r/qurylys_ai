@@ -1,4 +1,4 @@
-"""Reject oversized uploads before the multipart parser spools them to disk.
+"""Reject oversized request bodies before the multipart parser spools them to disk.
 
 Starlette parses (and spools) the whole body before an endpoint or dependency runs, so the guard
 must be ASGI middleware. Content-Length is checked up front; for chunked bodies without it the
@@ -29,15 +29,11 @@ class UploadSizeLimitMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if (
-            scope["type"] != "http"
-            or scope["method"] != "POST"
-            or not UPLOAD_PATH.match(scope["path"])
-        ):
+        limit = self._limit_for(scope)
+        if limit is None:
             await self.app(scope, receive, send)
             return
 
-        limit = get_settings().max_upload_bytes + MULTIPART_OVERHEAD
         declared = dict(scope["headers"]).get(b"content-length")
         if declared is not None and declared.isdigit() and int(declared) > limit:
             await self._reject(scope, receive, send, limit)
@@ -66,6 +62,18 @@ class UploadSizeLimitMiddleware:
             await self._reject(scope, receive, send, limit)
 
     @staticmethod
+    def _limit_for(scope: Scope) -> int | None:
+        """Upload route: file limit. Every other /api body (JSON): a small global cap (#9)."""
+        if scope["type"] != "http" or scope["method"] not in ("POST", "PUT", "PATCH"):
+            return None
+        settings = get_settings()
+        if scope["method"] == "POST" and UPLOAD_PATH.match(scope["path"]):
+            return settings.max_upload_bytes + MULTIPART_OVERHEAD
+        if scope["path"].startswith("/api/"):
+            return settings.max_json_body_bytes
+        return None
+
+    @staticmethod
     async def _reject(scope: Scope, receive: Receive, send: Send, limit: int) -> None:
         request = Request(scope, receive)
         extra: dict[str, Any] = {"code": "E_TOO_LARGE"}
@@ -73,7 +81,7 @@ class UploadSizeLimitMiddleware:
             request,
             413,
             "payload-too-large",
-            "File too large",
+            "Payload too large",
             f"Request body exceeds {limit} bytes",
             extra,
         )
