@@ -7,7 +7,7 @@ Invalid-JSON, schema-error and infra-failure calls get one row per gold unit (sc
 denominators are always the complete planned gold units (RESEARCH_DESIGN 10).
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session, sessionmaker
 
 from qurylys.db.research_models import (
+    ExperimentConfig,
     ExperimentRun,
     FieldScore,
     ModelCall,
@@ -25,6 +26,7 @@ from qurylys.db.research_models import (
 from qurylys.evaluation.models import (
     BOQ_ALL_FIELDS,
     CONTRACT_FIELDS,
+    PRIMARY_FIELDS,
     BoqGold,
     CallInput,
     ContractGold,
@@ -60,14 +62,20 @@ class ScoreSummary:
     units_existing: int = 0
 
 
-def call_input(doc_type: str, outcome: str | None, raw_text: str | None) -> CallInput:
+def call_input(
+    doc_type: str,
+    outcome: str | None,
+    raw_text: str | None,
+    schema: Mapping[str, Any] | None = None,
+) -> CallInput:
     """Terminal call -> scorer input. Model failures (invalid_json, schema_error) are
-    `invalid_json` (RD 10 row 2); infra failures are `infra` (row 1)."""
+    `invalid_json` (RD 10 row 2); infra failures are `infra` (row 1). An `ok` output is
+    re-validated against the frozen output schema, so rescoring applies the same rule."""
     if outcome == "infra_failure":
         return CallInput(failure="infra")
     if outcome in ("invalid_json", "schema_error") or raw_text is None:
         return CallInput(failure="invalid_json")
-    return parse_output(doc_type, raw_text)
+    return parse_output(doc_type, raw_text, schema)
 
 
 def _gold_for_call(sample_gold: SampleGold, variant_id: Any) -> ContractGold | BoqGold:
@@ -85,11 +93,33 @@ def _gold_for_call(sample_gold: SampleGold, variant_id: Any) -> ContractGold | B
     return BoqGold(tuple(lines))
 
 
+def expected_units(session: Session, dataset_id: Any) -> dict[tuple[str, str], dict[str, int]]:
+    """(doc_type, sample_ref) -> {primary field: number of non-excluded gold units}; the
+    coverage the analysis requires from every planned call (ANALYSIS_PLAN §1 G_{d,f})."""
+    out: dict[tuple[str, str], dict[str, int]] = {}
+    for sg in load_gold(session, dataset_id).values():
+        gold = _gold_for_call(sg, None)
+        counts = dict.fromkeys(PRIMARY_FIELDS[sg.doc_type], 0)
+        if isinstance(gold, ContractGold):
+            for f, g in gold.values.items():
+                if f in counts and not g.excluded:
+                    counts[f] += 1
+        else:
+            for line in gold.lines:
+                for f, g in line.values.items():
+                    if f in counts and not g.excluded:
+                        counts[f] += 1
+        out[(sg.doc_type, sg.ref)] = counts
+    return out
+
+
 def iter_scored_calls(session: Session, run_id: Any) -> Iterator[CallRecord]:
     """Re-score every terminal call of the run (deterministic, no writes)."""
     run = session.get(ExperimentRun, run_id)
     if run is None:
         raise NotFoundError("run not found")
+    config = session.get(ExperimentConfig, run.config_id)
+    schemas: Mapping[str, Any] = (config.output_schema if config else None) or {}
     gold = load_gold(session, run.dataset_id)
     rows = session.execute(
         select(ModelCall, SampleVariant, ResearchSample)
@@ -103,7 +133,7 @@ def iter_scored_calls(session: Session, run_id: Any) -> Iterator[CallRecord]:
         score = score_call(
             sample.doc_type,
             _gold_for_call(sg, variant.id),
-            call_input(sample.doc_type, call.outcome, call.raw_text),
+            call_input(sample.doc_type, call.outcome, call.raw_text, schemas.get(sample.doc_type)),
             variant.text,
         )
         yield CallRecord(

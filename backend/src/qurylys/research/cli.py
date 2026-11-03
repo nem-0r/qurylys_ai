@@ -21,19 +21,12 @@ import numpy
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+import qurylys.db.models  # noqa: F401  (full metadata before any mapper is used)
 from qurylys.core.config import Settings, get_settings
 from qurylys.db.research_models import ExperimentConfig, ResearchDataset, SampleVariant
-from qurylys.evaluation.normalize import NORMALIZATION_VERSION, normalization_sha256
-from qurylys.evaluation.scoring import scoring_sha256
-from qurylys.inference.base import (
-    LedgerEntry,
-    LlmProvider,
-    LlmResponse,
-    ModelConfig,
-    StructuredRequest,
-)
-from qurylys.inference.factory import build_guarded_provider, build_provider
-from qurylys.inference.mock import MockLlm
+from qurylys.evaluation.normalize import NORMALIZATION_VERSION
+from qurylys.evaluation.scoring import SCORING_VERSION
+from qurylys.inference.base import ModelConfig
 from qurylys.research import experiments as svc
 from qurylys.research.analysis import run_analysis
 from qurylys.research.dataset import (
@@ -44,17 +37,28 @@ from qurylys.research.dataset import (
 )
 from qurylys.research.errors import NotFoundError, ResearchError
 from qurylys.research.freeze import FreezeInputs, freeze_config
+from qurylys.research.invocation import DEFAULT_RETRY, invocation_config
 from qurylys.research.ledger import DbLedgerWriter
 from qurylys.research.plan import build_call_plan, render_prompt
 from qurylys.research.prompts import build_output_schema, build_template, validate_output
-from qurylys.research.runner import RunnerSettings, execute_run
+from qurylys.research.providers import (
+    PROVIDER_FOR_KIND,
+    ProviderFactory,
+    ProviderRefusedError,
+    build_provider_factory,
+)
+from qurylys.research.runner import execute_run
 from qurylys.research.scoring_stage import score_run
-from qurylys.research.tasks import register_provider_factory
 
-PROVIDER_FOR_KIND = {"mock": "mock", "ollama": "ollama", "hosted": "openai_compatible"}
-DEFAULT_PARAMS: dict[str, Any] = {"temperature": 0.0, "top_p": 1.0, "max_output_tokens": 2048}
+DEFAULT_PARAMS: dict[str, Any] = {
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "max_output_tokens": 2048,
+    "retry": dict(DEFAULT_RETRY),
+}
 
-ProviderOverride = Callable[[ExperimentConfig], LlmProvider]
+ProviderOverride = Callable[[ExperimentConfig], ProviderFactory]
+"""Test hook: config -> provider factory (ModelConfig -> provider)."""
 
 
 class CliError(Exception):
@@ -91,110 +95,9 @@ def resolve_dataset(session: Session, ref: str) -> ResearchDataset:
     return found
 
 
-def model_config_for(config: ExperimentConfig) -> ModelConfig:
-    p = config.params or {}
-    return ModelConfig(
-        provider=config.provider,
-        model_id=config.model_id,
-        model_version=config.model_version,
-        temperature=float(p.get("temperature", 0.0)),
-        top_p=float(p.get("top_p", 1.0)),
-        max_output_tokens=int(p.get("max_output_tokens", 2048)),
-        timeout_s=float(p.get("timeout_s", 120.0)),
-        extra=dict(p.get("extra", {})),
-    )
-
-
-class _DefaultMock:
-    """Offline plumbing smoke: answers every call with an all-null record (scores as missing)."""
-
-    def __init__(self, cfg: ModelConfig) -> None:
-        self._inner = MockLlm(cfg)
-
-    @property
-    def config(self) -> ModelConfig:
-        return self._inner.config
-
-    @property
-    def is_hosted(self) -> bool:
-        return False
-
-    def complete_structured(self, request: StructuredRequest) -> LlmResponse:
-        self._inner.enqueue({"lines": []} if request.schema_name == "boq" else {})
-        return self._inner.complete_structured(request)
-
-
-class _SpendOnlyLedger:
-    """BudgetGuard reads spend from the DB but does not write: the runner already records every
-    attempt (with run/call ids); a second writer would double-count hosted spend."""
-
-    def __init__(self, real: DbLedgerWriter) -> None:
-        self._real = real
-
-    def record(self, entry: LedgerEntry) -> None:
-        return None
-
-    def hosted_spend_usd(self) -> Decimal:
-        return self._real.hosted_spend_usd()
-
-
-class _CostFilling:
-    """Hosted response without usage -> charge the guard's pessimistic estimate, so the ledger
-    (and therefore the budget cap) never sees a free hosted call."""
-
-    def __init__(self, inner: Any) -> None:
-        self._inner = inner
-
-    @property
-    def config(self) -> ModelConfig:
-        cfg: ModelConfig = self._inner.config
-        return cfg
-
-    @property
-    def is_hosted(self) -> bool:
-        return bool(self._inner.is_hosted)
-
-    def complete_structured(self, request: StructuredRequest) -> LlmResponse:
-        resp: LlmResponse = self._inner.complete_structured(request)
-        if resp.cost_usd is None and self.is_hosted:
-            resp = resp.model_copy(update={"cost_usd": self._inner.estimate_cost_usd(request)})
-        return resp
-
-
-def build_providers(
-    config: ExperimentConfig,
-    kind: str,
-    settings: Settings,
-    ledger: DbLedgerWriter,
-    *,
-    confirmed_hosted: bool,
-) -> tuple[LlmProvider, Callable[[int], LlmProvider]]:
-    if PROVIDER_FOR_KIND[kind] != config.provider:
-        raise CliError(f"--provider {kind} does not match config provider {config.provider!r}", 2)
-    base = model_config_for(config)
-    cache: dict[int, LlmProvider] = {}
-
-    def make(cfg: ModelConfig) -> LlmProvider:
-        if kind == "mock":
-            return _DefaultMock(cfg)
-        if kind == "ollama":
-            return build_provider(cfg, settings)
-        return _CostFilling(build_guarded_provider(cfg, settings, _SpendOnlyLedger(ledger)))
-
-    if kind == "hosted":
-        if not confirmed_hosted:
-            raise CliError("hosted provider needs the explicit --i-confirm-hosted flag", 2)
-        if not (config.is_hosted and config.hosted_opt_in):
-            raise CliError("config must be is_hosted with hosted_opt_in", 2)
-        if not settings.hosted_llm_enabled:
-            raise CliError("hosted calls are disabled (QURYLYS_HOSTED_LLM_ENABLED)", 2)
-
-    def for_seed(seed: int) -> LlmProvider:
-        if seed not in cache:
-            cache[seed] = make(base.model_copy(update={"seed": seed}))
-        return cache[seed]
-
-    return make(base), for_seed
+def model_config_for(config: ExperimentConfig, seed: int | None = None) -> ModelConfig:
+    """Effective invocation settings (frozen params + seed); see research.invocation."""
+    return invocation_config(config, seed)
 
 
 # --- commands -----------------------------------------------------------------------------
@@ -237,6 +140,7 @@ def software_versions() -> dict[str, Any]:
         "python": platform.python_version(),
         "numpy": numpy.__version__,
         "normalization_version": NORMALIZATION_VERSION,
+        "scoring_version": SCORING_VERSION,
     }
 
 
@@ -281,9 +185,6 @@ def cmd_freeze(sf: sessionmaker[Session], a: argparse.Namespace) -> int:
                 s,
                 existing.id,
                 FreezeInputs(
-                    normalization_sha256=normalization_sha256(),
-                    scoring_sha256=scoring_sha256(),
-                    normalization_version=NORMALIZATION_VERSION,
                     dataset_id=dataset_id,
                     software_versions=software_versions(),
                     frozen_by=spec.get("frozen_by", "researcher"),
@@ -363,12 +264,14 @@ def cmd_run(
         return 0
     ledger = DbLedgerWriter(sf)
     if override is not None:
-        provider = override(config)
-        for_seed = None
+        factory = override(config)
     else:
-        provider, for_seed = build_providers(
-            config, a.provider, settings, ledger, confirmed_hosted=a.i_confirm_hosted
-        )
+        try:
+            factory = build_provider_factory(
+                config, a.provider, settings, ledger, confirmed_hosted=a.i_confirm_hosted
+            )
+        except ProviderRefusedError as exc:
+            raise CliError(exc.message, 2) from exc
     if a.resume:
         run_id = _uuid(a.resume, "run id")
     else:
@@ -377,12 +280,10 @@ def cmd_run(
     summary = execute_run(
         sf,
         run_id,
-        provider=provider,
+        provider_factory=factory,
         ledger=ledger,
-        provider_for_seed=for_seed,
         output_validator=validate_output,
         max_calls=a.max_calls,
-        settings=RunnerSettings(backoff_base_s=a.backoff_s),
     )
     _emit({"run_id": str(run_id), **vars(summary)})
     return 0
@@ -407,9 +308,11 @@ def cmd_analyze(sf: sessionmaker[Session], a: argparse.Namespace, *, persist: bo
         out_dir=Path(a.out_dir) if a.out_dir else None,
         persist=persist,
         bootstrap_resamples=getattr(a, "bootstrap_resamples", None),
+        pilot=a.pilot,
     )
     _emit(
         {
+            "is_pilot": out.is_pilot,
             "out_dir": str(out.out_dir),
             "analysis_run_ids": [str(i) for i in out.analysis_run_ids],
             "row_counts": out.manifest["row_counts"],
@@ -435,7 +338,6 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--dry-run", action="store_true", help="print call plan + cost estimate only")
     r.add_argument("--i-confirm-hosted", action="store_true")
     r.add_argument("--max-calls", type=int)
-    r.add_argument("--backoff-s", type=float, default=1.0, help="infra retry backoff base")
     r.add_argument("--resume", help="resume an existing run id instead of creating one")
     for name in ("status", "score"):
         sub.add_parser(name).add_argument("run_id")
@@ -443,6 +345,11 @@ def build_parser() -> argparse.ArgumentParser:
         sp = sub.add_parser(name)
         sp.add_argument("run_id")
         sp.add_argument("--out-dir", help="default: var/research_exports/<run_id>")
+        sp.add_argument(
+            "--pilot",
+            action="store_true",
+            help="analyse a pilot run (outputs labelled PILOT, no confirmatory decisions)",
+        )
     return p
 
 
@@ -458,7 +365,6 @@ def main(
 
         session_factory = SessionLocal
     sf = session_factory
-    register_default_provider_factory(sf)
     try:
         match args.command:
             case "import-dataset":
@@ -484,29 +390,6 @@ def main(
         print(f"refused: {exc}", file=sys.stderr)
         return 1
     return 2
-
-
-def register_default_provider_factory(sf: sessionmaker[Session]) -> None:
-    """Celery path: build the provider for a config (hosted = guarded; the config's own
-    hosted_opt_in is the explicit confirmation, the runner re-checks the dataset permission)."""
-    reverse = {v: k for k, v in PROVIDER_FOR_KIND.items()}
-
-    def factory(config_id: uuid.UUID) -> LlmProvider:
-        with sf() as s:
-            config = s.get(ExperimentConfig, config_id)
-            if config is None:
-                raise NotFoundError("config not found")
-            s.expunge_all()
-        provider, _ = build_providers(
-            config,
-            reverse[config.provider],
-            get_settings(),
-            DbLedgerWriter(sf),
-            confirmed_hosted=config.hosted_opt_in,
-        )
-        return provider
-
-    register_provider_factory(factory)
 
 
 if __name__ == "__main__":

@@ -33,6 +33,17 @@ from qurylys.db.research_models import (
     SampleVariant,
 )
 from qurylys.research.errors import DatasetImportError, DatasetValidationError, NotFoundError
+from qurylys.research.gold import (
+    CATEGORICAL_FIELDS,
+    MIN_KAPPA,
+    MIN_PERCENT_AGREEMENT,
+    NOT_PRESENT_FLAG,
+    SampleGold,
+    cohen_kappa,
+    gold_unit_issues,
+    invariant_issues,
+    resolve_labels,
+)
 from qurylys.research.hashing import sha256_json, sha256_text
 from qurylys.research.plan import VariantRef
 
@@ -49,10 +60,11 @@ DEFAULT_COUNTS: dict[str, dict[str, int]] = {
     "pilot": {"contract": 2, "boq": 3},
 }
 NOT_PRESENT = "NOT_PRESENT"
-# Categorical fields whose chance-corrected agreement is reported (RESEARCH_DESIGN 7).
-CATEGORICAL_FIELDS = ("currency", "unit")
+# Dataset kinds whose freeze enforces the RD 7 agreement thresholds (synthetic stands in for
+# final in software tests). Pilot is where guidelines and agreement are tried out (RD 14).
+THRESHOLD_KINDS = ("final", "synthetic")
 
-KappaFn = Callable[[Sequence[str], Sequence[str]], float]
+KappaFn = Callable[[Sequence[str], Sequence[str]], float | None]
 
 
 class _Strict(BaseModel):
@@ -337,9 +349,10 @@ def compute_agreement(
 ) -> tuple[dict[str, FieldAgreement], list[tuple[Any, str, str, str]]]:
     """Percent agreement per field on canonical values (A vs B).
 
-    Returns (stats, unpaired keys). kappa is computed by `kappa_fn` (evaluation module) only for
-    CATEGORICAL_FIELDS; this module does not implement it.
+    Returns (stats, unpaired keys). Cohen's kappa (default `cohen_kappa`) is computed for
+    CATEGORICAL_FIELDS and for the NOT_PRESENT decision over all units (RD 7).
     """
+    kappa = kappa_fn if kappa_fn is not None else cohen_kappa
     by_sample: dict[Any, list[GoldLabel]] = defaultdict(list)
     for lab in labels:
         by_sample[lab.sample_id].append(lab)
@@ -360,10 +373,15 @@ def compute_agreement(
             st.agreed += int(_label_value(a) == _label_value(b))
             pairs[fname][0].append(_label_value(a))
             pairs[fname][1].append(_label_value(b))
-    if kappa_fn is not None:
-        for fname in CATEGORICAL_FIELDS:
-            if fname in pairs:
-                stats[fname].kappa = kappa_fn(*pairs[fname])
+            np_st = stats[NOT_PRESENT_FLAG]
+            fa, fb = a.flag == "not_present", b.flag == "not_present"
+            np_st.n += 1
+            np_st.agreed += int(fa == fb)
+            pairs[NOT_PRESENT_FLAG][0].append(str(fa))
+            pairs[NOT_PRESENT_FLAG][1].append(str(fb))
+    for fname in (*CATEGORICAL_FIELDS, NOT_PRESENT_FLAG):
+        if fname in pairs:
+            stats[fname].kappa = kappa(*pairs[fname])
     return dict(stats), unpaired
 
 
@@ -450,16 +468,36 @@ def validate_dataset(
         for v in variants:
             if not v.text.strip():
                 report.issues.append(Issue("empty_text", f"{v.condition} text is empty", ref))
+            if sha256_text(v.text) != v.text_sha256:
+                report.issues.append(
+                    Issue("text_hash_mismatch", f"{v.condition} text_sha256 is stale", ref)
+                )
             if not v.verified_by or v.verified_at is None:
                 report.issues.append(Issue("text_not_verified", f"{v.condition} not verified", ref))
-            if v.invariants_passed is False:
-                report.issues.append(Issue("invariants_failed", f"{v.condition} invariants", ref))
-        if s.doc_type == "boq":
-            n_lines = session.scalar(
-                select(func.count()).select_from(GoldLine).where(GoldLine.sample_id == s.id)
+            if v.invariants_passed is not True:  # unchecked (None) is not passed (RD 5.1)
+                state = "failed" if v.invariants_passed is False else "not checked"
+                report.issues.append(
+                    Issue("invariants_failed", f"{v.condition} invariants {state}", ref)
+                )
+        line_keys = [
+            gl.line_key
+            for gl in session.scalars(
+                select(GoldLine).where(GoldLine.sample_id == s.id).order_by(GoldLine.row_order)
             )
-            if not n_lines:
-                report.issues.append(Issue("no_gold_lines", "BoQ sample has no gold lines", ref))
+        ]
+        if s.doc_type == "boq" and not line_keys:
+            report.issues.append(Issue("no_gold_lines", "BoQ sample has no gold lines", ref))
+        s_labels = list(session.scalars(select(GoldLabel).where(GoldLabel.sample_id == s.id)))
+        if s_labels:
+            report.issues.extend(
+                Issue(code, msg, ref)
+                for code, msg in gold_unit_issues(s.doc_type, s_labels, line_keys)
+            )
+            units, _ = resolve_labels(s_labels)
+            sg = SampleGold(s.id, ref, s.doc_type, units, [(lk, "") for lk in line_keys])
+            report.issues.extend(
+                Issue("invariant_value_missing", msg, ref) for msg in invariant_issues(sg, variants)
+            )
 
     labels = list(
         session.scalars(
@@ -484,6 +522,23 @@ def validate_dataset(
             report.issues.append(
                 Issue("no_gold_labels", "no gold labels (A and B missing)", s.source_doc_ref)
             )
+    if dataset.kind in THRESHOLD_KINDS:
+        for fname, st in sorted(report.agreement.items()):
+            if fname != NOT_PRESENT_FLAG and st.n and st.percent < MIN_PERCENT_AGREEMENT:
+                report.issues.append(
+                    Issue(
+                        "agreement_below_threshold",
+                        f"{fname}: percent agreement {st.percent:.3f} < {MIN_PERCENT_AGREEMENT}"
+                        " (revise guideline, re-label blind)",
+                    )
+                )
+            if st.kappa is not None and st.kappa < MIN_KAPPA:
+                report.issues.append(
+                    Issue(
+                        "agreement_below_threshold",
+                        f"{fname}: Cohen's kappa {st.kappa:.3f} < {MIN_KAPPA}",
+                    )
+                )
     report.issues.extend(_overlap_issues(session, dataset))
     return report
 
@@ -520,31 +575,11 @@ def dataset_content_hash(session: Session, dataset_id: Any) -> str:
                 s.source_doc_ref,
                 s.doc_type,
                 s.source_doc_group,
-                sorted([v.condition, v.text_sha256, v.construction_method] for v in vs),
+                # text hash recomputed from the stored text, never the stored digest
+                sorted([v.condition, sha256_text(v.text), v.construction_method] for v in vs),
             ]
         )
     return sha256_json(out)
-
-
-def gold_set_sha256(session: Session, dataset_id: Any) -> str:
-    """Hash of all gold labels (resolved by identity, not creation time)."""
-    rows = session.execute(
-        select(
-            ResearchSample.source_doc_ref,
-            SampleVariant.condition,
-            GoldLabel.field_name,
-            GoldLabel.line_key,
-            GoldLabel.role,
-            GoldLabel.annotator,
-            GoldLabel.flag,
-            GoldLabel.canonical_value,
-        )
-        .select_from(GoldLabel)
-        .join(ResearchSample, ResearchSample.id == GoldLabel.sample_id)
-        .outerjoin(SampleVariant, SampleVariant.id == GoldLabel.sample_variant_id)
-        .where(ResearchSample.dataset_id == dataset_id)
-    ).all()
-    return sha256_json(sorted([str(x) if x is not None else None for x in r] for r in rows))
 
 
 def freeze_dataset(

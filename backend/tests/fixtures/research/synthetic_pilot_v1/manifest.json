@@ -81,6 +81,17 @@
      "guideline_version": "syn-1"
     },
     {
+     "field_name": "contract_number",
+     "line_key": "",
+     "annotator": "adjudicator-1",
+     "role": "adjudicator",
+     "raw_value": "SYN-000",
+     "canonical_value": "SYN-000",
+     "flag": "value",
+     "rationale": "clause 1 of the synthetic text",
+     "guideline_version": "syn-1"
+    },
+    {
      "field_name": "contract_date",
      "line_key": "",
      "annotator": "annotator-a",
@@ -505,6 +516,26 @@
      "guideline_version": "syn-1"
     },
     {
+     "field_name": "unit",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
      "field_name": "quantity",
      "line_key": "L01",
      "annotator": "annotator-a",
@@ -525,6 +556,178 @@
      "guideline_version": "syn-1"
     },
     {
+     "field_name": "unit_price",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "1000",
+     "canonical_value": "1000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "1000",
+     "canonical_value": "1000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
      "field_name": "item_code",
      "line_key": "L02",
      "annotator": "annotator-a",
@@ -541,6 +744,26 @@
      "role": "B",
      "raw_value": "2",
      "canonical_value": "2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "м2",
+     "canonical_value": "m2",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -565,6 +788,178 @@
      "guideline_version": "syn-1"
     },
     {
+     "field_name": "unit_price",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "2000",
+     "canonical_value": "2000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "2000",
+     "canonical_value": "2000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
      "field_name": "item_code",
      "line_key": "L03",
      "annotator": "annotator-a",
@@ -581,6 +976,26 @@
      "role": "B",
      "raw_value": "3",
      "canonical_value": "3",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "м2",
+     "canonical_value": "m2",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -605,6 +1020,178 @@
      "guideline_version": "syn-1"
     },
     {
+     "field_name": "unit_price",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "3000",
+     "canonical_value": "3000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "3000",
+     "canonical_value": "3000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
      "field_name": "item_code",
      "line_key": "L04",
      "annotator": "annotator-a",
@@ -621,6 +1208,26 @@
      "role": "B",
      "raw_value": "4",
      "canonical_value": "4",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "м2",
+     "canonical_value": "m2",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -645,6 +1252,178 @@
      "guideline_version": "syn-1"
     },
     {
+     "field_name": "unit_price",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "4000",
+     "canonical_value": "4000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "4000",
+     "canonical_value": "4000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
      "field_name": "item_code",
      "line_key": "L05",
      "annotator": "annotator-a",
@@ -661,6 +1440,26 @@
      "role": "B",
      "raw_value": "5",
      "canonical_value": "5",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "м2",
+     "canonical_value": "m2",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -683,6 +1482,178 @@
      "canonical_value": "50",
      "flag": "value",
      "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "5000",
+     "canonical_value": "5000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "5000",
+     "canonical_value": "5000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
     }
    ]
   },
@@ -790,6 +1761,26 @@
      "guideline_version": "syn-1"
     },
     {
+     "field_name": "unit",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
      "field_name": "quantity",
      "line_key": "L01",
      "annotator": "annotator-a",
@@ -810,6 +1801,178 @@
      "guideline_version": "syn-1"
     },
     {
+     "field_name": "unit_price",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "1000",
+     "canonical_value": "1000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "1000",
+     "canonical_value": "1000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
      "field_name": "item_code",
      "line_key": "L02",
      "annotator": "annotator-a",
@@ -826,6 +1989,26 @@
      "role": "B",
      "raw_value": "2",
      "canonical_value": "2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "м2",
+     "canonical_value": "m2",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -850,6 +2033,178 @@
      "guideline_version": "syn-1"
     },
     {
+     "field_name": "unit_price",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "2000",
+     "canonical_value": "2000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "2000",
+     "canonical_value": "2000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
      "field_name": "item_code",
      "line_key": "L03",
      "annotator": "annotator-a",
@@ -866,6 +2221,26 @@
      "role": "B",
      "raw_value": "3",
      "canonical_value": "3",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "м2",
+     "canonical_value": "m2",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -890,6 +2265,178 @@
      "guideline_version": "syn-1"
     },
     {
+     "field_name": "unit_price",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "3000",
+     "canonical_value": "3000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "3000",
+     "canonical_value": "3000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
      "field_name": "item_code",
      "line_key": "L04",
      "annotator": "annotator-a",
@@ -906,6 +2453,26 @@
      "role": "B",
      "raw_value": "4",
      "canonical_value": "4",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "м2",
+     "canonical_value": "m2",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -930,6 +2497,178 @@
      "guideline_version": "syn-1"
     },
     {
+     "field_name": "unit_price",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "4000",
+     "canonical_value": "4000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "4000",
+     "canonical_value": "4000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
      "field_name": "item_code",
      "line_key": "L05",
      "annotator": "annotator-a",
@@ -946,6 +2685,26 @@
      "role": "B",
      "raw_value": "5",
      "canonical_value": "5",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "м2",
+     "canonical_value": "m2",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -968,6 +2727,178 @@
      "canonical_value": "50",
      "flag": "value",
      "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "5000",
+     "canonical_value": "5000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "5000",
+     "canonical_value": "5000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
     }
    ]
   },
@@ -1075,6 +3006,26 @@
      "guideline_version": "syn-1"
     },
     {
+     "field_name": "unit",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
      "field_name": "quantity",
      "line_key": "L01",
      "annotator": "annotator-a",
@@ -1095,6 +3046,178 @@
      "guideline_version": "syn-1"
     },
     {
+     "field_name": "unit_price",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "1000",
+     "canonical_value": "1000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "1000",
+     "canonical_value": "1000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L01",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 1",
+     "canonical_value": "тестовая работа 1",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
      "field_name": "item_code",
      "line_key": "L02",
      "annotator": "annotator-a",
@@ -1111,6 +3234,26 @@
      "role": "B",
      "raw_value": "2",
      "canonical_value": "2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "м2",
+     "canonical_value": "m2",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -1135,6 +3278,178 @@
      "guideline_version": "syn-1"
     },
     {
+     "field_name": "unit_price",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "2000",
+     "canonical_value": "2000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "2000",
+     "canonical_value": "2000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L02",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 2",
+     "canonical_value": "тестовая работа 2",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
      "field_name": "item_code",
      "line_key": "L03",
      "annotator": "annotator-a",
@@ -1151,6 +3466,26 @@
      "role": "B",
      "raw_value": "3",
      "canonical_value": "3",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "м2",
+     "canonical_value": "m2",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -1175,6 +3510,178 @@
      "guideline_version": "syn-1"
     },
     {
+     "field_name": "unit_price",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "3000",
+     "canonical_value": "3000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "3000",
+     "canonical_value": "3000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L03",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 3",
+     "canonical_value": "тестовая работа 3",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
      "field_name": "item_code",
      "line_key": "L04",
      "annotator": "annotator-a",
@@ -1191,6 +3698,26 @@
      "role": "B",
      "raw_value": "4",
      "canonical_value": "4",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "м2",
+     "canonical_value": "m2",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -1215,6 +3742,178 @@
      "guideline_version": "syn-1"
     },
     {
+     "field_name": "unit_price",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "4000",
+     "canonical_value": "4000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "4000",
+     "canonical_value": "4000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L04",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 4",
+     "canonical_value": "тестовая работа 4",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
      "field_name": "item_code",
      "line_key": "L05",
      "annotator": "annotator-a",
@@ -1231,6 +3930,26 @@
      "role": "B",
      "raw_value": "5",
      "canonical_value": "5",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "м2",
+     "canonical_value": "m2",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "м2",
+     "canonical_value": "m2",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -1253,6 +3972,178 @@
      "canonical_value": "50",
      "flag": "value",
      "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "unit_price",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "100",
+     "canonical_value": "100",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "5000",
+     "canonical_value": "5000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "line_total",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "5000",
+     "canonical_value": "5000",
+     "flag": "value",
+     "guideline_version": "syn-1"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "RU_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "KZ_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_STANDARD"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-a",
+     "role": "A",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
+    },
+    {
+     "field_name": "description",
+     "line_key": "L05",
+     "annotator": "annotator-b",
+     "role": "B",
+     "raw_value": "тестовая работа 5",
+     "canonical_value": "тестовая работа 5",
+     "flag": "value",
+     "guideline_version": "syn-1",
+     "condition": "MIXED_VARIANT"
     }
    ]
   }

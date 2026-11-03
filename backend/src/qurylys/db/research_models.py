@@ -496,3 +496,10 @@ class AnalysisRun(Base):
     variant: Mapped[str] = mapped_column(Text, default="ALL", server_default="ALL")
     export_manifest: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = _ts()
+
+
+# llm_call_ledger.project_id references the product table `project`: importing this module on
+# its own (CLI, Celery worker, analysis) must still configure complete metadata, otherwise
+# mapper configuration fails with NoReferencedTableError. qurylys.db.models imports this
+# module at its end, so the cycle resolves in either import order.
+import qurylys.db.models  # noqa: E402, F401

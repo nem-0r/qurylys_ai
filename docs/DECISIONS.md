@@ -36,3 +36,5 @@
 - Sending any real document to a hosted API.
 - Downloading models > 1 GB.
 - Hosted spend beyond pilot (> $3 cumulative).
+| D29 | Strict output schema: frozen v1 schema requires string values; a numeric JSON value (e.g. total_amount: 1160000) is a schema violation scored invalid_json (RESEARCH_DESIGN §10 row 2). Prompt instructs strings; json_schema strict mode enforced where the provider supports it | default-adopted (owner: confirm before freeze) |
+| D30 | Zero-eligible-unit fields dropped per excerpt identically across conditions (ANALYSIS_PLAN §3 step 3) | default-adopted |

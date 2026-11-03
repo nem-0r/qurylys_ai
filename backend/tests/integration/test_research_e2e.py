@@ -54,16 +54,34 @@ def contract_answer(i: int) -> dict[str, str]:
 def boq_answer(quantity_override: dict[int, str | None] | None = None) -> dict[str, Any]:
     over = quantity_override or {}
     return {
-        "lines": [{"item_code": str(n), "quantity": over.get(n, str(n * 10))} for n in range(1, 6)]
+        "lines": [
+            {
+                "item_code": str(n),
+                "description": f"Тестовая работа {n}",
+                "unit": "м2",
+                "quantity": over.get(n, str(n * 10)),
+                "unit_price": "100",
+                "line_total": str(n * 1000),
+            }
+            for n in range(1, 6)
+        ]
     }
 
 
 class ScriptedLlm:
-    """Deterministic mix keyed by (doc, sample, condition, repetition seen so far)."""
+    """Deterministic mix keyed by (doc, sample, condition, repetition seen so far).
+
+    Used as a provider factory: `llm(cfg)` binds the exact frozen invocation config."""
 
     def __init__(self) -> None:
         self.seen: Counter[tuple[str, int, str]] = Counter()
         self.cfg = ModelConfig(provider="mock", model_id="mock-1")
+        self.seeds: set[int | None] = set()
+
+    def __call__(self, cfg: ModelConfig) -> "ScriptedLlm":
+        self.cfg = cfg
+        self.seeds.add(cfg.seed)
+        return self
 
     @property
     def config(self) -> ModelConfig:
@@ -145,19 +163,13 @@ def test_pilot_end_to_end(
     ds = cli(capsys, sf, "import-dataset", str(PILOT_DIR))
     assert ds["kind"] == "pilot"
 
-    # The fixture has one A/B disagreement (contract_number of C00): scoring needs adjudication.
-    with sf.begin() as s:
+    # The fixture has one A/B disagreement (contract_number of C00), adjudicated in the fixture.
+    with sf() as s:
         sample = s.scalar(select(ResearchSample).where(ResearchSample.source_doc_ref.like("%-C00")))
         assert sample is not None
-        s.add(
-            GoldLabel(
-                sample_id=sample.id,
-                field_name="contract_number",
-                annotator="adjudicator-1",
-                role="adjudicator",
-                raw_value="SYN-000",
-                canonical_value="SYN-000",
-                rationale="clause 1 of the synthetic text",
+        assert s.scalar(
+            select(func.count()).where(
+                GoldLabel.sample_id == sample.id, GoldLabel.role == "adjudicator"
             )
         )
     report = cli(capsys, sf, "validate", "synthetic-pilot")
@@ -171,7 +183,10 @@ def test_pilot_end_to_end(
                 "provider": "mock",
                 "model_id": "mock-1",
                 "bootstrap_resamples": 200,
-                "params": {"max_output_tokens": 512},
+                "params": {
+                    "max_output_tokens": 512,
+                    "retry": {"max_attempts": 3, "backoff_base_s": 0.0},
+                },
             }
         )
     )
@@ -192,7 +207,7 @@ def test_pilot_end_to_end(
     llm = ScriptedLlm()
     run = cli(
         capsys, sf, "run", config_id, "--kind", "pilot", "--provider", "mock",
-        "--dataset", "synthetic-pilot", "--backoff-s", "0",
+        "--dataset", "synthetic-pilot",
         provider_override=lambda _cfg: llm,
     )  # fmt: skip
     run_id = run["run_id"]
@@ -200,13 +215,18 @@ def test_pilot_end_to_end(
     status = cli(capsys, sf, "status", run_id)
     assert status["by_status"]["terminal"] == 90
     assert status["by_outcome"] == {"ok": 88, "invalid_json": 1, "infra_failure": 1}
+    with sf() as s:  # per-call seeds model_seed + r reached the provider (review #7)
+        cfg_row = s.get(ExperimentConfig, config_id)
+        assert cfg_row is not None
+        assert llm.seeds == {cfg_row.model_seed + r for r in range(3)}
 
     # score: complete denominators incl. the invalid_json and infra_failure calls
     scored = cli(capsys, sf, "score", run_id)
-    assert scored["calls"] == 90 and scored["units_written"] == 792  # 36*7 + 54*10
+    # 36 contract calls x 7 + 54 BoQ calls x 5 lines x 6 fields (incl. description)
+    assert scored["calls"] == 90 and scored["units_written"] == 1872
     assert cli(capsys, sf, "score", run_id)["units_written"] == 0  # idempotent
     with sf() as s:
-        assert s.scalar(select(func.count()).select_from(FieldScore)) == 792
+        assert s.scalar(select(func.count()).select_from(FieldScore)) == 1872
         per_call = Counter(
             s.execute(
                 select(ModelCall.id, func.count())
@@ -214,7 +234,7 @@ def test_pilot_end_to_end(
                 .group_by(ModelCall.id)
             ).all()
         )
-        assert sorted({n for _, n in per_call}) == [7, 10]
+        assert sorted({n for _, n in per_call}) == [7, 30]
         cats = dict(
             s.execute(
                 select(FieldScore.error_category, func.count()).group_by(FieldScore.error_category)
@@ -223,14 +243,16 @@ def test_pilot_end_to_end(
     assert cats["invalid_json"] == 7 and cats["infra_failure"] == 7
     assert cats["hallucinated"] == 6 + 9  # WRONG-1 in 6 MIXED_S contracts; "999" in 9 boq calls
     assert cats["missing"] == 6 + 45  # total_amount x6; quantity x5 in 9 RU_V boq calls
-    assert sum(cats.values()) == 792
+    assert sum(cats.values()) == 1872
 
     # analyze + export
     out1, out2, out3 = tmp_path / "a1", tmp_path / "a2", tmp_path / "ex"
-    a1 = cli(capsys, sf, "analyze", run_id, "--out-dir", str(out1))
-    assert len(a1["analysis_run_ids"]) == 2 and a1["warnings"]  # boq: 3 of 5 primary fields
-    cli(capsys, sf, "analyze", run_id, "--out-dir", str(out2))
-    cli(capsys, sf, "export", run_id, "--out-dir", str(out3))
+    # a pilot run is analysed only with --pilot (review #25), labelled and never confirmatory
+    assert main(["analyze", run_id, "--out-dir", str(out1)], session_factory=sf) == 1
+    a1 = cli(capsys, sf, "analyze", run_id, "--pilot", "--out-dir", str(out1))
+    assert len(a1["analysis_run_ids"]) == 2 and not a1["warnings"] and a1["is_pilot"]
+    cli(capsys, sf, "analyze", run_id, "--pilot", "--out-dir", str(out2))
+    cli(capsys, sf, "export", run_id, "--pilot", "--out-dir", str(out3))
     with sf() as s:
         runs = s.scalars(select(AnalysisRun)).all()
         assert len(runs) == 4  # export does not persist
@@ -244,8 +266,13 @@ def test_pilot_end_to_end(
         assert a.read_bytes() == b.read_bytes() == c.read_bytes(), name
     assert (out1 / "manifest.json").read_bytes() == (out2 / "manifest.json").read_bytes()
     manifest = json.loads((out1 / "manifest.json").read_text("utf-8"))
+    assert manifest["analysis_kind"] == "pilot" and manifest["label"].startswith("PILOT")
+    decisions = {
+        r["decision"] for r in read_csv(out1 / "contrasts.csv") if r["family"] == "primary"
+    }
+    assert decisions == {"pilot_not_confirmatory"}
     assert manifest["row_counts"]["calls.csv"] == 90
-    assert manifest["row_counts"]["field_scores.csv"] == 792
+    assert manifest["row_counts"]["field_scores.csv"] == 1872
     assert read_csv(out1 / "condition_accuracy.csv")[0].keys() == {
         "analysis_variant", "doc_type", "condition", "field_name", "n_docs", "accuracy",
         "ci_low", "ci_high",
@@ -271,10 +298,10 @@ def test_pilot_end_to_end(
     assert cell("ALL", "contract", "KZ_V") == pytest.approx(2 / 3, abs=1e-9)
     # EXCL_INFRA drops only the infra call: doc0 = (0 + 1)/2 -> mean 0.75
     assert cell("EXCL_INFRA", "contract", "KZ_V") == pytest.approx(0.75, abs=1e-9)
-    # BoQ (fields item_code, quantity): RU_V quantities all missing -> (1 + 0)/2 = 0.5
-    assert cell("ALL", "boq", "RU_V") == pytest.approx(0.5, abs=1e-9)
-    # KZ_S: one of five quantities wrong -> item 1, quantity 0.8 -> 0.9
-    assert cell("ALL", "boq", "KZ_S") == pytest.approx(0.9, abs=1e-9)
+    # BoQ (5 primary fields): RU_V quantities all missing -> (4 + 0)/5 = 0.8
+    assert cell("ALL", "boq", "RU_V") == pytest.approx(0.8, abs=1e-9)
+    # KZ_S: one of five quantities wrong -> quantity 0.8, others 1 -> 4.8/5 = 0.96
+    assert cell("ALL", "boq", "KZ_S") == pytest.approx(0.96, abs=1e-9)
     assert cell("ALL", "boq", "RU_S") == 1.0
 
     cat = [

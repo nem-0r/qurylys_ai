@@ -113,8 +113,13 @@ def write_all(
     analysis_code_commit: str,
     analysis_plan_path: Path,
     generated_at: str,
+    analysis_kind: str = "final",
 ) -> dict[str, object]:
-    """Write all §9 files into ``out_dir`` and return the manifest dict."""
+    """Write all §9 files into ``out_dir`` and return the manifest dict.
+
+    ``analysis_kind`` = ``final`` (confirmatory, frozen config) or ``pilot`` (labelled, never
+    confirmatory; ANALYSIS_PLAN §1 admits only final runs for the confirmatory analysis).
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
     tables: dict[str, Sequence[object]] = {
         "calls.csv": calls,
@@ -128,6 +133,8 @@ def write_all(
     }
     counts = {name: write_csv(out_dir / name, name, rows) for name, rows in tables.items()}
     manifest: dict[str, object] = {
+        "analysis_kind": analysis_kind,
+        "label": "PILOT - not confirmatory" if analysis_kind == "pilot" else "FINAL",
         "freeze_manifest": dict(freeze_manifest),
         "analysis_code_commit": analysis_code_commit,
         "analysis_plan_sha256": sha256_file(analysis_plan_path),
@@ -144,3 +151,20 @@ def write_all(
         json.dumps(manifest, sort_keys=True, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
     return manifest
+
+
+def read_csv_rows(export_manifest: Mapping[str, object], name: str) -> list[dict[str, str]]:
+    """Rows of an exported CSV recorded in an analysis_run ``export_manifest``.
+
+    The file's SHA-256 must equal the recorded one: what is served is exactly what was
+    exported (ValueError otherwise; OSError if the file is gone)."""
+    files = export_manifest.get("files")
+    out_dir = export_manifest.get("out_dir")
+    if not isinstance(files, Mapping) or not isinstance(out_dir, str) or name not in files:
+        raise ValueError(f"{name} is not recorded in the analysis manifest")
+    entry = files[name]
+    path = Path(out_dir) / name
+    if not isinstance(entry, Mapping) or sha256_file(path) != entry.get("sha256"):
+        raise ValueError(f"{name} does not match its recorded sha256")
+    with path.open(encoding="utf-8", newline="") as fh:
+        return list(csv.DictReader(fh))

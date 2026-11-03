@@ -15,9 +15,11 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from enum import StrEnum
+from typing import Any
 
-from qurylys.evaluation import boq_matching
+from qurylys.evaluation import boq_matching, codehash
 from qurylys.evaluation.boq_matching import match_lines
 from qurylys.evaluation.grounding import GROUNDING_VERSION, GroundingIndex
 from qurylys.evaluation.models import (
@@ -28,9 +30,19 @@ from qurylys.evaluation.models import (
     ContractGold,
     GoldValue,
 )
-from qurylys.evaluation.normalize import normalization_sha256, normalize, raw_to_text
+from qurylys.evaluation.normalize import (
+    FIELD_KINDS,
+    normalization_sha256,
+    normalize,
+    party_accepts,
+    raw_to_text,
+)
+from qurylys.evaluation.schema import validate_instance
 
-SCORING_VERSION = "1.0.0"
+# 1.1.0: outputs validated against the frozen output schema before scoring (§10 row 2);
+#        numbers parsed exactly (parse_float=Decimal); party accepted cores (§8.3);
+#        normaliser 1.2.0; hash covers the scoring source files.
+SCORING_VERSION = "1.1.0"
 
 
 class ErrorCategory(StrEnum):
@@ -66,6 +78,7 @@ def scoring_sha256() -> str:
             "normalization_sha256": normalization_sha256(),
             "matching_version": boq_matching.MATCHING_VERSION,
             "grounding_version": GROUNDING_VERSION,
+            "source": codehash.files_sha256(codehash.SCORING_FILES),
         },
         sort_keys=True,
     )
@@ -94,17 +107,62 @@ class CallScore:
     n_spurious: int = 0
 
 
-def parse_output(doc_type: str, raw_text: str) -> CallInput:
-    """Parse a raw model output; schema violations -> ``invalid_json`` (§10 row 2).
+def _reject_constant(name: str) -> Any:
+    raise ValueError(f"non-finite JSON constant {name}")
 
-    Chosen schema (spec does not fix key names): contract = JSON object; BoQ = JSON object
-    with a ``lines`` array of objects. Missing keys inside are fine (-> null).
+
+def loads_exact(raw_text: str) -> Any:
+    """``json.loads`` that keeps numeric literals exact (Decimal) and rejects NaN/Infinity.
+
+    A float would silently round (``1160000.00000000001`` -> ``1160000.0``), contrary to the
+    no-rounding rule of §8.1; scoring therefore always starts from the raw token text.
+    """
+    return json.loads(raw_text, parse_float=Decimal, parse_constant=_reject_constant)
+
+
+def schema_errors(doc_type: str, data: Any, schema: Mapping[str, Any] | None) -> list[str]:
+    """Violations of the frozen output schema plus the scorer's own container contract."""
+    if not isinstance(data, dict):
+        return ["output is not a JSON object"]
+    errs = validate_instance(schema, data) if schema else []
+    if doc_type == "boq":
+        lines = data.get("lines")
+        if not isinstance(lines, list) or not all(isinstance(x, dict) for x in lines):
+            errs.append("BoQ output must be an object with a 'lines' array of objects")
+    return errs
+
+
+def classify_output(
+    doc_type: str, raw_text: str, schema: Mapping[str, Any] | None
+) -> tuple[str, str | None]:
+    """(outcome, error) for a model answer: ``ok`` | ``invalid_json`` | ``schema_error``.
+
+    Shared by the runner (outcome at execution) and the scorer (re-derived on rescoring), so
+    both apply the same frozen schema to the same raw text.
     """
     try:
-        data = json.loads(raw_text)
+        data = loads_exact(raw_text)
+    except (ValueError, TypeError) as exc:
+        return "invalid_json", f"not parseable JSON: {exc}"
+    errs = schema_errors(doc_type, data, schema)
+    if errs:
+        return "schema_error", "; ".join(errs[:5])
+    return "ok", None
+
+
+def parse_output(
+    doc_type: str, raw_text: str, schema: Mapping[str, Any] | None = None
+) -> CallInput:
+    """Parse a raw model output; unparseable or schema-invalid -> ``invalid_json`` (§10 row 2).
+
+    ``schema`` is the frozen per-doc-type output schema; without it only the container contract
+    is checked (contract = object; BoQ = object with a ``lines`` array of objects).
+    """
+    try:
+        data = loads_exact(raw_text)
     except (ValueError, TypeError):
         return CallInput(failure="invalid_json")
-    if not isinstance(data, dict):
+    if schema_errors(doc_type, data, schema):
         return CallInput(failure="invalid_json")
     if doc_type == "contract":
         return CallInput(contract=data)
@@ -112,6 +170,15 @@ def parse_output(doc_type: str, raw_text: str) -> CallInput:
     if not isinstance(lines, list) or not all(isinstance(x, dict) for x in lines):
         return CallInput(failure="invalid_json")
     return CallInput(boq_lines=tuple(lines))
+
+
+def accepts(field: str, gold: GoldValue, predicted_canonical: str) -> bool:
+    """Is the normalised prediction the gold value (party fields: §8.3 core comparison)?"""
+    if gold.canonical is None:
+        return False
+    if FIELD_KINDS[field] == "party":
+        return party_accepts(gold.canonical, gold.accepted, predicted_canonical)
+    return gold.accepts(predicted_canonical)
 
 
 def _categorize(
@@ -126,7 +193,7 @@ def _categorize(
     if gold.not_present:
         if pred is None:
             return pred, grounded, ErrorCategory.NONE
-    elif pred is not None and gold.accepts(pred):
+    elif pred is not None and accepts(field, gold, pred):
         return pred, grounded, ErrorCategory.NONE
     if pred is None:
         return pred, grounded, ErrorCategory.MISSING
@@ -134,7 +201,7 @@ def _categorize(
         if g2.excluded or g2.not_present:
             continue
         p2 = normalize(f2, raw)
-        if p2 is not None and g2.accepts(p2):
+        if p2 is not None and accepts(f2, g2, p2):
             return pred, grounded, ErrorCategory.WRONG_FIELD
     if not grounded:
         return pred, grounded, ErrorCategory.HALLUCINATED

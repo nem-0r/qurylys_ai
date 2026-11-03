@@ -14,12 +14,26 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from qurylys.db.research_models import GoldLabel, GoldLine, ResearchSample
-from qurylys.evaluation.models import AgreementRow, GoldValue
-from qurylys.research.dataset import CATEGORICAL_FIELDS
+from qurylys.db.research_models import GoldLabel, GoldLine, ResearchSample, SampleVariant
+from qurylys.evaluation.grounding import GroundingIndex
+from qurylys.evaluation.models import (
+    BOQ_ALL_FIELDS,
+    BOQ_PRIMARY_FIELDS,
+    CONTRACT_FIELDS,
+    AgreementRow,
+    GoldValue,
+)
+from qurylys.evaluation.normalize import party_core
 from qurylys.research.errors import ResearchError
+from qurylys.research.hashing import canonical_json, sha256_json
 
 UnitKey = tuple[Any, str, str]  # (sample_variant_id | None, field_name, line_key)
+# Categorical fields whose chance-corrected agreement is reported and gated (RESEARCH_DESIGN 7).
+CATEGORICAL_FIELDS = ("currency", "unit")
+NOT_PRESENT_FLAG = "not_present_flag"  # pseudo-field: kappa of the NOT_PRESENT decision (RD 7)
+# RD 7 thresholds, fixed before labelling; enforced at freeze of a final dataset.
+MIN_PERCENT_AGREEMENT = 0.90
+MIN_KAPPA = 0.80
 
 
 class UnresolvedGoldError(ResearchError):
@@ -123,6 +137,138 @@ def load_gold(session: Session, dataset_id: Any) -> dict[Any, SampleGold]:
     if problems:
         raise UnresolvedGoldError("gold set has unresolved units", details=problems)
     return out
+
+
+def expected_units(doc_type: str, line_keys: Sequence[str]) -> set[tuple[str, str]]:
+    """The complete gold-unit matrix of one excerpt: (field, line_key) that must be resolved
+    (value, NOT_PRESENT or excluded) before freeze. BoQ `description` is condition-specific and
+    exploratory (D18), so it is validated when present but not required."""
+    if doc_type == "contract":
+        return {(f, "") for f in CONTRACT_FIELDS}
+    return {(f, lk) for lk in line_keys for f in BOQ_PRIMARY_FIELDS}
+
+
+def gold_unit_issues(
+    doc_type: str, labels: Sequence[GoldLabel], line_keys: Sequence[str]
+) -> list[tuple[str, str]]:
+    """(code, message) for an incomplete / unresolved / malformed gold matrix of one excerpt."""
+    out: list[tuple[str, str]] = []
+    units, problems = resolve_labels(labels)
+    out += [("unresolved_gold", p) for p in problems]
+    allowed = CONTRACT_FIELDS if doc_type == "contract" else BOQ_ALL_FIELDS
+    known_lines = set(line_keys) if doc_type == "boq" else {""}
+    for lab in labels:
+        if lab.field_name not in allowed or lab.line_key not in known_lines:
+            out.append(
+                ("unknown_gold_unit", f"label for unknown unit {lab.field_name}/{lab.line_key!r}")
+            )
+        elif lab.sample_variant_id is not None and lab.field_name != "description":
+            out.append(
+                ("condition_specific_invariant", f"{lab.field_name} must not be condition-specific")
+            )
+    labelled = {(f, lk) for (vid, f, lk) in units if vid is None}
+    labelled |= {(lab.field_name, lab.line_key) for lab in labels if lab.sample_variant_id is None}
+    for f, lk in sorted(expected_units(doc_type, line_keys) - labelled):
+        out.append(("missing_gold_unit", f"no gold labels for {f}{'/' + lk if lk else ''}"))
+    return sorted(set(out))
+
+
+def _grounded(field: str, value: GoldValue, index: GroundingIndex) -> bool:
+    assert value.canonical is not None
+    if index.is_grounded(field, value.canonical):
+        return True
+    if field in ("customer", "contractor"):
+        return any(index.is_grounded(field, f"|{party_core(f)}") for f in value.accepted)
+    return any(index.is_grounded(field, f) for f in value.accepted)
+
+
+def invariant_issues(sample_gold: "SampleGold", variants: Sequence[SampleVariant]) -> list[str]:
+    """RD 5.1 invariant 1, checked against the actual stored texts: every resolved gold value
+    (or an accepted form) must be found by the frozen scanner of its field in every condition
+    text it applies to. A changed digit or value in one condition therefore blocks freeze."""
+    out: list[str] = []
+    for v in sorted(variants, key=lambda x: x.condition):
+        index = GroundingIndex(v.text)
+        for (fname, lkey), value in sorted(sample_gold.for_variant(v.id).items()):
+            if value.excluded or value.not_present:
+                continue
+            if not _grounded(fname, value, index):
+                where = f"{fname}{'/' + lkey if lkey else ''}"
+                out.append(f"{v.condition}: gold {where}={value.canonical!r} not found in text")
+    return out
+
+
+def gold_set_sha256(session: Session, dataset_id: Any) -> str:
+    """Hash of everything scoring depends on (RD 15.2 "gold set hash"): the resolved units
+    (canonical value, accepted forms, NOT_PRESENT, exclusion, status), the ordered gold-line
+    definitions, and the full label history (chronology/supersession drive resolution).
+    Rows are sorted by their canonical JSON, so nulls never reach a comparison."""
+    out = []
+    samples = session.scalars(
+        select(ResearchSample)
+        .where(ResearchSample.dataset_id == dataset_id)
+        .order_by(ResearchSample.source_doc_ref)
+    ).all()
+    for s in samples:
+        conds: dict[Any, str] = dict(
+            session.execute(
+                select(SampleVariant.id, SampleVariant.condition).where(
+                    SampleVariant.sample_id == s.id
+                )
+            ).all()
+        )
+        labels = list(session.scalars(select(GoldLabel).where(GoldLabel.sample_id == s.id)))
+        units, problems = resolve_labels(labels)
+        resolved = [
+            [
+                conds.get(vid) if vid else None,
+                f,
+                lk,
+                u.status,
+                u.value.canonical,
+                list(u.value.accepted),
+                u.value.not_present,
+                u.value.excluded,
+            ]
+            for (vid, f, lk), u in units.items()
+        ]
+
+        # Chronology as relative order (resolution uses latest head + supersession), so
+        # identical label histories hash identically regardless of wall-clock import time.
+        ordered = sorted(labels, key=lambda x: (x.created_at, x.id))
+        pos = {lab.id: i for i, lab in enumerate(ordered)}
+        history = [
+            [
+                pos[lab.id],
+                conds.get(lab.sample_variant_id) if lab.sample_variant_id else None,
+                lab.field_name,
+                lab.line_key,
+                lab.role,
+                lab.annotator,
+                lab.flag,
+                lab.raw_value,
+                lab.canonical_value,
+                list(lab.accepted_forms or []),
+                pos.get(lab.supersedes_id) if lab.supersedes_id else None,
+            ]
+            for lab in ordered
+        ]
+        lines = [
+            [gl.line_key, gl.row_order, gl.item_code_canonical]
+            for gl in session.scalars(
+                select(GoldLine).where(GoldLine.sample_id == s.id).order_by(GoldLine.row_order)
+            )
+        ]
+        out.append(
+            {
+                "sample": s.source_doc_ref,
+                "lines": lines,
+                "resolved": sorted(resolved, key=canonical_json),
+                "unresolved": sorted(problems),
+                "labels": history,
+            }
+        )
+    return sha256_json(out)
 
 
 def cohen_kappa(a: Sequence[str], b: Sequence[str]) -> float | None:

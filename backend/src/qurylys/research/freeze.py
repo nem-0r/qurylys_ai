@@ -14,15 +14,20 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from qurylys.db.research_models import ExperimentConfig, ResearchDataset
+from qurylys.evaluation import codehash
+from qurylys.evaluation.normalize import NORMALIZATION_VERSION, normalization_sha256
+from qurylys.evaluation.schema import unsupported_keywords
+from qurylys.evaluation.scoring import SCORING_VERSION, scoring_sha256
 from qurylys.research.dataset import (
     dataset_content_hash,
     glossary_sha256,
-    gold_set_sha256,
     load_variant_refs,
     validate_dataset,
 )
 from qurylys.research.errors import FreezeError, FrozenConfigError, NotFoundError
-from qurylys.research.hashing import sha256_bytes, sha256_json
+from qurylys.research.gold import gold_set_sha256
+from qurylys.research.hashing import git_commit, sha256_bytes, sha256_json
+from qurylys.research.invocation import model_identity_problems, params_problems
 from qurylys.research.plan import build_call_plan, plan_sha256, validate_template
 
 # backend/src/qurylys/research/freeze.py -> repo root is parents[4]
@@ -31,13 +36,28 @@ DEFAULT_ANALYSIS_PLAN = Path(__file__).resolve().parents[4] / "docs" / "ANALYSIS
 
 @dataclass(frozen=True)
 class FreezeInputs:
-    normalization_sha256: str
-    scoring_sha256: str
+    """Freeze request. The normalisation/scoring hashes are computed from the code that is
+    actually installed; if a caller supplies them they must match (stale inputs are refused)."""
+
+    normalization_sha256: str | None = None
+    scoring_sha256: str | None = None
     normalization_version: str | None = None
     dataset_id: Any = None  # dataset the final run is bound to (needed for final runs)
     analysis_plan_path: Path = DEFAULT_ANALYSIS_PLAN
     software_versions: dict[str, Any] | None = None
     frozen_by: str = "researcher"
+
+
+def code_block(commit: str | None = None) -> dict[str, Any]:
+    """Executable evaluation code (RD 15.2 "normaliser code", "scoring code (file hashes + git
+    commit)"): per-file SHA-256 of normalisation, scoring, matching, grounding, aggregation,
+    bootstrap, export and the research prompt/schema/gold/scoring/analysis modules."""
+    files = codehash.evaluation_code_files()
+    return {
+        "files": files,
+        "sha256": sha256_json(files),
+        "git_commit": commit if commit is not None else git_commit(),
+    }
 
 
 def build_manifest(
@@ -50,6 +70,8 @@ def build_manifest(
     analysis_plan_sha256: str,
     dataset: dict[str, Any] | None,
     software_versions: dict[str, Any] | None,
+    code: dict[str, Any] | None = None,
+    scoring_version: str | None = None,
 ) -> dict[str, Any]:
     """Pure function of its inputs; the freeze hash is sha256_json(manifest)."""
     template = config.prompt_template_text
@@ -59,6 +81,8 @@ def build_manifest(
         "glossary_sha256": glossary_hash,
         "normalization": {"sha256": normalization_sha256, "version": normalization_version},
         "scoring_sha256": scoring_sha256,
+        "scoring_version": scoring_version,
+        "code": code,
         "prompt_sha256": sha256_json(template),
         "prompt_sha256_by_doc_type": {k: sha256_json(v) for k, v in sorted(template.items())},
         "analysis_plan_sha256": analysis_plan_sha256,
@@ -104,6 +128,31 @@ def _plan_hash_from_file(path: Path) -> str:
         raise FreezeError(f"analysis plan not readable: {path}") from exc
 
 
+def config_problems(config: ExperimentConfig) -> list[str]:
+    """Checklist items that depend only on the config row (RD 12, 15.1-15.2)."""
+    problems = validate_template(config.prompt_template_text)
+    if not config.output_schema:
+        problems.append("output_schema is missing")
+    else:
+        for doc_type in sorted(config.prompt_template_text or {}):
+            schema = config.output_schema.get(doc_type)
+            if not isinstance(schema, dict) or not schema:
+                problems.append(f"output_schema has no schema for {doc_type}")
+                continue
+            bad = unsupported_keywords(schema)
+            if bad:
+                problems.append(f"output_schema[{doc_type}] uses unenforced keywords {bad}")
+    if not config.model_id.strip():
+        problems.append("model_id is missing")
+    problems += model_identity_problems(
+        config.provider, config.model_id, config.model_version, config.model_digest
+    )
+    problems += params_problems(config.params, frozen=True)
+    if config.is_hosted and not config.hosted_opt_in:
+        problems.append("hosted model requires hosted_opt_in")
+    return problems
+
+
 def freeze_config(session: Session, config_id: Any, inputs: FreezeInputs) -> ExperimentConfig:
     """Compute and store the freeze manifest; refuse if any checklist item fails. Caller commits."""
     config = session.scalar(
@@ -114,19 +163,22 @@ def freeze_config(session: Session, config_id: Any, inputs: FreezeInputs) -> Exp
     if config.frozen_at is not None:
         raise FrozenConfigError("config is already frozen")
 
-    problems = validate_template(config.prompt_template_text)
-    if not config.output_schema:
-        problems.append("output_schema is missing")
-    if not config.model_id.strip():
-        problems.append("model_id is missing")
-    if config.is_hosted and not config.hosted_opt_in:
-        problems.append("hosted model requires hosted_opt_in")
-    for name, value in (
-        ("normalization_sha256", inputs.normalization_sha256),
-        ("scoring_sha256", inputs.scoring_sha256),
+    problems = config_problems(config)
+    norm_sha, score_sha = normalization_sha256(), scoring_sha256()
+    for name, supplied, actual in (
+        ("normalization_sha256", inputs.normalization_sha256, norm_sha),
+        ("scoring_sha256", inputs.scoring_sha256, score_sha),
     ):
-        if len(value) != 64:
-            problems.append(f"{name} must be a 64-char sha256 hex digest")
+        if supplied is not None and supplied != actual:
+            problems.append(
+                f"{name} must be a 64-char sha256 hex digest of the installed code "
+                f"(supplied {supplied[:12]!r}, installed {actual[:12]})"
+            )
+    if inputs.normalization_version not in (None, NORMALIZATION_VERSION):
+        problems.append(
+            f"normalization_version {inputs.normalization_version!r} != installed "
+            f"{NORMALIZATION_VERSION}"
+        )
 
     dataset_block: dict[str, Any] | None = None
     if inputs.dataset_id is not None:
@@ -153,9 +205,11 @@ def freeze_config(session: Session, config_id: Any, inputs: FreezeInputs) -> Exp
     )
     manifest = build_manifest(
         config,
-        normalization_sha256=inputs.normalization_sha256,
-        normalization_version=inputs.normalization_version,
-        scoring_sha256=inputs.scoring_sha256,
+        normalization_sha256=norm_sha,
+        normalization_version=NORMALIZATION_VERSION,
+        scoring_sha256=score_sha,
+        scoring_version=SCORING_VERSION,
+        code=code_block(),
         glossary_hash=glossary_hash,
         analysis_plan_sha256=plan_hash,
         dataset=dataset_block,
@@ -168,8 +222,8 @@ def freeze_config(session: Session, config_id: Any, inputs: FreezeInputs) -> Exp
             status="frozen",
             frozen_at=func.now(),
             frozen_by=inputs.frozen_by,
-            normalization_sha256=inputs.normalization_sha256,
-            scoring_sha256=inputs.scoring_sha256,
+            normalization_sha256=norm_sha,
+            scoring_sha256=score_sha,
             analysis_plan_sha256=plan_hash,
             schema_sha256=manifest["schema_sha256"],
             prompt_sha256=manifest["prompt_sha256"],
@@ -186,17 +240,25 @@ def freeze_config(session: Session, config_id: Any, inputs: FreezeInputs) -> Exp
 def verify_frozen(
     session: Session, config: ExperimentConfig, *, analysis_plan_path: Path = DEFAULT_ANALYSIS_PLAN
 ) -> list[str]:
-    """Recompute the manifest from current artifacts; return mismatching keys (empty = intact)."""
+    """Recompute the manifest from the CURRENT artifacts and code; return mismatching keys.
+
+    Nothing is taken from the stored hashes except the informational git commit: the
+    normaliser/scoring hashes and every code-file hash are recomputed from the installed
+    source, so changed scoring logic is detected even if no version string was bumped.
+    """
     stored = config.freeze_manifest
     if config.status != "frozen" or stored is None or config.freeze_sha256 is None:
         return ["config is not frozen"]
     bound = stored.get("dataset")
     block = _dataset_block(session, config, bound["dataset_id"]) if bound else None
+    stored_code = stored.get("code") or {}
     current = build_manifest(
         config,
-        normalization_sha256=config.normalization_sha256,
-        normalization_version=(stored.get("normalization") or {}).get("version"),
-        scoring_sha256=config.scoring_sha256,
+        normalization_sha256=normalization_sha256(),
+        normalization_version=NORMALIZATION_VERSION,
+        scoring_sha256=scoring_sha256(),
+        scoring_version=SCORING_VERSION,
+        code=code_block(stored_code.get("git_commit")),
         glossary_hash=(
             glossary_sha256(session, config.glossary_id) if config.glossary_id is not None else None
         ),
@@ -207,6 +269,17 @@ def verify_frozen(
         software_versions=config.software_versions,
     )
     diffs = [k for k in sorted(set(stored) | set(current)) if stored.get(k) != current.get(k)]
+    if "code" in diffs:
+        cur_files = current["code"]["files"]
+        old_files = stored_code.get("files") or {}
+        changed = sorted(
+            f for f in set(cur_files) | set(old_files) if cur_files.get(f) != old_files.get(f)
+        )
+        diffs += [f"code:{f}" for f in changed]
     if not diffs and sha256_json(current) != config.freeze_sha256:
         diffs.append("freeze_sha256")
+    if config.normalization_sha256 != current["normalization"]["sha256"]:
+        diffs.append("normalization_sha256 (column)")
+    if config.scoring_sha256 != current["scoring_sha256"]:
+        diffs.append("scoring_sha256 (column)")
     return diffs

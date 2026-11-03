@@ -23,7 +23,7 @@ from qurylys.evaluation.normalize import (
     unit_key,
 )
 
-GROUNDING_VERSION = "1.0.0"
+GROUNDING_VERSION = "1.1.0"  # 1.1.0: unit tokens stripped of edge punctuation ("м2;")
 MIN_SUBSTRING_LEN = 2
 
 _NUMBER_TOKEN = re.compile(r"\d[\d '’.,]*\d|\d")
@@ -57,7 +57,7 @@ def _scan_codes(text: str, field: str) -> set[str]:
 
 
 def _scan_units(text: str) -> set[str]:
-    toks = fold_text(text).split()
+    toks = [t.strip(",;:()[]|") for t in fold_text(text).split()]
     out: set[str] = set()
     for i in range(len(toks)):
         for width in (1, 2, 3):

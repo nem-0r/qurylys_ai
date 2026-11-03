@@ -54,9 +54,16 @@ def _text(doc_type: str, i: int, cond: str) -> str:
 
 
 def _labels(doc_type: str, i: int, disagree: bool) -> list[dict[str, object]]:
+    """Complete gold matrix (RESEARCH_DESIGN 7): contract = 7 fields; BoQ = 5 primary fields per
+    gold line + condition-specific `description` per condition text (labelled with
+    `condition`). With --disagree, B differs on C00/contract_number and an adjudicator
+    resolves it, so the unit is `adjudicated` and agreement is reported below 1."""
     out: list[dict[str, object]] = []
 
-    def add(field: str, value: str, line_key: str = "") -> None:
+    def add(
+        field: str, value: str, line_key: str = "", *, raw: str | None = None,
+        condition: str | None = None,
+    ) -> None:  # fmt: skip
         # Party gold is stored in the frozen normaliser's canonical form "<legal form>|<core>"
         # (no legal form in the synthetic texts); the scorer compares it verbatim (RD 8).
         canonical = f"|{value.casefold()}" if field in ("customer", "contractor") else value
@@ -64,15 +71,30 @@ def _labels(doc_type: str, i: int, disagree: bool) -> list[dict[str, object]]:
             val = value
             if disagree and i == 0 and field == "contract_number" and role == "B":
                 val = value + "-X"
+            label: dict[str, object] = {
+                "field_name": field,
+                "line_key": line_key,
+                "annotator": who,
+                "role": role,
+                "raw_value": raw if raw is not None and val == value else val,
+                "canonical_value": canonical if val == value else val,
+                "flag": "value",
+                "guideline_version": "syn-1",
+            }
+            if condition is not None:
+                label["condition"] = condition
+            out.append(label)
+        if disagree and i == 0 and field == "contract_number":
             out.append(
                 {
                     "field_name": field,
                     "line_key": line_key,
-                    "annotator": who,
-                    "role": role,
-                    "raw_value": val,
-                    "canonical_value": canonical if val == value else val,
+                    "annotator": "adjudicator-1",
+                    "role": "adjudicator",
+                    "raw_value": value,
+                    "canonical_value": canonical,
                     "flag": "value",
+                    "rationale": "clause 1 of the synthetic text",
                     "guideline_version": "syn-1",
                 }
             )
@@ -82,8 +104,14 @@ def _labels(doc_type: str, i: int, disagree: bool) -> list[dict[str, object]]:
             add(f, tmpl.format(i=i, d=(i % 27) + 1, amt=1000 * (i + 1)))
     else:
         for n in range(1, 6):
-            add("item_code", str(n), f"L{n:02d}")
-            add("quantity", str(n * 10), f"L{n:02d}")
+            lk = f"L{n:02d}"
+            add("item_code", str(n), lk)
+            add("unit", "m2", lk, raw="м2")
+            add("quantity", str(n * 10), lk)
+            add("unit_price", "100", lk)
+            add("line_total", str(n * 1000), lk)
+            for cond in CONDITIONS:
+                add("description", f"тестовая работа {n}", lk, condition=cond)
     return out
 
 

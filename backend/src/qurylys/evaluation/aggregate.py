@@ -102,6 +102,7 @@ for _c in CONTRASTS:
 PRIMARY_IDS: tuple[str, ...] = tuple(c.id for c in CONTRASTS if c.family == "primary")
 # §6: all three primary hypotheses predict a negative Δ (lower accuracy).
 EXPECTED_SIGN: Mapping[str, int] = {"C1": -1, "C2": -1, "C3": -1}
+PILOT_DECISION = "pilot_not_confirmatory"
 
 # --- result rows (field order == ANALYSIS_PLAN §9 column order) ---------------------------
 
@@ -182,56 +183,111 @@ class StratumTable:
     n_reps: npt.NDArray[np.int64]  # (n, |K|)
 
 
+ExpectedUnits = Mapping[tuple[str, str], Mapping[str, int]]
+"""(doc_type, sample_id) -> {field: number of non-excluded gold units} (from the gold set)."""
+
+
 def build_stratum_table(
     rows: Sequence[FieldScoreRow],
     doc_type: str,
     variant: str,
     fields: Sequence[str] | None = None,
+    *,
+    expected_units: ExpectedUnits | None = None,
+    repetitions: int | None = None,
 ) -> StratumTable:
-    """§3 steps 1-3 for one stratum and variant (§2)."""
+    """§3 steps 1-3 for one stratum and variant (§2).
+
+    Coverage is validated before anything is averaged (no silent denominators):
+    - every (excerpt, condition, planned repetition) must have scored rows, in both variants
+      (EXCL_INFRA drops infra calls *after* this check). ``repetitions`` = planned count;
+      without it the repetition set seen in the stratum is required for every cell.
+    - every call of an excerpt must carry the same number of units per field, equal to
+      ``expected_units`` when given.
+    Zero-eligible-unit policy (§1 "excluded units are removed for all conditions"): a field
+    with no eligible gold unit in an excerpt (all its units excluded before freeze) is left
+    out of that excerpt's macro for all six conditions (mean over its eligible fields), and
+    that excerpt does not enter the per-field statistics of the field (NaN in ``Mf``).
+    """
     if variant not in VARIANTS:
         raise ValueError(f"unknown variant {variant!r}")
     fs = tuple(fields if fields is not None else PRIMARY_FIELDS[doc_type])
     fidx = {f: i for i, f in enumerate(fs)}
     units: dict[tuple[str, str, int], dict[str, list[int]]] = defaultdict(lambda: defaultdict(list))
     infra: set[tuple[str, str, int]] = set()
+    calls: set[tuple[str, str, int]] = set()
     docs: set[str] = set()
     for r in rows:
         if r.doc_type != doc_type:
             continue
         call = (r.sample_id, r.condition, r.repetition)
         docs.add(r.sample_id)
+        calls.add(call)
         if r.error_category == "infra_failure":
             infra.add(call)
         if r.field_name in fidx:
             units[call][r.field_name].append(1 if r.is_correct else 0)
+    if expected_units is not None:
+        want_docs = {sid for (dt, sid) in expected_units if dt == doc_type}
+        if want_docs - docs:
+            raise ValueError(f"run incomplete: no scored calls for {sorted(want_docs - docs)}")
+        docs |= want_docs
+    reps_planned = set(range(repetitions)) if repetitions is not None else {c[2] for c in calls}
+    for sid in sorted(docs):
+        for cond in CONDITIONS:
+            for rep in sorted(reps_planned):
+                if (sid, cond, rep) not in calls:
+                    raise ValueError(
+                        f"{variant} variant: run incomplete: repetition {rep} of ({sid}, {cond}) "
+                        "has no scored units"
+                    )
+    extra = sorted({c for c in calls if c[2] not in reps_planned})
+    if extra:
+        raise ValueError(f"unplanned repetitions present: {extra[:3]}")
+
     sample_ids = tuple(sorted(docs))
+    eligible: dict[str, tuple[bool, ...]] = {}
+    for sid in sample_ids:
+        flags = []
+        for f in fs:
+            seen = {len(units[(sid, k, r)][f]) for k in CONDITIONS for r in reps_planned}
+            if expected_units is not None:
+                want = int(expected_units.get((doc_type, sid), {}).get(f, 0))
+                if seen != {want}:
+                    raise ValueError(
+                        f"field {f} of {sid}: expected {want} units per call, found {sorted(seen)}"
+                    )
+            elif len(seen) != 1:
+                raise ValueError(
+                    f"field {f} of {sid}: inconsistent number of units per call {sorted(seen)}"
+                )
+            flags.append(seen.pop() > 0)
+        if not any(flags):
+            raise ValueError(f"excerpt {sid} has no eligible units in any primary field")
+        eligible[sid] = tuple(flags)
+
     n, nk, nf = len(sample_ids), len(CONDITIONS), len(fs)
     M = np.full((n, nk), np.nan)
     Mf = np.full((n, nk, nf), np.nan)
     n_reps = np.zeros((n, nk), dtype=np.int64)
-    by_cell: dict[tuple[str, str], list[int]] = defaultdict(list)
-    for call in units:
-        if variant == "EXCL_INFRA" and call in infra:
-            continue
-        by_cell[(call[0], call[1])].append(call[2])
     for di, sid in enumerate(sample_ids):
+        ok = eligible[sid]
         for ki, cond in enumerate(CONDITIONS):
-            reps = sorted(by_cell.get((sid, cond), []))
+            reps = sorted(
+                r for r in reps_planned if not (variant == "EXCL_INFRA" and (sid, cond, r) in infra)
+            )
             if not reps:
-                if variant == "ALL":
-                    raise ValueError(f"ALL variant: no calls for ({sid}, {cond}); run incomplete")
-                continue
+                continue  # EXCL_INFRA: all repetitions infra -> d dropped for k (§2)
             a = [0.0] * nf
             for rep in reps:
                 for f, i in fidx.items():
-                    s = units[(sid, cond, rep)][f]
-                    if not s:
-                        raise ValueError(f"no units for field {f} in call {(sid, cond, rep)}")
-                    a[i] += sum(s) / len(s)  # §3.1
-            a = [x / len(reps) for x in a]  # §3.2
-            Mf[di, ki, :] = a
-            M[di, ki] = sum(a) / nf  # §3.3
+                    if ok[i]:
+                        s = units[(sid, cond, rep)][f]
+                        a[i] += sum(s) / len(s)  # §3.1
+            vals = [x / len(reps) if ok[i] else math.nan for i, x in enumerate(a)]  # §3.2
+            Mf[di, ki, :] = vals
+            used = [v for i, v in enumerate(vals) if ok[i]]
+            M[di, ki] = sum(used) / len(used)  # §3.3 over eligible fields
             n_reps[di, ki] = len(reps)
     return StratumTable(doc_type, variant, fs, sample_ids, M, Mf, n_reps)
 
@@ -306,6 +362,10 @@ def analyze(
     b: int = B_DEFAULT,
     fields: Mapping[str, Sequence[str]] | None = None,
     variants: Sequence[str] = VARIANTS,
+    *,
+    expected_units: ExpectedUnits | None = None,
+    repetitions: int | None = None,
+    confirmatory: bool = True,
 ) -> AnalysisResult:
     """Full ANALYSIS_PLAN §3-§6 computation for every stratum present in ``rows``."""
     doc_cond: list[DocConditionRow] = []
@@ -318,7 +378,9 @@ def analyze(
         for doc_type in present:
             stratum_index = DOC_TYPES.index(doc_type)
             f_t = None if fields is None else fields[doc_type]
-            table = build_stratum_table(rows, doc_type, variant, f_t)
+            table = build_stratum_table(
+                rows, doc_type, variant, f_t, expected_units=expected_units, repetitions=repetitions
+            )
             for di, sid in enumerate(table.sample_ids):
                 for ki, cond in enumerate(CONDITIONS):
                     nrep = int(table.n_reps[di, ki])
@@ -377,7 +439,9 @@ def analyze(
         for (pos, _), p_adj in zip(primary, adj, strict=True):
             r = contrasts[pos]
             est = r.estimate_pp or 0.0
-            if p_adj < ALPHA:
+            if not confirmatory:
+                decision = PILOT_DECISION  # pilot: never a confirmatory decision (§1)
+            elif p_adj < ALPHA:
                 decision = (
                     "supported" if np.sign(est) == EXPECTED_SIGN[r.contrast_id] else "contradicted"
                 )

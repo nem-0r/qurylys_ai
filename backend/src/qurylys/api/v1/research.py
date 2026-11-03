@@ -11,7 +11,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -19,14 +19,19 @@ from qurylys.api.errors import ApiProblem
 from qurylys.api.pagination import Cursor, Limit, paginate
 from qurylys.api.schemas import Page
 from qurylys.db.research_models import (
+    CALL_OUTCOMES,
+    CONDITIONS,
+    AnalysisRun,
     ExperimentConfig,
     ExperimentRun,
+    LlmCallLedger,
     ModelCall,
     ResearchDataset,
     ResearchSample,
     SampleVariant,
 )
 from qurylys.db.session import get_db
+from qurylys.evaluation.export import read_csv_rows
 from qurylys.research import experiments as svc
 from qurylys.research.errors import ResearchError
 from qurylys.research.freeze import FreezeInputs, freeze_config
@@ -105,10 +110,12 @@ class ExperimentOut(BaseModel):
 
 
 class FreezeBody(BaseModel):
+    """Hashes are computed server-side from the installed code; if given they must match."""
+
     model_config = ConfigDict(extra="forbid")
 
-    normalization_sha256: str
-    scoring_sha256: str
+    normalization_sha256: str | None = None
+    scoring_sha256: str | None = None
     normalization_version: str | None = None
     dataset_id: uuid.UUID | None = None
     software_versions: dict[str, Any] | None = None
@@ -144,7 +151,29 @@ class CallOut(BaseModel):
     failure_kind: str | None
     finish_reason: str | None
     error: str | None
+    rendered_prompt_sha256: str
+    # Sums over all ledger attempts of the call; latency of the last recorded attempt.
+    latency_ms: int | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    cost_usd: Decimal | None = None
     raw_text: str | None = None
+
+
+class AnalysisOut(BaseModel):
+    """Latest persisted analysis of a run, exactly as exported (never recomputed here)."""
+
+    run_id: uuid.UUID
+    analysis_run_ids: list[uuid.UUID]
+    is_pilot: bool
+    label: str
+    scoring_version: str
+    analysis_plan_sha256: str
+    code_commit: str | None
+    created_at: datetime
+    variants: list[str]
+    condition_accuracy: list[dict[str, str]]
+    contrasts: list[dict[str, str]]
 
 
 class CallsPage(BaseModel):
@@ -255,10 +284,75 @@ def _run_or_404(db: Session, run_id: uuid.UUID) -> ExperimentRun:
     return run
 
 
+@router.get("/experiments/{experiment_id}/runs", response_model=list[RunOut])
+def list_runs(experiment_id: uuid.UUID, db: Db) -> list[RunOut]:
+    _config_or_404(db, experiment_id)
+    runs = db.scalars(
+        select(ExperimentRun)
+        .where(ExperimentRun.config_id == experiment_id)
+        .order_by(ExperimentRun.created_at, ExperimentRun.id)
+    )
+    return [_run_out(r) for r in runs]
+
+
 @router.get("/runs/{run_id}")
 def get_run(run_id: uuid.UUID, db: Db) -> dict[str, Any]:
-    _run_or_404(db, run_id)
-    return svc.run_progress(db, run_id)
+    run = _run_or_404(db, run_id)
+    return {
+        **svc.run_progress(db, run_id),
+        "config_id": str(run.config_id),
+        "dataset_id": str(run.dataset_id),
+    }
+
+
+@router.get("/runs/{run_id}/analysis", response_model=AnalysisOut)
+def get_analysis(run_id: uuid.UUID, db: Db) -> AnalysisOut:
+    """Rows of the latest persisted analysis_run (both variants) read from its exported files,
+    verified against the recorded SHA-256. 404 when no analysis exists: results are never
+    computed on the fly from partial data."""
+    run = _run_or_404(db, run_id)
+    latest = db.scalars(
+        select(AnalysisRun)
+        .where(AnalysisRun.experiment_run_id == run.id)
+        .order_by(AnalysisRun.created_at.desc(), AnalysisRun.id.desc())
+    ).first()
+    if latest is None:
+        raise ApiProblem(404, "analysis-not-found", "No analysis for this run", "run `analyze`")
+    group = list(
+        db.scalars(
+            select(AnalysisRun)
+            .where(
+                AnalysisRun.experiment_run_id == run.id,
+                AnalysisRun.code_commit.is_not_distinct_from(latest.code_commit),
+                AnalysisRun.created_at == latest.created_at,
+            )
+            .order_by(AnalysisRun.variant)
+        )
+    )
+    manifest = latest.export_manifest or {}
+    try:
+        tables = {
+            name: read_csv_rows(manifest, name)
+            for name in ("condition_accuracy.csv", "contrasts.csv")
+        }
+    except (OSError, ValueError) as exc:
+        raise ApiProblem(
+            409, "analysis-export-unavailable", "Analysis export missing or modified", str(exc)
+        ) from exc
+    is_pilot = bool(manifest.get("is_pilot", run.kind == "pilot"))
+    return AnalysisOut(
+        run_id=run.id,
+        analysis_run_ids=[r.id for r in group],
+        is_pilot=is_pilot,
+        label="PILOT - not confirmatory" if is_pilot else "FINAL",
+        scoring_version=latest.scoring_version,
+        analysis_plan_sha256=latest.analysis_plan_sha256,
+        code_commit=latest.code_commit,
+        created_at=latest.created_at,
+        variants=[r.variant for r in group],
+        condition_accuracy=tables["condition_accuracy.csv"],
+        contrasts=tables["contrasts.csv"],
+    )
 
 
 @router.post("/runs/{run_id}/start", status_code=202, response_model=RunOut)
@@ -312,10 +406,16 @@ def list_calls(
     limit: Limit = 50,
     cursor: Cursor = None,
     status: Annotated[Literal["pending", "started", "terminal"] | None, Query()] = None,
+    condition: Annotated[str | None, Query()] = None,
+    outcome: Annotated[str | None, Query()] = None,
     include_raw: bool = False,
 ) -> CallsPage:
     """Keyset pagination by execution order (order_position ascending)."""
     _run_or_404(db, run_id)
+    if condition is not None and condition not in CONDITIONS:
+        raise ApiProblem(422, "validation-error", "Invalid condition", f"one of {CONDITIONS}")
+    if outcome is not None and outcome not in CALL_OUTCOMES:
+        raise ApiProblem(422, "validation-error", "Invalid outcome", f"one of {CALL_OUTCOMES}")
     stmt = (
         select(ModelCall, ResearchSample.source_doc_ref, SampleVariant.condition)
         .join(SampleVariant, SampleVariant.id == ModelCall.sample_variant_id)
@@ -326,6 +426,10 @@ def list_calls(
     )
     if status:
         stmt = stmt.where(ModelCall.status == status)
+    if condition:
+        stmt = stmt.where(SampleVariant.condition == condition)
+    if outcome:
+        stmt = stmt.where(ModelCall.outcome == outcome)
     if cursor:
         stmt = stmt.where(ModelCall.order_position > _decode_pos(cursor))
     rows = list(db.execute(stmt).all())
@@ -333,6 +437,7 @@ def list_calls(
     if len(rows) > limit:
         rows = rows[:limit]
         nxt = base64.urlsafe_b64encode(str(rows[-1][0].order_position).encode()).decode()
+    usage = _usage(db, [r[0].id for r in rows])
     items = [
         CallOut(
             id=c.id,
@@ -346,8 +451,40 @@ def list_calls(
             failure_kind=c.failure_kind,
             finish_reason=c.finish_reason,
             error=c.error,
+            rendered_prompt_sha256=c.rendered_prompt_sha256,
+            **usage.get(c.id, {}),
             raw_text=c.raw_text if include_raw else None,
         )
         for c, ref, cond in rows
     ]
     return CallsPage(items=items, next_cursor=nxt)
+
+
+def _usage(db: Session, call_ids: list[uuid.UUID]) -> dict[uuid.UUID, dict[str, Any]]:
+    """Ledger totals per call (all attempts), as in calls.csv."""
+    if not call_ids:
+        return {}
+    out: dict[uuid.UUID, dict[str, Any]] = {}
+    sums = db.execute(
+        select(
+            LlmCallLedger.model_call_id,
+            func.sum(LlmCallLedger.input_tokens),
+            func.sum(LlmCallLedger.output_tokens),
+            func.sum(LlmCallLedger.cost_usd),
+        )
+        .where(LlmCallLedger.model_call_id.in_(call_ids))
+        .group_by(LlmCallLedger.model_call_id)
+    ).all()
+    for cid, tin, tout, cost in sums:
+        if cid is None:
+            continue
+        out[cid] = {"input_tokens": tin, "output_tokens": tout, "cost_usd": cost}
+    last = db.execute(
+        select(LlmCallLedger.model_call_id, LlmCallLedger.latency_ms)
+        .where(LlmCallLedger.model_call_id.in_(call_ids), LlmCallLedger.latency_ms.is_not(None))
+        .order_by(LlmCallLedger.model_call_id, LlmCallLedger.attempt_no, LlmCallLedger.created_at)
+    ).all()
+    for cid, latency in last:
+        if cid is not None:
+            out.setdefault(cid, {})["latency_ms"] = latency
+    return out

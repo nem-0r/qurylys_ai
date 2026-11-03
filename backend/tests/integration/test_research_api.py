@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session, sessionmaker
 from test_research_pipeline import (  # noqa: F401  (fixture re-exports)
     FREEZE_IN,
+    PARAMS,
     PILOT_DIR,
     SCHEMA,
     TEMPLATE,
@@ -31,7 +32,7 @@ BODY: dict[str, Any] = {
     "prompt_version": "v1",
     "provider": "mock",
     "model_id": "mock-1",
-    "params": {"temperature": 0.0},
+    "params": PARAMS,
     "prompt_template_text": TEMPLATE,
     "output_schema": SCHEMA,
 }
@@ -108,7 +109,7 @@ def test_experiment_lifecycle_and_problem_json(
     # freeze refused for a bad hash, with details
     bad_freeze = client.post(
         f"/api/v1/research/experiments/{exp['id']}/freeze",
-        json={"normalization_sha256": "x", "scoring_sha256": FREEZE_IN["scoring_sha256"]},
+        json={"normalization_sha256": "x"},
     )
     assert "normalization_sha256" in _problem(bad_freeze, 409, "freeze-refused")["details"][0]
 
@@ -122,7 +123,7 @@ def test_experiment_lifecycle_and_problem_json(
     execute_run(
         sf,
         uuid.UUID(run["id"]),
-        provider=StubLlm(),
+        provider_factory=StubLlm(),
         ledger=DbLedgerWriter(sf),
         settings=RunnerSettings(sleep=lambda _s: None),
         max_calls=20,
@@ -174,7 +175,7 @@ def test_freeze_and_final_run_over_api(
     execute_run(
         sf,
         uuid.UUID(pilot["id"]),
-        provider=StubLlm(),
+        provider_factory=StubLlm(),
         ledger=DbLedgerWriter(sf),
         settings=RunnerSettings(sleep=lambda _s: None),
     )
@@ -207,3 +208,75 @@ def next_pilot_id(sf: Callable[[], Session]) -> uuid.UUID:  # noqa: F811
 
     with sf() as s:
         return s.scalars(select(ResearchDataset.id).where(ResearchDataset.kind == "pilot")).one()
+
+
+def test_research_lab_ui_endpoints(
+    api: tuple[TestClient, list[uuid.UUID]],
+    sf: sessionmaker[Session],  # noqa: F811
+    tmp_path: Any,
+) -> None:
+    from qurylys.research.analysis import run_analysis
+    from qurylys.research.scoring_stage import score_run
+
+    client, _ = api
+    load_dataset(sf)
+    exp = client.post("/api/v1/research/experiments", json={**BODY, "name": "ui"}).json()
+    assert client.get(f"/api/v1/research/experiments/{exp['id']}/runs").json() == []
+    _problem(client.get(f"/api/v1/research/experiments/{uuid.uuid4()}/runs"), 404, "not-found")
+    run = client.post(
+        f"/api/v1/research/experiments/{exp['id']}/runs", json={"kind": "pilot"}
+    ).json()
+    runs = client.get(f"/api/v1/research/experiments/{exp['id']}/runs").json()
+    assert [r["id"] for r in runs] == [run["id"]]
+
+    prog = client.get(f"/api/v1/research/runs/{run['id']}").json()
+    assert prog["config_id"] == exp["id"] and prog["dataset_id"] == run["dataset_id"]
+
+    # no analysis yet: 404 problem, never computed on the fly
+    _problem(client.get(f"/api/v1/research/runs/{run['id']}/analysis"), 404, "analysis-not-found")
+
+    execute_run(
+        sf,
+        uuid.UUID(run["id"]),
+        provider_factory=StubLlm(),
+        ledger=DbLedgerWriter(sf),
+        settings=RunnerSettings(sleep=lambda _s: None),
+    )
+    base = f"/api/v1/research/runs/{run['id']}/calls"
+    page = client.get(f"{base}?limit=200").json()
+    item = page["items"][0]
+    for key in ("rendered_prompt_sha256", "latency_ms", "input_tokens", "output_tokens",
+                "cost_usd", "attempts"):  # fmt: skip
+        assert key in item, key
+    assert len(item["rendered_prompt_sha256"]) == 64 and item["attempts"] == 1
+    assert item["latency_ms"] == 1
+    ru_s = client.get(f"{base}?limit=200&condition=RU_STANDARD").json()["items"]
+    assert len(ru_s) == 15 and {c["condition"] for c in ru_s} == {"RU_STANDARD"}
+    ok = client.get(f"{base}?limit=200&outcome=ok").json()["items"]
+    assert ok and {c["outcome"] for c in ok} == {"ok"}
+    _problem(client.get(f"{base}?condition=RU_S"), 422, "validation-error")
+    _problem(client.get(f"{base}?outcome=great"), 422, "validation-error")
+
+    score_run(sf, uuid.UUID(run["id"]))
+    out = run_analysis(
+        sf, uuid.UUID(run["id"]), out_dir=tmp_path / "an", bootstrap_resamples=100, pilot=True
+    )
+    r = client.get(f"/api/v1/research/runs/{run['id']}/analysis")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["is_pilot"] and body["label"].startswith("PILOT")
+    assert sorted(body["variants"]) == ["ALL", "EXCL_INFRA"]
+    assert {str(i) for i in out.analysis_run_ids} == set(body["analysis_run_ids"])
+    exported = (tmp_path / "an" / "contrasts.csv").read_text("utf-8").splitlines()
+    assert len(body["contrasts"]) == len(exported) - 1  # exactly the exported rows
+    assert set(body["contrasts"][0]) == set(exported[0].split(","))
+    assert {c["decision"] for c in body["contrasts"] if c["family"] == "primary"} == {
+        "pilot_not_confirmatory"
+    }
+    # a modified export is refused rather than served
+    (tmp_path / "an" / "condition_accuracy.csv").write_text("tampered\n", encoding="utf-8")
+    _problem(
+        client.get(f"/api/v1/research/runs/{run['id']}/analysis"),
+        409,
+        "analysis-export-unavailable",
+    )

@@ -23,6 +23,7 @@ from qurylys.db.research_models import (
     ResearchDataset,
     SampleVariant,
 )
+from qurylys.evaluation.normalize import NORMALIZATION_VERSION
 from qurylys.inference.base import (
     BudgetExceededError,
     CallPurpose,
@@ -69,7 +70,14 @@ TEMPLATE = {
     "boq": {"system": "Extract BoQ lines.", "user": "JSON only.\n{document_text}"},
 }
 SCHEMA = {"contract": {"type": "object"}, "boq": {"type": "object"}}
-FREEZE_IN = {"normalization_sha256": "a" * 64, "scoring_sha256": "b" * 64}
+# Normalisation/scoring hashes are computed from the installed code at freeze (review #3).
+FREEZE_IN: dict[str, Any] = {}
+PARAMS: dict[str, Any] = {
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "max_output_tokens": 2048,
+    "retry": {"max_attempts": 3, "backoff_base_s": 1.0},
+}
 NO_SLEEP = RunnerSettings(sleep=lambda _s: None)
 
 
@@ -78,41 +86,63 @@ class SimulatedCrash(BaseException):
 
 
 class StubLlm:
-    """MockLlm-like provider. `script(call_no, request)` may raise or return a response."""
+    """Scripted provider FACTORY: `llm(cfg)` returns a provider configured with exactly `cfg`
+    (as the production factories do), sharing counters. `script(call_no, request)` may raise
+    or return a response. `model_id` / `override` simulate a provider that ignores the
+    frozen invocation settings."""
 
     def __init__(
         self,
         script: Callable[[int, StructuredRequest], LlmResponse] | None = None,
         *,
         hosted: bool = False,
-        model_id: str = "mock-1",
+        model_id: str | None = None,
+        override: dict[str, Any] | None = None,
     ) -> None:
-        self.cfg = ModelConfig(provider="mock", model_id=model_id)
         self._hosted = hosted
+        self._override = {**({"model_id": model_id} if model_id else {}), **(override or {})}
         self.script = script
         self.lock = threading.Lock()
         self.n_calls = 0
         self.prompts: list[str] = []
+        self.seeds: list[int | None] = []
 
-    @property
-    def config(self) -> ModelConfig:
-        return self.cfg
+    def __call__(self, cfg: ModelConfig) -> "_Bound":
+        return _Bound(self, cfg.model_copy(update=self._override))
 
-    @property
-    def is_hosted(self) -> bool:
-        return self._hosted
-
-    def complete_structured(self, request: StructuredRequest) -> LlmResponse:
+    def complete(self, cfg: ModelConfig, request: StructuredRequest) -> LlmResponse:
         with self.lock:
             self.n_calls += 1
             n = self.n_calls
             self.prompts.append(request.user)
+            self.seeds.append(cfg.seed)
         if self.script is not None:
             return self.script(n, request)
-        return ok_response()
+        return ok_response(req=request)
 
 
-def ok_response(cost: str | None = None) -> LlmResponse:
+class _Bound:
+    def __init__(self, owner: StubLlm, cfg: ModelConfig) -> None:
+        self._owner, self._cfg = owner, cfg
+
+    @property
+    def config(self) -> ModelConfig:
+        return self._cfg
+
+    @property
+    def is_hosted(self) -> bool:
+        return self._owner._hosted
+
+    def complete_structured(self, request: StructuredRequest) -> LlmResponse:
+        return self._owner.complete(self._cfg, request)
+
+
+def ok_response(cost: str | None = None, *, req: StructuredRequest | None = None) -> LlmResponse:
+    if req is not None and req.schema_name == "boq":
+        return LlmResponse(
+            raw_text='{"lines": []}', parsed={"lines": []}, finish_reason="stop", latency_ms=1,
+            cost_usd=Decimal(cost) if cost else None,
+        )  # fmt: skip
     return LlmResponse(
         raw_text='{"contract_number": "X"}',
         parsed={"contract_number": "X"},
@@ -149,7 +179,7 @@ def make_config(sf: sessionmaker[Session], name: str = "E-test", **kw: Any) -> A
         "model_id": "mock-1",
         "prompt_template_text": TEMPLATE,
         "output_schema": SCHEMA,
-        "params": {"temperature": 0.0, "top_p": 1.0},
+        "params": PARAMS,
     }
     args.update(kw)
     with sf.begin() as s:
@@ -305,10 +335,12 @@ def test_run_to_completion_stores_raw_outputs_and_ledger(sf: sessionmaker[Sessio
     def script(call_no: int, req: StructuredRequest) -> LlmResponse:
         if call_no % 10 == 0:  # model failure: must be recorded, never retried
             return LlmResponse(raw_text="not json", parse_error="bad", latency_ms=1)
-        return ok_response()
+        return ok_response(req=req)
 
     llm = StubLlm(script)
-    summary = execute_run(sf, run, provider=llm, ledger=DbLedgerWriter(sf), settings=NO_SLEEP)
+    summary = execute_run(
+        sf, run, provider_factory=llm, ledger=DbLedgerWriter(sf), settings=NO_SLEEP
+    )
     assert summary.status == "completed" and summary.executed == 90 and llm.n_calls == 90
     assert counts(sf, run) == {"terminal": 90}
     with sf() as s:
@@ -321,7 +353,7 @@ def test_run_to_completion_stores_raw_outputs_and_ledger(sf: sessionmaker[Sessio
 
 def test_terminal_calls_are_immutable_and_never_deleted(sf: sessionmaker[Session]) -> None:
     _ds, _cfg, run = pilot_setup(sf)
-    execute_run(sf, run, provider=StubLlm(), ledger=DbLedgerWriter(sf), settings=NO_SLEEP)
+    execute_run(sf, run, provider_factory=StubLlm(), ledger=DbLedgerWriter(sf), settings=NO_SLEEP)
     with pytest.raises(IntegrityError, match="immutable"), sf.begin() as s:
         s.execute(update(ModelCall).values(raw_text="rewritten"))
     with pytest.raises(IntegrityError, match="never deleted"), sf.begin() as s:
@@ -336,18 +368,20 @@ def test_kill_mid_run_and_resume_gives_exactly_90_terminal(sf: sessionmaker[Sess
     def die_at_37(call_no: int, req: StructuredRequest) -> LlmResponse:
         if call_no == 37:
             raise SimulatedCrash
-        return ok_response()
+        return ok_response(req=req)
 
     first = StubLlm(die_at_37)
     with pytest.raises(SimulatedCrash):
-        execute_run(sf, run, provider=first, ledger=DbLedgerWriter(sf), settings=NO_SLEEP)
+        execute_run(sf, run, provider_factory=first, ledger=DbLedgerWriter(sf), settings=NO_SLEEP)
     assert counts(sf, run) == {"terminal": 36, "started": 1, "pending": 53}
 
     # operator resumes: the in-flight call is an orphan and is retried once (BP-09 A4)
     with sf.begin() as s:
         svc.resume_run(s, run)
     second = StubLlm()
-    summary = execute_run(sf, run, provider=second, ledger=DbLedgerWriter(sf), settings=NO_SLEEP)
+    summary = execute_run(
+        sf, run, provider_factory=second, ledger=DbLedgerWriter(sf), settings=NO_SLEEP
+    )
     assert summary.status == "completed"
     assert second.n_calls == 54  # 53 pending + the orphan, no already-terminal call repeated
     assert counts(sf, run) == {"terminal": 90}
@@ -363,7 +397,7 @@ def test_kill_mid_run_and_resume_gives_exactly_90_terminal(sf: sessionmaker[Sess
         assert s.scalar(select(func.count()).where(ModelCall.outcome.is_(None))) == 0
     # redelivery of a finished run is a no-op
     again = StubLlm()
-    execute_run(sf, run, provider=again, ledger=DbLedgerWriter(sf), settings=NO_SLEEP)
+    execute_run(sf, run, provider_factory=again, ledger=DbLedgerWriter(sf), settings=NO_SLEEP)
     assert again.n_calls == 0
 
 
@@ -375,7 +409,7 @@ def test_concurrent_workers_never_duplicate_a_call(sf: sessionmaker[Session]) ->
 
     def work() -> None:
         try:
-            execute_run(sf, run, provider=llm, ledger=ledger, settings=NO_SLEEP)
+            execute_run(sf, run, provider_factory=llm, ledger=ledger, settings=NO_SLEEP)
         except BaseException as exc:
             errors.append(exc)
 
@@ -405,11 +439,13 @@ def test_infra_failures_retried_model_failures_never(sf: sessionmaker[Session]) 
             raise LlmCallError("503")
         if call_no == 7:
             return LlmResponse(raw_text="oops", parse_error="x", latency_ms=1)
-        return ok_response()
+        return ok_response(req=req)
 
     llm = StubLlm(script)
-    settings = RunnerSettings(max_infra_attempts=3, backoff_base_s=1.0, sleep=sleeps.append)
-    execute_run(sf, run, provider=llm, ledger=DbLedgerWriter(sf), settings=settings, max_calls=3)
+    settings = RunnerSettings(sleep=sleeps.append)  # retry policy comes from config params
+    execute_run(
+        sf, run, provider_factory=llm, ledger=DbLedgerWriter(sf), settings=settings, max_calls=3
+    )
     with sf() as s:
         first_three = s.scalars(
             select(ModelCall)
@@ -436,10 +472,10 @@ def test_pause_resume_and_cancel(sf: sessionmaker[Session]) -> None:
         if call_no == 10:
             with sf.begin() as s:
                 svc.pause_run(s, run)
-        return ok_response()
+        return ok_response(req=req)
 
     first = execute_run(
-        sf, run, provider=StubLlm(pausing), ledger=DbLedgerWriter(sf), settings=NO_SLEEP
+        sf, run, provider_factory=StubLlm(pausing), ledger=DbLedgerWriter(sf), settings=NO_SLEEP
     )
     assert (first.status, first.stopped_by, first.executed, first.remaining) == (
         "paused",
@@ -450,7 +486,9 @@ def test_pause_resume_and_cancel(sf: sessionmaker[Session]) -> None:
     with sf.begin() as s:
         svc.resume_run(s, run)
     rest = StubLlm()
-    assert execute_run(sf, run, provider=rest, ledger=DbLedgerWriter(sf)).status == "completed"
+    assert (
+        execute_run(sf, run, provider_factory=rest, ledger=DbLedgerWriter(sf)).status == "completed"
+    )
     assert rest.n_calls == 80 and counts(sf, run) == {"terminal": 90}
     with pytest.raises(InvalidTransitionError), sf.begin() as s:
         svc.pause_run(s, run)
@@ -462,9 +500,9 @@ def test_pause_resume_and_cancel(sf: sessionmaker[Session]) -> None:
         if call_no == 5:
             with sf.begin() as s:
                 svc.cancel_run(s, run2)
-        return ok_response()
+        return ok_response(req=req)
 
-    res = execute_run(sf, run2, provider=StubLlm(cancelling), ledger=DbLedgerWriter(sf))
+    res = execute_run(sf, run2, provider_factory=StubLlm(cancelling), ledger=DbLedgerWriter(sf))
     assert (res.status, res.executed) == ("cancelled", 5)
     assert counts(sf, run2) == {"terminal": 5, "pending": 85}  # rows are kept, never deleted
 
@@ -513,10 +551,10 @@ def test_hosted_requires_opt_in_and_budget_stop_leaves_run_incomplete(
     def script(call_no: int, req: StructuredRequest) -> LlmResponse:
         if call_no == 8:
             raise BudgetExceededError("cap reached")
-        return ok_response(cost="0.01")
+        return ok_response(cost="0.01", req=req)
 
     llm = StubLlm(script, hosted=True)
-    res = execute_run(sf, run, provider=llm, ledger=DbLedgerWriter(sf), settings=NO_SLEEP)
+    res = execute_run(sf, run, provider_factory=llm, ledger=DbLedgerWriter(sf), settings=NO_SLEEP)
     assert (res.status, res.stopped_by, res.executed) == ("incomplete", "budget", 7)
     assert counts(sf, run) == {"terminal": 7, "pending": 83}
     with sf() as s:
@@ -533,14 +571,14 @@ def test_hosted_requires_opt_in_and_budget_stop_leaves_run_incomplete(
     other = StubLlm(hosted=True, model_id="different")
     with sf.begin() as s:
         svc.resume_run(s, run)
-    bad = execute_run(sf, run, provider=other, ledger=DbLedgerWriter(sf))
+    bad = execute_run(sf, run, provider_factory=other, ledger=DbLedgerWriter(sf))
     assert bad.status == "failed" and other.n_calls == 0
 
 
 def test_provider_mismatch_fails_run(sf: sessionmaker[Session]) -> None:
     _ds, _cfg, run = pilot_setup(sf)
     wrong = StubLlm(model_id="other-model")
-    res = execute_run(sf, run, provider=wrong, ledger=DbLedgerWriter(sf))
+    res = execute_run(sf, run, provider_factory=wrong, ledger=DbLedgerWriter(sf))
     assert res.status == "failed" and wrong.n_calls == 0
     with sf() as s:
         assert "does not match" in (s.get(ExperimentRun, run).failure_reason or "")  # type: ignore[union-attr]
@@ -580,7 +618,7 @@ def test_final_run_requires_freeze_pilot_and_unique_final(
             cfg,
             FreezeInputs(
                 **FREEZE_IN,
-                normalization_version="n1",
+                normalization_version=NORMALIZATION_VERSION,
                 dataset_id=final_ds,
                 software_versions={"python": "3.12"},
             ),
@@ -592,14 +630,18 @@ def test_final_run_requires_freeze_pilot_and_unique_final(
 
     with pytest.raises(RunRefusedError, match="completed pilot"), sf.begin() as s:
         svc.create_run(s, cfg, final_ds, "final")
-    execute_run(sf, pilot_run, provider=StubLlm(), ledger=DbLedgerWriter(sf), settings=NO_SLEEP)
+    execute_run(
+        sf, pilot_run, provider_factory=StubLlm(), ledger=DbLedgerWriter(sf), settings=NO_SLEEP
+    )
 
     final_run = make_run(sf, cfg, final_ds, "final")
     with sf() as s:
         assert s.get(ExperimentRun, final_run).planned_calls == 540  # type: ignore[union-attr]
     assert counts(sf, final_run) == {"pending": 540}
     llm = StubLlm()
-    res = execute_run(sf, final_run, provider=llm, ledger=DbLedgerWriter(sf), settings=NO_SLEEP)
+    res = execute_run(
+        sf, final_run, provider_factory=llm, ledger=DbLedgerWriter(sf), settings=NO_SLEEP
+    )
     assert res.status == "completed" and llm.n_calls == 540
     assert counts(sf, final_run) == {"terminal": 540}
 
@@ -674,7 +716,7 @@ def test_freeze_with_real_analysis_plan_roundtrips(
     sf: sessionmaker[Session], tmp_path: Path
 ) -> None:
     final_ds = final_dataset(sf, tmp_path)
-    cfg = make_config(sf, "E4", params={"temperature": 0.0, "top_p": 1.0, "max_tokens": 2048})
+    cfg = make_config(sf, "E4", params={**PARAMS, "max_output_tokens": 1024})
     with sf.begin() as s:
         freeze_config(s, cfg, FreezeInputs(**FREEZE_IN, dataset_id=final_ds))
     with sf() as s:

@@ -29,7 +29,7 @@ Both variants are always reported side by side, with the count of infra-failed c
 
 1. Call-level field score: `s_{d,k,r,f} = (1/|G_{d,f}|) · Σ_{g∈G_{d,f}} u_{d,k,r,f,g}` (BoQ lines weighted equally within the excerpt; each excerpt weighted equally regardless of line count).
 2. Repetition mean: `a_{d,k,f} = (1/|R_{d,k}|) · Σ_{r∈R_{d,k}} s_{d,k,r,f}` (R_{d,k} = all 3 in ALL).
-3. Excerpt macro: `A_{d,k} = (1/|F_T|) · Σ_{f∈F_T} a_{d,k,f}`.
+3. Excerpt macro: `A_{d,k} = (1/|F_{T,d}|) · Σ_{f∈F_{T,d}} a_{d,k,f}`, where `F_{T,d}` is the set of primary fields with ≥1 eligible (non-excluded) gold unit in excerpt d. A field with zero eligible units in d is dropped from d's macro **identically in all six conditions** (pairing preserved); it never stops the analysis. Missing planned repetitions or units, by contrast, make the run incomplete and block confirmatory analysis.
 4. Condition accuracy: `Acc_T(k) = (1/n_T) · Σ_d A_{d,k}`; per field `Acc_T(k, f) = (1/n_T) · Σ_d a_{d,k,f}`.
 5. Marginals: language `Acc_T(L) = mean_d mean_{t∈{S,V}} A_{d,L_t}`; terminology `Acc_T(t) = mean_d mean_{L} A_{d,L_t}`.
 6. Contrast c defined by a weight vector w_c over K (Σ w = 0): per-excerpt `δ_{d,c} = Σ_k w_c(k) · A_{d,k}`, estimate `Δ_c = (1/n_T) · Σ_d δ_{d,c}`, reported in **percentage points** (×100). Per-field contrasts use a_{d,k,f} in place of A_{d,k}.

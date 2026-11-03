@@ -249,15 +249,63 @@ def cancel_run(session: Session, run_id: Any) -> ExperimentRun:
     )
 
 
+ORPHAN_NOTE = (
+    "orphaned attempt: the worker was lost after persisting the attempt and before its result "
+    "was recorded; the request may have been sent and billed (cost unknown)"
+)
+
+
 def recover_orphans(session: Session, run_id: Any, *, older_than_s: float = 0.0) -> int:
-    """Return calls stuck in 'started' (worker died) to 'pending'; their attempt stays counted."""
-    result = session.execute(
-        update(ModelCall)
+    """Return calls whose claim lease expired (worker died) to 'pending'.
+
+    Attempts are persisted before each request, so an orphan's attempts stay counted (the
+    retry budget is never reset). Attempts without a ledger row (lost between request and
+    commit) get an explicit `infra_failure` ledger row, so every attempt is accounted for.
+    """
+    rows = session.execute(
+        select(ModelCall.id, ModelCall.attempts)
         .where(
             ModelCall.experiment_run_id == run_id,
             ModelCall.status == "started",
             ModelCall.started_at <= func.now() - func.make_interval(0, 0, 0, 0, 0, 0, older_than_s),
         )
+        .with_for_update()
+    ).all()
+    if not rows:
+        return 0
+    run = session.get(ExperimentRun, run_id)
+    config = session.get(ExperimentConfig, run.config_id) if run else None
+    for call_id, attempts in rows:
+        recorded = (
+            session.scalar(
+                select(func.count())
+                .select_from(LlmCallLedger)
+                .where(
+                    LlmCallLedger.model_call_id == call_id,
+                    LlmCallLedger.outcome != "budget_refused",
+                )
+            )
+            or 0
+        )
+        for attempt_no in range(recorded + 1, int(attempts or 0) + 1):
+            session.add(
+                LlmCallLedger(
+                    purpose="research",
+                    model_call_id=call_id,
+                    experiment_run_id=run_id,
+                    provider=config.provider if config else "unknown",
+                    model_id=config.model_id if config else "unknown",
+                    is_hosted=bool(config and config.is_hosted),
+                    attempt_no=attempt_no,
+                    outcome="infra_failure",
+                    failure_kind="infra",
+                    error=ORPHAN_NOTE,
+                    config={},
+                )
+            )
+    result = session.execute(
+        update(ModelCall)
+        .where(ModelCall.id.in_([r[0] for r in rows]), ModelCall.status == "started")
         .values(status="pending")
     )
     return int(result.rowcount)  # type: ignore[attr-defined]

@@ -6,7 +6,6 @@ exports. Re-running on identical inputs yields byte-identical CSVs and manifest:
 the clock (`generated_at` is the run's own finish time) and row order is fixed.
 """
 
-import subprocess
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
@@ -40,10 +39,10 @@ from qurylys.evaluation.models import (
 )
 from qurylys.evaluation.scoring import SCORING_VERSION
 from qurylys.research.errors import NotFoundError, RunRefusedError
-from qurylys.research.freeze import DEFAULT_ANALYSIS_PLAN
+from qurylys.research.freeze import DEFAULT_ANALYSIS_PLAN, verify_frozen
 from qurylys.research.gold import agreement_rows
-from qurylys.research.hashing import sha256_bytes, sha256_text
-from qurylys.research.scoring_stage import iter_scored_calls
+from qurylys.research.hashing import git_commit, sha256_bytes, sha256_text
+from qurylys.research.scoring_stage import expected_units, iter_scored_calls
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_EXPORT_ROOT = REPO_ROOT / "var" / "research_exports"
@@ -55,23 +54,10 @@ class AnalysisOutcome:
     manifest: dict[str, Any]
     analysis_run_ids: list[Any]
     warnings: tuple[str, ...] = ()
+    is_pilot: bool = False
 
 
-def git_commit() -> str:
-    """`git rev-parse HEAD` of the code that produced the export, or 'unknown'."""
-    try:
-        done = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=Path(__file__).parent,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return "unknown"
-    sha = done.stdout.strip()
-    return sha if done.returncode == 0 and len(sha) >= 7 else "unknown"
+__all__ = ["AnalysisOutcome", "git_commit", "run_analysis"]
 
 
 def _f(v: Decimal | None) -> float | None:
@@ -208,6 +194,40 @@ def _spurious_rows(session: Session, run_id: Any) -> list[SpuriousRow]:
     return out
 
 
+def check_analysable(
+    session: Session,
+    run: ExperimentRun,
+    config: ExperimentConfig,
+    *,
+    pilot: bool,
+    analysis_plan_path: Path,
+) -> None:
+    """ANALYSIS_PLAN §1: only `kind = final` runs of the frozen config bound to the run's
+    dataset, with intact frozen artifacts (code, plan, data, gold), are analysed. A pilot run
+    is analysed only on explicit request and is then labelled and never confirmatory."""
+    if run.kind == "pilot":
+        if not pilot:
+            raise RunRefusedError(
+                "pilot run: confirmatory analysis needs a final run; pass --pilot for a "
+                "labelled, non-confirmatory pilot analysis"
+            )
+        return
+    if pilot:
+        raise RunRefusedError("--pilot was given but the run is a final run")
+    problems: list[str] = []
+    if config.status != "frozen":
+        problems.append("config is not frozen")
+    bound = (config.freeze_manifest or {}).get("dataset") or {}
+    if bound.get("dataset_id") != str(run.dataset_id):
+        problems.append("config was not frozen against the run's dataset")
+    problems += [
+        f"frozen artifact mismatch: {d}"
+        for d in verify_frozen(session, config, analysis_plan_path=analysis_plan_path)
+    ]
+    if problems:
+        raise RunRefusedError("final analysis refused", details=problems)
+
+
 def run_analysis(
     session_factory: sessionmaker[Session],
     run_id: Any,
@@ -216,6 +236,7 @@ def run_analysis(
     persist: bool = True,
     bootstrap_resamples: int | None = None,
     analysis_plan_path: Path = DEFAULT_ANALYSIS_PLAN,
+    pilot: bool = False,
 ) -> AnalysisOutcome:
     """Analyse a completed, fully scored run for ALL and EXCL_INFRA; export; record the run."""
     with session_factory() as s:
@@ -224,8 +245,11 @@ def run_analysis(
             raise NotFoundError("run not found")
         config = s.get(ExperimentConfig, run.config_id)
         assert config is not None
+        check_analysable(s, run, config, pilot=pilot, analysis_plan_path=analysis_plan_path)
         fs_rows = load_field_score_rows(s, run_id)
         check_complete(s, run, fs_rows)
+        units = expected_units(s, run.dataset_id)
+        repetitions = config.repetitions
         calls = load_call_rows(s, run, config)
         spurious = _spurious_rows(s, run_id)
         agreement = agreement_rows(s, run.dataset_id)
@@ -236,7 +260,19 @@ def run_analysis(
         dataset_id = run.dataset_id
 
     fields, warnings = _fields_present(fs_rows)
-    result = analyze(fs_rows, seed, b, fields=fields, variants=VARIANTS)
+    try:
+        result = analyze(
+            fs_rows,
+            seed,
+            b,
+            fields=fields,
+            variants=VARIANTS,
+            expected_units=units,
+            repetitions=repetitions,
+            confirmatory=not pilot,
+        )
+    except ValueError as exc:  # coverage violation: never analyse silently shrunk denominators
+        raise RunRefusedError(f"analysis refused: {exc}") from exc
     target = out_dir or DEFAULT_EXPORT_ROOT / str(run_id)
     manifest = write_all(
         target,
@@ -250,6 +286,7 @@ def run_analysis(
         analysis_code_commit=git_commit(),
         analysis_plan_path=analysis_plan_path,
         generated_at=_iso(stamp),
+        analysis_kind="pilot" if pilot else "final",
     )
     files = {
         name: {"sha256": sha256_file(target / name), "rows": _count(manifest, name)}
@@ -274,12 +311,14 @@ def run_analysis(
                         "out_dir": str(target),
                         "fields_analysed": {k: list(v) for k, v in fields.items()},
                         "warnings": list(warnings),
+                        "is_pilot": pilot,
+                        "analysis_kind": "pilot" if pilot else "final",
                     },
                 )
                 s.add(row)
                 s.flush()
                 ids.append(row.id)
-    return AnalysisOutcome(target, manifest, ids, warnings)
+    return AnalysisOutcome(target, manifest, ids, warnings, pilot)
 
 
 def _fields_present(
