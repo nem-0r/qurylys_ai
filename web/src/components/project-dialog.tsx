@@ -2,9 +2,10 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
+import { ApiProblem } from "./api-problem";
 import { api } from "@/lib/api/client";
 import { ru } from "@/lib/i18n";
-import type { Language } from "@/lib/api/types";
+
 import { useWorkspace } from "./providers";
 import { Dialog, DialogContent, DialogTrigger } from "./ui/dialog";
 import { Button } from "./ui/button";
@@ -40,7 +41,7 @@ export function ProjectDialog() {
             mutation.mutate({
               name: String(data.get("name")).trim(),
               description: String(data.get("description")).trim(),
-              language: data.get("language") as Language,
+              allow_hosted_llm: false,
             });
           }}
         >
@@ -51,7 +52,7 @@ export function ProjectDialog() {
               pattern={".*\\S.*"}
               title={ru.common.required}
               required
-              maxLength={160}
+              maxLength={120}
               placeholder={ru.projects.namePlaceholder}
             />
           </label>
@@ -63,19 +64,7 @@ export function ProjectDialog() {
               placeholder={ru.projects.descriptionPlaceholder}
             />
           </label>
-          <label>
-            {ru.common.language}
-            <select name="language">
-              <option value="ru">{ru.languages.ru}</option>
-              <option value="kk">{ru.languages.kk}</option>
-              <option value="mixed">{ru.languages.mixed}</option>
-            </select>
-          </label>
-          {mutation.isError && (
-            <p role="alert" className="error">
-              {ru.common.error}
-            </p>
-          )}
+          <ApiProblem error={mutation.error} />
           <div className="dialog-actions">
             <Button
               type="button"

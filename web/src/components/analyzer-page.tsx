@@ -2,8 +2,10 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
+import { useJob } from "@/lib/api/polling";
+import { ApiProblem } from "./api-problem";
 import { api } from "@/lib/api/client";
 import type { PdfEvidence } from "@/lib/bbox";
 import { ru } from "@/lib/i18n";
@@ -19,12 +21,26 @@ function AnalyzerDocument({
   id: string;
   fieldId: string | null;
 }) {
+  const client = useQueryClient();
+  const reprocess = useMutation({
+    mutationFn: () => api.reprocess(id),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["jobs", id] }),
+  });
+  const jobs = useQuery({
+    queryKey: ["jobs", id],
+    queryFn: () => api.jobs(id),
+  });
+  const job = useJob(reprocess.data?.id ?? jobs.data?.[0]?.id);
+  const pages = useQuery({
+    queryKey: ["pages", id, job.data?.status],
+    queryFn: () => api.pages(id),
+  });
   const document = useQuery({
     queryKey: ["document", id],
     queryFn: () => api.document(id),
   });
   const fields = useQuery({
-    queryKey: ["fields", id],
+    queryKey: ["fields", id, job.data?.status],
     queryFn: () => api.fields(id),
   });
   const [selected, setSelected] = useState<{
@@ -32,13 +48,22 @@ function AnalyzerDocument({
     evidence: PdfEvidence;
   }>();
   const initial = fields.data?.find((f) => f.id === fieldId);
-  const evidence = selected?.evidence ?? initial?.evidence;
+  const toPdf = (e: import("@/lib/api/types").Evidence): PdfEvidence => ({
+    page: e.page_no,
+    bbox: e.bbox,
+    pageWidth: e.page_width,
+    pageHeight: e.page_height,
+  });
+  const evidence =
+    selected?.evidence ??
+    (initial?.evidence[0] ? toPdf(initial.evidence[0]) : undefined);
   if (document.isPending) return <Loading />;
-  if (document.isError) return <ErrorState retry={document.refetch} />;
+  if (document.isError)
+    return <ErrorState retry={document.refetch} error={document.error} />;
   return (
     <>
       <div className="analyzer-document-bar">
-        <span>{document.data.name}</span>
+        <span>{document.data.filename_original}</span>
         <div>
           <Button asChild variant="ghost" size="sm">
             <a href={api.file(document.data)} target="_blank" rel="noreferrer">
@@ -49,24 +74,38 @@ function AnalyzerDocument({
           <Button
             variant="outline"
             size="sm"
-            disabled
-            title={ru.analyzer.reprocessNote}
+            disabled={
+              reprocess.isPending ||
+              (!!job.data &&
+                ![
+                  "COMPLETED",
+                  "PARTIALLY_COMPLETED",
+                  "FAILED",
+                  "CANCELLED",
+                ].includes(job.data.status))
+            }
+            onClick={() => reprocess.mutate()}
           >
             {ru.analyzer.reprocess}
           </Button>
         </div>
       </div>
+      <ApiProblem error={reprocess.error} />
       <div className="analyzer-split">
-        <PdfViewer fileUrl={api.file(document.data)} evidence={evidence} />
+        <PdfViewer
+          fileUrl={api.file(document.data)}
+          evidence={evidence}
+          pages={pages.data}
+        />
         <section className="fields-panel" aria-label={ru.analyzer.fields}>
           <div className="fields-title">
             <h2>{ru.analyzer.fields}</h2>
-            <span className="count">{fields.data?.length ?? "—"}</span>
+            <span className="count">{fields.data?.length.toLocaleString("ru-RU") ?? "—"}</span>
           </div>
           {fields.isPending ? (
             <Loading />
           ) : fields.isError ? (
-            <ErrorState retry={fields.refetch} />
+            <ErrorState retry={fields.refetch} error={fields.error} />
           ) : !fields.data.length ? (
             <Empty title={ru.analyzer.noFields} />
           ) : (
@@ -77,10 +116,10 @@ function AnalyzerDocument({
                 documentId={id}
                 active={(selected?.id ?? fieldId) === field.id}
                 onSource={() => {
-                  if (field.evidence)
+                  if (field.evidence[0])
                     setSelected({
                       id: field.id,
-                      evidence: { ...field.evidence },
+                      evidence: toPdf(field.evidence[0]),
                     });
                 }}
               />
@@ -128,7 +167,7 @@ export function AnalyzerPage() {
               >
                 {documents.data.map((d) => (
                   <option key={d.id} value={d.id}>
-                    {d.name}
+                    {d.filename_original}
                   </option>
                 ))}
               </select>
@@ -149,7 +188,7 @@ export function AnalyzerPage() {
           fieldId={params.get("field")}
         />
       ) : documents.isError ? (
-        <ErrorState retry={documents.refetch} />
+        <ErrorState retry={documents.refetch} error={documents.error} />
       ) : documents.isPending ? (
         <Loading />
       ) : (

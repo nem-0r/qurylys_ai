@@ -19,7 +19,7 @@ export function ProjectWorkspace({ id }: { id: string }) {
     queryFn: () => api.project(id),
   });
   if (query.isPending) return <Loading />;
-  if (query.isError) return <ErrorState retry={query.refetch} />;
+  if (query.isError) return <ErrorState retry={query.refetch} error={query.error} />;
   return (
     <>
       <Link className="back-link" href="/projects">

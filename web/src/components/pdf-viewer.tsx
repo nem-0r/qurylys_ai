@@ -9,9 +9,10 @@ import { scalePdfBbox, type HighlightRect, type PdfEvidence } from "@/lib/bbox";
 export interface PdfViewerProps {
   fileUrl: string;
   evidence?: PdfEvidence;
+  pages?: import("@/lib/api/types").DocumentPage[];
 }
 
-export function PdfViewer({ fileUrl, evidence }: PdfViewerProps) {
+export function PdfViewer({ fileUrl, evidence, pages }: PdfViewerProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
@@ -143,8 +144,8 @@ export function PdfViewer({ fileUrl, evidence }: PdfViewerProps) {
     try {
       highlight = scalePdfBbox(
         evidence.bbox,
-        evidence.pageWidth,
-        evidence.pageHeight,
+        pages?.find((p) => p.page_no === page)?.width ?? evidence.pageWidth,
+        pages?.find((p) => p.page_no === page)?.height ?? evidence.pageHeight,
         renderedWidth,
       );
     } catch {
@@ -165,7 +166,7 @@ export function PdfViewer({ fileUrl, evidence }: PdfViewerProps) {
             <ChevronLeft size={16} />
           </button>
           <span className="tabular-nums">
-            {ru.pdf.page} {page} {ru.pdf.of} {document?.numPages ?? "—"}
+            {ru.pdf.page} {page.toLocaleString("ru-RU")} {ru.pdf.of} {document?.numPages.toLocaleString("ru-RU") ?? "—"}
           </span>
           <button
             className="button"
@@ -185,7 +186,7 @@ export function PdfViewer({ fileUrl, evidence }: PdfViewerProps) {
           >
             <Minus size={16} />
           </button>
-          <span className="tabular-nums">{Math.round(zoom * 100)}%</span>
+          <span className="tabular-nums">{Math.round(zoom * 100).toLocaleString("ru-RU")}%</span>
           <button
             className="button"
             aria-label={ru.pdf.zoomIn}

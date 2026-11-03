@@ -1,10 +1,11 @@
 "use client";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Check, History, LocateFixed, Pencil } from "lucide-react";
-import { api } from "@/lib/api/client";
+import { api, ApiError } from "@/lib/api/client";
 import type { ExtractedField, ReviewInput } from "@/lib/api/types";
+import { formatFieldValue } from "@/lib/decimal";
 import { ru } from "@/lib/i18n";
+import { ApiProblem } from "./api-problem";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent } from "./ui/dialog";
@@ -27,110 +28,144 @@ export function FieldCard({
       await client.invalidateQueries({ queryKey: ["fields", documentId] });
       setEdit(false);
     },
+    onError: async (error) => {
+      if (error instanceof ApiError && error.status === 409)
+        await client.invalidateQueries({ queryKey: ["fields", documentId] });
+    },
   });
-  const correction = field.reviews.filter((r) => r.action === "correct").at(-1);
-  const value = correction?.value ?? field.value;
-  const latest = field.reviews.at(-1);
+  const label =
+    ru.fields[field.field_name as keyof typeof ru.fields] ?? field.field_name;
+  const value = (v: string | null) => formatFieldValue(v, field.value_type);
   return (
     <article
       className={`field-card ${active ? "field-active" : ""}`}
       id={field.id}
     >
       <div className="field-heading">
-        <h3>{ru.fields[field.key]}</h3>
+        <h3>{label}</h3>
         <Badge
           tone={
-            field.validation === "invalid"
+            field.validation_status === "error"
               ? "danger"
-              : field.validation === "review"
-                ? "warning"
-                : "success"
+              : field.validation_status === "ok"
+                ? "success"
+                : "warning"
           }
         >
-          {ru.analyzer.validation[field.validation]}
+          {
+            {
+              ok: "Проверено правилом",
+              warning: "Нужна проверка",
+              error: "Замечание",
+              unchecked: "Не проверено",
+            }[field.validation_status]
+          }
         </Badge>
       </div>
-      <div className="field-value tabular-nums">{value}</div>
-      <div className="field-meta">
-        <span>{ru.analyzer.types[field.type]}</span>
-        <span className={`method method-${field.method}`}>
-          {ru.analyzer.methods[field.method]}
-        </span>
-        {latest && (
-          <span className="success">
-            {latest.action === "approve"
-              ? ru.analyzer.approved
-              : ru.analyzer.corrected}
-          </span>
-        )}
+      <div className="field-value tabular-nums">
+        {value(field.current_value)}
       </div>
-      {correction && (
+      {field.candidate_value !== null && (
+        <p>
+          Новое извлечение: {value(field.candidate_value)} · Текущее:{" "}
+          {value(field.current_value)}
+        </p>
+      )}
+      <div className="field-meta">
+        <span>
+          {ru.analyzer.types[
+            field.value_type as keyof typeof ru.analyzer.types
+          ] ?? field.value_type}
+        </span>
+        <span>
+          {ru.analyzer.methods[
+            field.method as keyof typeof ru.analyzer.methods
+          ] ?? field.method}
+        </span>
+      </div>
+      {field.reviews.length > 0 && (
         <p className="small muted">
-          {ru.analyzer.originalValue}: {field.value}
+          {ru.analyzer.originalValue}: {value(field.normalized_value)}
         </p>
       )}
       <div className="field-actions">
         <Button
           variant="ghost"
           size="sm"
-          disabled={!field.evidence}
+          disabled={!field.evidence.length}
           onClick={onSource}
         >
-          <LocateFixed size={14} />
-          {field.evidence ? ru.analyzer.source : ru.analyzer.noSource}
+          {field.evidence.length ? ru.analyzer.source : ru.analyzer.noSource}
         </Button>
         <div>
           <Button
             variant="outline"
             size="sm"
-            disabled={mutation.isPending || latest?.action === "approve"}
-            onClick={() => mutation.mutate({ action: "approve" })}
+            disabled={mutation.isPending || field.current_value === null}
+            onClick={() =>
+              mutation.mutate({
+                action: "approve",
+                expected_seq: field.review_seq,
+              })
+            }
           >
-            <Check size={14} />
             {ru.analyzer.approve}
           </Button>
           <Button
             variant="ghost"
-            size="icon"
-            aria-label={`${ru.analyzer.edit}: ${ru.fields[field.key]}`}
-            onClick={() => setEdit(true)}
+            size="sm"
+            onClick={() => {
+              mutation.reset();
+              setEdit(true);
+            }}
           >
-            <Pencil size={14} />
+            {ru.analyzer.edit}
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={mutation.isPending}
+            onClick={() =>
+              mutation.mutate({
+                action: "reject",
+                expected_seq: field.review_seq,
+                reason_code: "wrong_value",
+              })
+            }
+          >
+            Отклонить
           </Button>
         </div>
       </div>
-      {mutation.isError && (
-        <p className="error" role="alert">
-          {ru.common.error}
+      <ApiProblem error={mutation.error} />
+      {mutation.error instanceof ApiError && mutation.error.status === 409 && (
+        <p role="status">
+          Данные обновлены. Проверьте актуальное значение и повторите решение.
         </p>
       )}
       <details className="review-history">
         <summary>
-          <History size={13} />
-          {ru.analyzer.history}
-          <span className="count">{field.reviews.length}</span>
+          {ru.analyzer.history} ({field.reviews.length.toLocaleString("ru-RU")})
         </summary>
         {!field.reviews.length ? (
-          <p className="small muted">{ru.analyzer.noHistory}</p>
+          <p>{ru.analyzer.noHistory}</p>
         ) : (
           <ol>
-            {field.reviews.map((review) => (
-              <li key={review.id}>
+            {field.reviews.map((r) => (
+              <li key={r.id}>
                 <strong>
-                  {review.action === "approve"
+                  {r.action === "approve"
                     ? ru.analyzer.approved
-                    : ru.analyzer.corrected}
-                </strong>
-                <time>
-                  {new Date(review.created_at).toLocaleString("ru-RU")}
-                </time>
-                {review.action === "correct" && (
-                  <p>
-                    {review.value}
-                    <br />
-                    <span className="muted">{review.reason}</span>
-                  </p>
-                )}
+                    : r.action === "reject"
+                      ? "Отклонено"
+                      : ru.analyzer.corrected}
+                </strong>{" "}
+                · {r.reviewer} ·{" "}
+                <time>{new Date(r.created_at).toLocaleString("ru-RU")}</time>
+                {r.action === "correct" && <p>{value(r.corrected_value)}</p>}
+                <p>
+                  {r.reason_code} {r.comment}
+                </p>
               </li>
             ))}
           </ol>
@@ -142,14 +177,19 @@ export function FieldCard({
           description={ru.analyzer.editHelp}
         >
           <form
+            key={field.review_seq}
             className="form-stack"
             onSubmit={(e) => {
               e.preventDefault();
               const data = new FormData(e.currentTarget);
               mutation.mutate({
                 action: "correct",
+                expected_seq: field.review_seq,
                 value: String(data.get("value")).trim(),
-                reason: String(data.get("reason")).trim(),
+                reason_code: data.get(
+                  "reason_code",
+                ) as ReviewInput["reason_code"],
+                comment: String(data.get("comment")).trim(),
               });
             }}
           >
@@ -157,25 +197,31 @@ export function FieldCard({
               {ru.analyzer.value}
               <input
                 name="value"
-                defaultValue={value}
+                defaultValue={field.current_value ?? ""}
                 required
                 maxLength={2000}
               />
             </label>
-            <label>
-              {ru.analyzer.reason}
-              <textarea
-                name="reason"
-                placeholder={ru.analyzer.reasonPlaceholder}
-                required
-                maxLength={2000}
-              />
-            </label>
-            {mutation.isError && (
-              <p role="alert" className="error">
-                {ru.common.error}
+            {field.value_type === "decimal" && (
+              <p className="small muted">
+                Введите десятичное число с точкой, без разделителей тысяч.
               </p>
             )}
+            <label>
+              {ru.analyzer.reason}
+              <select name="reason_code" required>
+                <option value="wrong_value">Неверное значение</option>
+                <option value="ocr_error">Ошибка OCR</option>
+                <option value="wrong_field">Неверное поле</option>
+                <option value="formatting">Форматирование</option>
+                <option value="other">Другое</option>
+              </select>
+            </label>
+            <label>
+              Комментарий
+              <textarea name="comment" maxLength={2000} />
+            </label>
+            <ApiProblem error={mutation.error} />
             <div className="dialog-actions">
               <Button
                 type="button"
@@ -184,9 +230,7 @@ export function FieldCard({
               >
                 {ru.common.cancel}
               </Button>
-              <Button disabled={mutation.isPending}>
-                {mutation.isPending ? ru.common.loading : ru.common.save}
-              </Button>
+              <Button disabled={mutation.isPending}>{ru.common.save}</Button>
             </div>
           </form>
         </DialogContent>

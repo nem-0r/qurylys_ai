@@ -51,7 +51,9 @@ function Results({ experiment }: { experiment: Experiment }) {
               <td>{r.language}</td>
               <td>{r.condition}</td>
               <td className="tabular-nums">
-                {r.accuracy} [{r.ci95.join(" – ")}] · n={r.sample_size}
+                {r.accuracy.toLocaleString("ru-RU")} [
+                {r.ci95.map((v) => v.toLocaleString("ru-RU")).join(" – ")}] · n=
+                {r.sample_size.toLocaleString("ru-RU")}
               </td>
             </tr>
           ))}
@@ -77,7 +79,7 @@ export function ResearchPage() {
       {query.isPending ? (
         <Loading />
       ) : query.isError ? (
-        <ErrorState retry={query.refetch} />
+        <ErrorState retry={query.refetch} error={query.error} />
       ) : !experiment ? (
         <Empty title={ru.common.empty} />
       ) : (

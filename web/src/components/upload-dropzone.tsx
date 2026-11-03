@@ -2,23 +2,28 @@
 import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { UploadCloud } from "lucide-react";
+import { ApiProblem } from "./api-problem";
+import { JobProgress } from "./job-progress";
 import { api, USE_MOCKS } from "@/lib/api/client";
 import type { DocumentRecord } from "@/lib/api/types";
 import { ru } from "@/lib/i18n";
 export function UploadDropzone({ projectId }: { projectId: string }) {
-  const [kind, setKind] = useState<DocumentRecord["kind"]>("contract");
+  const [kind, setKind] = useState<DocumentRecord["doc_type"]>("contract");
   const [error, setError] = useState("");
   const [drag, setDrag] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const client = useQueryClient();
   const mutation = useMutation({
     mutationFn: (file: File) => api.upload(projectId, file, kind),
-    onSuccess: () =>
-      client.invalidateQueries({ queryKey: ["documents", projectId] }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["documents", projectId] });
+      await client.invalidateQueries({ queryKey: ["projects"] });
+    },
   });
   async function upload(file?: File) {
     if (!file || mutation.isPending) return;
     setError("");
+    mutation.reset();
     if (
       file.size > 25 * 1024 * 1024 ||
       file.size === 0 ||
@@ -41,7 +46,9 @@ export function UploadDropzone({ projectId }: { projectId: string }) {
           {ru.projects.kind}
           <select
             value={kind}
-            onChange={(e) => setKind(e.target.value as DocumentRecord["kind"])}
+            onChange={(e) =>
+              setKind(e.target.value as DocumentRecord["doc_type"])
+            }
           >
             <option value="contract">{ru.projects.contract}</option>
             <option value="boq">{ru.projects.boq}</option>
@@ -83,11 +90,13 @@ export function UploadDropzone({ projectId }: { projectId: string }) {
           e.target.value = "";
         }}
       />
-      {(error || mutation.isError) && (
+      {error && (
         <p className="error" role="alert">
-          {error || ru.common.error}
+          {error}
         </p>
       )}
+      <ApiProblem error={mutation.error} />
+      {mutation.data && <JobProgress initial={mutation.data.job} />}
       {mutation.isSuccess && !error && (
         <p className="success" role="status">
           {ru.projects.uploaded}

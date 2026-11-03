@@ -4,3 +4,5 @@ node_modules/
 *.tsbuildinfo
 public/pdf.worker.min.mjs
 coverage/
+.smoke/
+.smoke-storage/

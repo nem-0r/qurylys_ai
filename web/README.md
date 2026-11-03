@@ -13,7 +13,7 @@ npm ci
 npm run dev
 ```
 
-Open http://localhost:3000. `.env.example` enables synthetic demo data. For a real backend set:
+Open http://localhost:3000. `.env.example` connects to the real backend. To keep synthetic demo data available, set `NEXT_PUBLIC_USE_MOCKS=true`. Live configuration:
 
 ```dotenv
 NEXT_PUBLIC_API_URL=http://localhost:8000
@@ -25,7 +25,7 @@ Public environment variables are compiled into the browser bundle: rebuild after
 ## Implemented workflows
 
 - Responsive navigation, project switcher, persisted light/dark theme, keyboard focus indicators, mobile navigation, accessible Radix dialogs and explicit loading/error/empty states.
-- Project creation, searchable project table, workspace and PDF dropzone (25 MiB limit and PDF header check), original-file access and all eight processing states. Active jobs poll every five seconds.
+- Project creation, searchable project table, workspace and PDF dropzone (25 MiB limit and PDF header check), original-file access and all eight processing states. Jobs poll `/jobs/{id}` with exponential backoff from 1 to 30 seconds and stop at COMPLETED, PARTIALLY_COMPLETED, FAILED or CANCELLED.
 - PDF/field split view, page navigation, zoom, source overlays, rule/OCR/LLM/VLM method styles, validation states, approval and reason-required corrections. Original extracted values stay immutable; corrections and approvals append to review history.
 - Findings grouped into all five categories with severity, provenance, affected fields and source links. Differences between contract and BoQ are not automatically errors.
 - Project-isolated assistant conversation with a separate tool trace showing arguments, results, status and source links. No chain-of-thought is displayed.
@@ -35,9 +35,9 @@ Public environment variables are compiled into the browser bundle: rebuild after
 
 Every screen displays **Demo data** in the shared top bar when `NEXT_PUBLIC_USE_MOCKS=true`. The fixture project, PDF, extracted values, validation finding and assistant answer are explicitly synthetic. No model, OCR or processing service is called. The PDF has a prominent synthetic-data notice and its source generation script is included.
 
-Mock changes live only in browser memory and reset on reload. Uploaded originals use object URLs and remain in memory until the page unloads; they are never sent to a server in demo mode. Uploads stay PENDING with no extracted fields. There is no simulated progress, fabricated review history or fabricated research result. Approval/correction history contains only actions actually taken in this session.
+Mock changes live only in browser memory and reset on reload. Uploaded originals use object URLs and remain in memory until the page unloads; they are never sent to a server in demo mode. Uploads stay QUEUED with no extracted fields. There is no simulated progress, fabricated review history or fabricated research result. Approval/correction history contains only actions actually taken in this session.
 
-Hosted model calls are disabled. Production upload validation, malware checks, persistence, authorization and background processing belong to the future backend. The client-side PDF check is a usability check, not a security boundary.
+Hosted model calls are disabled. Live uploads use the backend validation, storage and processing API. The client-side PDF check is a usability check, not a security boundary.
 
 ## Design system
 
@@ -80,7 +80,7 @@ The script also renders a PNG under `/private/tmp` for visual inspection.
 
 `pdfjs-dist` is used directly rather than adding react-pdf: the shell only needs one canvas, document navigation and one evidence layer. This keeps the renderer wrapper small and gives explicit control of render-task cancellation, worker lifecycle, zoom and device pixel ratio. The worker is copied locally by `postinstall`; worker and renderer versions always match the lockfile. No CDN worker is used. The renderer is dynamically imported in a client effect to avoid server-side DOM dependencies.
 
-The API evidence shape is `page` (1-based), `bbox: [x0,y0,x1,y1]`, `pageWidth`, `pageHeight` in PDF points. The origin is the displayed page's top-left; rotation has **already been applied**. `scalePdfBbox` uses:
+The API evidence shape is `page_no` (1-based), `bbox: [x0,y0,x1,y1]`, `page_width`, `page_height` in PDF points; `/pages` supplies page dimensions. The analyzer adapts this to the existing viewer geometry utility. The origin is the displayed page's top-left; rotation has **already been applied**. `scalePdfBbox` uses:
 
 ```text
 s = rendered CSS width / page width in PDF points
@@ -91,21 +91,13 @@ Do not invert Y, rotate again or multiply the overlay by devicePixelRatio. DPR a
 
 ## API integration
 
-`src/lib/api/client.ts` is the only transport entry point. `types.ts` declares provisional DTOs. Mocks are dynamically imported only with the explicit public flag. Errors include HTTP status; original backend error bodies are not shown to users.
+`src/lib/api/client.ts` is the transport entry point. Project, document, page, field, review and job DTOs match the backend Pydantic schemas. Project/document lists follow opaque cursors until `next_cursor` is null; the UI receives the accumulated items. Fields unwrap `{extraction_run_id, fields}`. Mocks are imported only with the explicit flag; there is no fallback on errors.
 
-| Operation                | Planned request                                                                                           |
-| ------------------------ | --------------------------------------------------------------------------------------------------------- |
-| List/create/read project | GET/POST `/api/v1/projects`, GET `/api/v1/projects/{id}`                                                  |
-| Upload original          | POST `/api/v1/projects/{id}/documents`, multipart `file`, `kind`; returns `document_id`, `job_id`         |
-| Document and evidence    | GET `/api/v1/documents/{id}`, `/pages`, `/fields`, `/jobs`, `/file`                                       |
-| Review field             | POST `/api/v1/documents/{id}/fields/{field_id}/reviews`, `{action, value?, reason?}`                      |
-| Findings                 | GET `/api/v1/projects/{id}/findings`                                                                      |
-| Chat                     | POST `/api/v1/projects/{id}/chat`, provisional `{message}` request and typed message/tool/source response |
-| Research                 | GET `/api/v1/research/experiments`, `/{id}`; shapes provisional                                           |
+Uploads send multipart `file` and `doc_type`, with a UUID `Idempotency-Key` for each upload action. The 202 response seeds a TanStack Query job observer. The workspace displays live status, job failure details, and an analyzer link on completion. Reprocess uses the deterministic `rule` method and a separate idempotency key.
 
-**Contract assumptions to resolve with the backend:** the brief does not define document discovery, pagination, list envelopes, review responses, chat schema or research DTOs. The shell uses array responses and an additional provisional GET `/projects/{id}/documents` for discovery. IDs are URI-encoded. Page dimensions and evidence property names use the frontend DTO above; adapt only the transport layer if the final wire schema differs. Decimal values travel as strings; the frontend does not perform financial arithmetic.
+RFC 9457 errors retain title, detail, validation errors, request ID and duplicate document ID. Duplicate uploads link to the existing document; 413 and 415/422 show upload guidance. Reviews send `expected_seq`, optional `reason_code` and comment; conflicts refetch fields before the user retries. Current and candidate values come from the backend; null values display **Не найдено**. Decimal strings use NBSP thousands separators and comma decimals without passing through JS floating point.
 
-Reprocessing is visibly disabled because its endpoint has not been specified. Research run submission, dataset ingestion, raw-prediction inspection and CSV/JSON export await backend contracts/data; export stays disabled and the inspector states that predictions are absent. Model Lab is disabled as a later feature. These controls never imply completed work.
+Findings, assistant and research remain provisional: this backend currently mounts only projects, documents and jobs. Those screens show request errors in live mode rather than invented results. Their synthetic fixtures remain available in mock mode.
 
 ## Structure
 
@@ -153,6 +145,6 @@ npm audit --omit=dev
 npm run smoke:http
 ```
 
-Verified: lint exits 0 with no warnings; strict typecheck exits 0; Vitest passes 34 tests across 3 files; optimized Next build succeeds with all nine routes. Tests cover evidence geometry (including already-rotated pages, bounds, fractional scale and DPR independence), all eight job badges, immutable originals/append-only reviews, project isolation, no invented upload results and live transport failures/URLs.
+Verified: lint exits 0 with no warnings; strict typecheck exits 0; Vitest passes 55 tests across 5 files; optimized Next build succeeds with all nine routes. Tests cover evidence geometry (including already-rotated pages, bounds, fractional scale and DPR independence), all eight job badges, immutable originals/append-only reviews, project isolation, no invented upload results and live transport failures/URLs.
 
 Production dependency audit: zero vulnerabilities. Full development audit currently reports 16 moderate findings, propagated through lint dependencies from minimatch; npm proposes incompatible downgrades, which were not applied. This limitation should be revisited before upgrading the toolchain. The synthetic PDF was rendered and visually inspected. Browser automation was unavailable because the environment denied Chrome control; responsive layouts, PDF interactions and theme switching still need a real browser smoke check. The production HTTP smoke test passes 12 checks (eight pages, the 404 route, PDF, worker and font). HTTP route checks do not substitute for that browser check.

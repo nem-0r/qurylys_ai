@@ -11,31 +11,62 @@ export const JOB_STATUSES = [
 ] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
 export type Language = "ru" | "kk" | "mixed";
-export interface Project {
-  id: string;
+export interface ProjectCreate {
   name: string;
-  description: string;
+  description: string | null;
+  allow_hosted_llm?: boolean;
+}
+export interface Project extends ProjectCreate {
+  id: string;
+  allow_hosted_llm: boolean;
+  document_count: number;
   created_at: string;
-  language: Language;
+}
+export interface CursorPage<T> {
+  items: T[];
+  next_cursor: string | null;
 }
 export interface Job {
   id: string;
-  document_id: string;
+  document_id: string | null;
+  scope: string;
+  kind: string;
   status: JobStatus;
-  message?: string;
+  cancel_requested: boolean;
+  attempts: number;
+  error: { category: string | null; message: string | null } | null;
+  stage_timings: Record<string, unknown> | null;
+  created_at: string;
+  finished_at: string | null;
 }
 export interface DocumentRecord {
   id: string;
   project_id: string;
-  name: string;
-  kind: "contract" | "boq";
-  language: Language;
+  filename_original: string;
+  doc_type: string;
+  language: string;
+  sha256: string;
+  size_bytes: number;
+  page_count: number | null;
+  status: string;
+  created_at: string;
   file_url?: string;
 }
 export interface DocumentPage {
-  page: number;
+  page_no: number;
   width: number;
   height: number;
+  rotation: number;
+  has_text_layer: boolean;
+  is_probably_scanned: boolean;
+}
+export interface Evidence {
+  page_no: number;
+  bbox: [number, number, number, number];
+  page_width: number;
+  page_height: number;
+  text_span: string | null;
+  source: string;
 }
 export type FieldKey =
   | "contract_number"
@@ -52,23 +83,49 @@ export type FieldKey =
   | "unit_price"
   | "line_total";
 export interface ReviewInput {
-  action: "approve" | "correct";
+  action: "approve" | "correct" | "reject";
+  expected_seq: number;
   value?: string;
-  reason?: string;
+  reason_code?:
+    | "ocr_error"
+    | "wrong_value"
+    | "wrong_field"
+    | "formatting"
+    | "other";
+  comment?: string;
 }
-export interface Review extends ReviewInput {
+export interface Review {
   id: string;
+  field_id: string;
+  seq: number;
+  action: ReviewInput["action"];
+  corrected_value: string | null;
+  resulting_value: string | null;
+  reason_code: string | null;
+  comment: string | null;
+  reviewer: string;
   created_at: string;
 }
 export interface ExtractedField {
   id: string;
-  key: FieldKey;
-  value: string;
-  type: "string" | "date" | "decimal";
-  method: "rule" | "ocr" | "llm" | "vlm";
-  validation: "valid" | "review" | "invalid";
-  evidence?: PdfEvidence;
+  field_name: string;
+  value_type: string;
+  raw_value: string | null;
+  normalized_value: string | null;
+  current_value: string | null;
+  candidate_value: string | null;
+  review_seq: number;
+  method: string;
+  rule_id: string | null;
+  uncalibrated_confidence: string | null;
+  evidence_status: string;
+  evidence: Evidence[];
+  validation_status: "ok" | "warning" | "error" | "unchecked";
   reviews: Review[];
+}
+export interface FieldsResponse {
+  extraction_run_id: string | null;
+  fields: ExtractedField[];
 }
 export const FINDING_CATEGORIES = [
   "missing",
@@ -138,4 +195,5 @@ export interface ExperimentResult {
 export interface UploadResponse {
   document_id: string;
   job_id: string;
+  job: Job;
 }

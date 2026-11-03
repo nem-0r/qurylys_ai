@@ -5,20 +5,14 @@ import { ArrowUpRight, FileText } from "lucide-react";
 import { api } from "@/lib/api/client";
 import { ru } from "@/lib/i18n";
 import type { DocumentRecord } from "@/lib/api/types";
-import { JobBadge } from "./ui/badge";
+import { JobProgress } from "./job-progress";
 import { Empty, ErrorState, Loading } from "./feedback";
 function DocumentRow({ document }: { document: DocumentRecord }) {
   const jobs = useQuery({
     queryKey: ["jobs", document.id],
     queryFn: () => api.jobs(document.id),
-    refetchInterval: (query) =>
-      query.state.data?.some((j) =>
-        ["PENDING", "QUEUED", "PROCESSING", "RETRYING"].includes(j.status),
-      )
-        ? 5000
-        : false,
   });
-  const latest = jobs.data?.at(-1);
+  const latest = jobs.data?.[0];
   return (
     <tr>
       <td>
@@ -30,17 +24,25 @@ function DocumentRow({ document }: { document: DocumentRecord }) {
             <FileText size={19} />
           </span>
           <span>
-            <strong>{document.name}</strong>
-            <small>{ru.projects[document.kind]} · PDF</small>
+            <strong>{document.filename_original}</strong>
+            <small>
+              {{ contract: ru.projects.contract, boq: ru.projects.boq }[
+                document.doc_type
+              ] ?? document.doc_type}{" "}
+              · PDF
+            </small>
           </span>
         </Link>
       </td>
-      <td>{ru.languages[document.language]}</td>
+      <td>
+        {ru.languages[document.language as keyof typeof ru.languages] ??
+          document.language}
+      </td>
       <td>
         {jobs.isError ? (
           <span className="error">{ru.common.error}</span>
         ) : latest ? (
-          <JobBadge status={latest.status} />
+          <JobProgress initial={latest} />
         ) : (
           <span className="muted">
             {jobs.isPending ? ru.common.loading : ru.projects.noJobs}
@@ -51,7 +53,7 @@ function DocumentRow({ document }: { document: DocumentRecord }) {
         <Link
           className="table-link"
           href={`/analyzer?document=${document.id}`}
-          aria-label={`${ru.common.open}: ${document.name}`}
+          aria-label={`${ru.common.open}: ${document.filename_original}`}
         >
           <ArrowUpRight size={17} />
         </Link>
@@ -69,12 +71,12 @@ export function DocumentsList({ projectId }: { projectId: string }) {
     <div className="panel">
       <div className="panel-toolbar">
         <h2>{ru.common.documents}</h2>
-        <span className="count">{query.data?.length ?? "—"}</span>
+        <span className="count">{query.data?.length.toLocaleString("ru-RU") ?? "—"}</span>
       </div>
       {query.isPending ? (
         <Loading />
       ) : query.isError ? (
-        <ErrorState retry={query.refetch} />
+        <ErrorState retry={query.refetch} error={query.error} />
       ) : !query.data.length ? (
         <Empty title={ru.projects.documentsEmpty} />
       ) : (

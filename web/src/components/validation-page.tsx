@@ -34,7 +34,7 @@ export function ValidationPage() {
       ) : query.isPending ? (
         <Loading />
       ) : query.isError ? (
-        <ErrorState retry={query.refetch} />
+        <ErrorState retry={query.refetch} error={query.error} />
       ) : (
         <div className="findings-groups">
           {FINDING_CATEGORIES.map((category) => {
@@ -43,7 +43,7 @@ export function ValidationPage() {
               <section key={category} className="panel">
                 <div className="panel-toolbar">
                   <h2>{ru.validation.categories[category]}</h2>
-                  <span className="count">{findings.length}</span>
+                  <span className="count">{findings.length.toLocaleString("ru-RU")}</span>
                 </div>
                 {!findings.length ? (
                   <div className="quiet-empty">

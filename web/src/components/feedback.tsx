@@ -1,5 +1,6 @@
 import { AlertCircle, FolderOpen, RotateCw } from "lucide-react";
 import { ru } from "@/lib/i18n";
+import { ApiProblem } from "./api-problem";
 import { Button } from "./ui/button";
 export function Loading() {
   return (
@@ -9,11 +10,17 @@ export function Loading() {
     </div>
   );
 }
-export function ErrorState({ retry }: { retry: () => unknown }) {
+export function ErrorState({
+  retry,
+  error,
+}: {
+  retry: () => unknown;
+  error?: Error | null;
+}) {
   return (
     <div className="feedback error" role="alert">
       <AlertCircle size={24} />
-      <p>{ru.common.error}</p>
+      {error ? <ApiProblem error={error} /> : <p>{ru.common.error}</p>}
       <Button variant="outline" onClick={() => retry()}>
         <RotateCw size={16} />
         {ru.common.retry}

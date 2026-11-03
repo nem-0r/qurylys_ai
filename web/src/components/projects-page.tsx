@@ -24,7 +24,7 @@ export function ProjectsPage() {
       <div className="panel">
         <div className="panel-toolbar">
           <h2>
-            {ru.projects.title} <span className="count">{projects.length}</span>
+            {ru.projects.title} <span className="count">{projects.length.toLocaleString("ru-RU")}</span>
           </h2>
           <div className="search-input">
             <Search size={16} />
@@ -48,7 +48,7 @@ export function ProjectsPage() {
               <thead>
                 <tr>
                   <th>{ru.common.name}</th>
-                  <th>{ru.common.language}</th>
+                  <th>{ru.common.documents}</th>
                   <th>{ru.projects.created}</th>
                   <th>
                     <span className="sr-only">{ru.common.actions}</span>
@@ -73,7 +73,9 @@ export function ProjectsPage() {
                       </Link>
                     </td>
                     <td>
-                      <Badge>{ru.languages[project.language]}</Badge>
+                      <Badge>
+                        {project.document_count.toLocaleString("ru-RU")}
+                      </Badge>
                     </td>
                     <td className="tabular-nums muted">
                       {new Date(project.created_at).toLocaleDateString(
