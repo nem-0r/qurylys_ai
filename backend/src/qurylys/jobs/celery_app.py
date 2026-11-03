@@ -15,4 +15,8 @@ celery_app.conf.update(
     task_serializer="json",
     accept_content=["json"],
     broker_connection_retry_on_startup=True,
+    # Prefork children are not initialised correctly on macOS (fast_trace_task `_loc` empty →
+    # "expected 3, got 0"). One solo process also fits the 8 GB dev envelope; scale out by
+    # running more worker processes, not prefork children. Override with `--pool` if needed.
+    worker_pool="solo",
 )

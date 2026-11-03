@@ -5,8 +5,11 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# backend/ directory: relative paths in settings resolve here, never against the process cwd.
+BACKEND_DIR = Path(__file__).resolve().parents[3]
 
 
 class ModelPrice(BaseModel):
@@ -26,6 +29,11 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:3000"]
 
     storage_root: Path = Path("../var/storage")
+
+    @field_validator("storage_root")
+    @classmethod
+    def _resolve_storage_root(cls, v: Path) -> Path:
+        return v if v.is_absolute() else (BACKEND_DIR / v).resolve()
     max_upload_bytes: int = Field(default=25 * 1024 * 1024, gt=0)
 
     # External model providers are opt-in. Keys are never logged.
