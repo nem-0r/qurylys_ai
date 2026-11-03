@@ -20,7 +20,7 @@ from collections.abc import Callable
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
-NORMALIZATION_VERSION = "1.0.0"
+NORMALIZATION_VERSION = "1.1.0"  # 1.1.0: idempotent party canonical form, structured party input
 
 # --- rule tables (hashed) -----------------------------------------------------------------
 
@@ -360,7 +360,16 @@ def split_party(raw: str) -> tuple[str, str]:
     return code, core
 
 
+_CANONICAL_PARTY = re.compile(r"^([A-Z]*)\|(.*)$", re.DOTALL)
+
+
 def norm_party(raw: str) -> str:
+    """Canonical ``CODE|core``. Idempotent: an already-canonical value is returned unchanged
+    (only the core is re-folded), so gold stored in canonical form still matches."""
+    m = _CANONICAL_PARTY.match(raw.strip())
+    if m:
+        core = re.sub(r"\s+", " ", fold_text(m.group(2)).strip(_PUNCT_EDGES))
+        return f"{m.group(1)}|{core}" if (m.group(1) or core) else ""
     code, core = split_party(raw)
     return f"{code}|{core}" if (code or core) else ""
 
@@ -420,5 +429,8 @@ def normalize(field: str, raw: object) -> str | None:
             return _format_decimal(Decimal(str(raw)))
         except InvalidOperation:
             return None
+    if kind == "party" and isinstance(raw, dict):
+        # Structured party output {"legal_form": ..., "name": ...} → "<form> <name>" surface.
+        text = " ".join(str(raw.get(k) or "") for k in ("legal_form", "name")).strip()
     out = _NORMALIZERS[kind](text)
     return out or None
