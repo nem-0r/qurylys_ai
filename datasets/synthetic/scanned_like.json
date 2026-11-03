@@ -18,5 +18,24 @@
     "total_amount": null,
     "currency": null,
     "completion_deadline": null
+  },
+  "note": "'expected' is the no-OCR result (nothing extractable from a text layer). 'expected_ocr' is what the OCR stage must recover (same content as contract_ru.pdf).",
+  "expected_ocr": {
+    "contract_number": "15/СМР-2025",
+    "contract_date": "2025-03-15",
+    "customer": {
+      "legal_form": "ТОО",
+      "name": "Демо Строй"
+    },
+    "contractor": {
+      "legal_form": "АО",
+      "name": "Тест Монтаж"
+    },
+    "total_amount": "1250000.00",
+    "currency": "KZT",
+    "completion_deadline": {
+      "kind": "date",
+      "date": "2025-12-31"
+    }
   }
 }

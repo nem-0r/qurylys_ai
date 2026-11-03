@@ -133,10 +133,10 @@ def test_corrupt_pdf_is_rejected_at_upload(client: TestClient, project_id: str) 
     assert r.json()["code"] == "E_CORRUPT_PDF"
 
 
-def test_scanned_page_yields_not_found_never_invented_values(
+def test_scanned_page_goes_through_ocr_or_reports_it_unavailable(
     client: TestClient, project_id: str
 ) -> None:
-    doc_id, _, outcome = process(client, project_id, "scanned_like")
+    doc_id, golden, outcome = process(client, project_id, "scanned_like")
     assert outcome in {"completed", "partial"}
     jobs = client.get(f"/api/v1/documents/{doc_id}/jobs").json()
     assert jobs[0]["status"] in {"COMPLETED", "PARTIALLY_COMPLETED"}
@@ -146,10 +146,20 @@ def test_scanned_page_yields_not_found_never_invented_values(
 
     fields = fields_by_name(client, doc_id)
     assert set(fields) == EXPECTED_FIELDS
-    for f in fields.values():
-        assert f["raw_value"] is None and f["normalized_value"] is None
-        assert f["current_value"] is None and f["evidence"] == []
-        assert f["evidence_status"] == "not_applicable"
+    if jobs[0]["status"] == "PARTIALLY_COMPLETED":
+        # OCR unavailable (no tesseract/tessdata): values must never be invented
+        for f in fields.values():
+            assert f["raw_value"] is None and f["normalized_value"] is None
+            assert f["current_value"] is None and f["evidence"] == []
+            assert f["evidence_status"] == "not_applicable"
+        return
+    # OCR ran: values must equal the golden OCR expectation, tagged as OCR evidence
+    for name, want in golden["expected_ocr"].items():
+        got = fields[name]["normalized_value"]
+        assert (json.loads(got) if isinstance(want, dict) else got) == want, name
+        assert fields[name]["method"] == "ocr" and fields[name]["rule_id"]
+        (ev,) = fields[name]["evidence"]
+        assert ev["source"] == "ocr"
 
 
 def test_reprocess_end_to_end_keeps_old_run(client: TestClient, project_id: str) -> None:

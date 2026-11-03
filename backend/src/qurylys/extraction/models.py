@@ -25,7 +25,7 @@ class Evidence(BaseModel):
     text_span: str
     char_start: int = Field(ge=0, description="Offset in the page text built by PageText")
     char_end: int = Field(ge=0)
-    source: Literal["text_layer"] = "text_layer"
+    source: Literal["text_layer", "ocr"] = "text_layer"
 
 
 class ExtractedField(BaseModel):
@@ -37,7 +37,7 @@ class ExtractedField(BaseModel):
     raw_value: str | None = None
     # Strings, ISO dates, Decimal-as-string, or small JSON objects (party, deadline).
     normalized_value: str | dict[str, Any] | None = None
-    method: Literal["rule"] = "rule"
+    method: Literal["rule", "ocr"] = "rule"
     rule_id: str | None = None
     evidence: Evidence | None = None
     reason: str | None = Field(

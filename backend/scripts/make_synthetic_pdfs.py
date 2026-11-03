@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pymupdf
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -195,6 +196,87 @@ def verify_roundtrip(path: Path, lines: list[Line]) -> None:
             raise SystemExit(f"glyph roundtrip failed in {path.name}: {want!r}")
 
 
+# --------------------------------------------------------------------------- scanned fixtures
+
+SCAN_DPI = 300
+DEGRADED_DPI = 200
+DEGRADED_SKEW_DEG = 1.5
+DEGRADED_NOISE_SIGMA = 18.0
+DEGRADED_JPEG_QUALITY = 60
+DEGRADED_SEED = 20250315
+
+
+def reference_text(lines: list[Line]) -> str:
+    """Ground-truth text of a rendered page: one line per source line, spaces collapsed."""
+    out = [" ".join(t.replace(NBSP, " ").split()) for t, _ in lines]
+    return "\n".join(t for t in out if t)
+
+
+def render_gray(lines: list[Line], font: Path, dpi: int) -> np.ndarray:
+    doc = text_pdf(lines, font)
+    pix = doc[0].get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY, alpha=False)
+    arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width).copy()
+    doc.close()
+    return arr
+
+
+def degrade(gray: np.ndarray) -> np.ndarray:
+    """Deterministic scan-like damage: 3x3 box blur, 1.5 deg skew, grey paper, Gaussian noise."""
+    from qurylys.document_processing.ocr.preprocess import rotate
+
+    f = gray.astype(np.float32)
+    padded = np.pad(f, 1, mode="edge")
+    blurred = sum(
+        padded[dy : dy + f.shape[0], dx : dx + f.shape[1]] for dy in range(3) for dx in range(3)
+    ) / np.float32(9)
+    rotated, _ = rotate(np.clip(blurred, 0, 255).astype(np.uint8), DEGRADED_SKEW_DEG)
+    rng = np.random.default_rng(DEGRADED_SEED)
+    paper = 0.92 * rotated.astype(np.float32) + 8.0  # slightly grey paper, lower contrast
+    noisy = paper + rng.normal(0.0, DEGRADED_NOISE_SIGMA, size=paper.shape).astype(np.float32)
+    return np.clip(noisy, 0, 255).astype(np.uint8)
+
+
+def image_only_pdf(gray: np.ndarray, *, jpeg_quality: int | None = None) -> pymupdf.Document:
+    h, w = gray.shape
+    pix = pymupdf.Pixmap(pymupdf.csGRAY, w, h, gray.tobytes(), False)
+    stream = pix.tobytes("jpeg", jpg_quality=jpeg_quality) if jpeg_quality else pix.tobytes("png")
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_image(page.rect, stream=stream)
+    return doc
+
+
+def make_scans(out: Path, font: Path) -> None:
+    base_page = {"width": 595.0, "height": 842.0, "rotation": 0}
+    sources = (
+        ("ru", "ru", RU_LINES, RU_EXPECTED),
+        ("kk", "kk", KK_LINES, KK_EXPECTED),
+        ("mixed", "mixed", MIXED_LINES, MIXED_EXPECTED),
+    )
+    for suffix, lang, lines, expected in sources:
+        p = out / f"scan_{suffix}.pdf"
+        write_pdf(image_only_pdf(render_gray(lines, font, SCAN_DPI)), p)
+        sidecar(p, {
+            "file": p.name, "language": lang, "pages": [base_page],
+            "probable_scanned": True, "has_text_layer": False,
+            "scan": {"source": f"contract_{suffix}.pdf", "dpi": SCAN_DPI, "degraded": False},
+            "reference_text": reference_text(lines), "expected": expected,
+        })  # fmt: skip
+    p = out / "scan_kk_degraded.pdf"
+    gray = degrade(render_gray(KK_LINES, font, DEGRADED_DPI))
+    write_pdf(image_only_pdf(gray, jpeg_quality=DEGRADED_JPEG_QUALITY), p)
+    sidecar(p, {
+        "file": p.name, "language": "kk", "pages": [base_page],
+        "probable_scanned": True, "has_text_layer": False,
+        "scan": {
+            "source": "contract_kk.pdf", "dpi": DEGRADED_DPI, "degraded": True,
+            "skew_deg": DEGRADED_SKEW_DEG, "noise_sigma": DEGRADED_NOISE_SIGMA,
+            "jpeg_quality": DEGRADED_JPEG_QUALITY, "seed": DEGRADED_SEED,
+        },
+        "reference_text": reference_text(KK_LINES), "expected": KK_EXPECTED,
+    })  # fmt: skip
+
+
 # --------------------------------------------------------------------------- main
 
 
@@ -252,7 +334,10 @@ def main() -> None:
             "pages": [base_page],
             "probable_scanned": True,
             "has_text_layer": False,
+            "note": "'expected' is the no-OCR result (nothing extractable from a text layer). "
+            "'expected_ocr' is what the OCR stage must recover (same content as contract_ru.pdf).",
             "expected": NOT_FOUND,
+            "expected_ocr": RU_EXPECTED,
         },
     )
 
@@ -286,6 +371,7 @@ def main() -> None:
         },
     )
 
+    make_scans(out, font)
     print(f"wrote synthetic PDFs to {out}")
 
 

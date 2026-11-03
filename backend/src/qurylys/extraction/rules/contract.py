@@ -139,9 +139,7 @@ def _evidence(hit: _Hit) -> Evidence | None:
     )
 
 
-def _field(
-    name: str, vtype: str, hit: _Hit | None, reason: str | None = None
-) -> ExtractedField:
+def _field(name: str, vtype: str, hit: _Hit | None, reason: str | None = None) -> ExtractedField:
     if hit is None:
         return ExtractedField.not_found(name, vtype, reason)
     return ExtractedField(
@@ -175,9 +173,7 @@ def _find_number(page: PageText) -> _Hit | None:
     return _Hit(page, start, start + len(num), num, "contract_number.v1", num, anchor=m.start())
 
 
-_NOT_CONCLUSION_PREP = re.compile(
-    r"(?<!\w)(?:до|по|с|не\s+позднее|не\s+позже)\s*[«\"“]?$", FLAGS
-)
+_NOT_CONCLUSION_PREP = re.compile(r"(?<!\w)(?:до|по|с|не\s+позднее|не\s+позже)\s*[«\"“]?$", FLAGS)
 _CONCLUSION_CTX = re.compile(
     r"(?:(?<!\w)г\.\s*[\w\-]+|(?<!\w)қ\.\s*[\w\-]+|(?<!\w)от|(?<!\w)заключ\w+|(?<!\w)подписан\w*"
     r"|дата\s+(?:заключения|подписания|договора)|жасалған|жасалды|жасасқан)[\s,:\-–—]*$",
@@ -254,9 +250,7 @@ def _currency_after(page: PageText, pos: int) -> _Hit | None:
     return _Hit(page, cm.start("cur"), cm.end("cur"), cm.group("cur"), "currency.v1", code)
 
 
-def _scan_amount(
-    page: PageText, label_end: int
-) -> tuple[_Hit | None, _Hit | None, str | None]:
+def _scan_amount(page: PageText, label_end: int) -> tuple[_Hit | None, _Hit | None, str | None]:
     """First acceptable amount after a label: (amount, currency, rejection_reason)."""
     text = page.text
     end = _clause_end(text, label_end, 140)
@@ -287,8 +281,10 @@ def _scan_amount(
             return None, None, "malformed_number"
         if _PERCENT_TAIL.match(text, tm.end()):
             return None, None, "percentage_not_amount"
-        if start > label_end and text[start - 1] in "-−–" and (
-            start - 1 == label_end or not text[start - 2].isalnum()
+        if (
+            start > label_end
+            and text[start - 1] in "-−–"
+            and (start - 1 == label_end or not text[start - 2].isalnum())
         ):
             return None, None, "negative_amount"
         value = parse_amount(tm.group(0))
@@ -363,9 +359,7 @@ def _find_party(page: PageText, role_pattern: str) -> _Hit | None:
 # ----------------------------------------------------------------------------- deadline
 
 
-def _pick_deadline_date(
-    window: str, dates: list[re.Match[str]]
-) -> re.Match[str] | None:
+def _pick_deadline_date(window: str, dates: list[re.Match[str]]) -> re.Match[str] | None:
     """In a period 'с X до Y' the deadline is Y; a lone start date is not a deadline."""
     ends: list[re.Match[str]] = []
     others: list[re.Match[str]] = []
@@ -469,7 +463,9 @@ def extract_contract_fields(pages: Sequence[PageText]) -> list[ExtractedField]:
             currency_hit,
             amount_reason
             if amount_hit is None
-            else None if currency_hit else "no_currency_after_amount",
+            else None
+            if currency_hit
+            else "no_currency_after_amount",
         ),
         _field("completion_deadline", "deadline", deadline),
     ]

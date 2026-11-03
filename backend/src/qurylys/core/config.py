@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     @classmethod
     def _resolve_storage_root(cls, v: Path) -> Path:
         return v if v.is_absolute() else (BACKEND_DIR / v).resolve()
+
     max_upload_bytes: int = Field(default=25 * 1024 * 1024, gt=0)
 
     # External model providers are opt-in. Keys are never logged.

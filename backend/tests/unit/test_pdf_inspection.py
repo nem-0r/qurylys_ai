@@ -186,7 +186,7 @@ def test_pipeline_ok_has_timings_and_serializes() -> None:
 
 
 def test_pipeline_scanned_flags_ocr_candidate() -> None:
-    r = run(SYN / "scanned_like.pdf")
+    r = run(SYN / "scanned_like.pdf", enable_ocr=False)
     assert r.ocr_candidate_pages == [1]
     assert all(f.status.value == "not_found" for f in r.fields)
 

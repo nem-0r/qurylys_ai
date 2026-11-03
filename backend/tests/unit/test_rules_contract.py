@@ -86,7 +86,7 @@ def test_rotated_evidence_bbox_is_in_displayed_space() -> None:
 
 
 def test_scanned_like_yields_explicit_not_found() -> None:
-    r = run(SYN / "scanned_like.pdf")
+    r = run(SYN / "scanned_like.pdf", enable_ocr=False)
     assert [f.field_name for f in r.fields] == FIELDS
     for f in r.fields:
         assert f.status is FieldStatus.NOT_FOUND

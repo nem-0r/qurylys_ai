@@ -8,13 +8,18 @@ collected and partial results are preserved (docs/SYSTEM_ARCHITECTURE.md partial
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from enum import StrEnum
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
 from qurylys.document_processing import pdf
-from qurylys.extraction.models import ExtractedField
+from qurylys.document_processing.ocr.base import OcrEngine, OcrError, OcrUnavailableError
+from qurylys.document_processing.ocr.convert import ocr_page_to_blocks
+from qurylys.document_processing.ocr.preprocess import preprocess
+from qurylys.document_processing.ocr.tesseract import TesseractCli
+from qurylys.extraction.models import Evidence, ExtractedField
 from qurylys.extraction.rules.contract import extract_contract_fields
 from qurylys.extraction.rules.text import PageText
 
@@ -22,6 +27,8 @@ DEFAULT_MAX_PAGES = 500
 # Wall-clock budget for the whole document, checked between pages (finding #1). Future
 # hardening: run in an isolated process with hard CPU/memory limits.
 MAX_SECONDS_PER_DOC = 120.0
+DEFAULT_OCR_DPI = 300
+DEFAULT_OCR_LANGS: tuple[str, ...] = ("kk", "ru", "en")
 
 
 class PipelineStatus(StrEnum):
@@ -54,14 +61,127 @@ class PipelineResult(BaseModel):
     ocr_candidate_pages: list[int] = Field(
         default_factory=list, description="Pages that look scanned (need OCR, W3)"
     )
+    ocr_pages: list[int] = Field(
+        default_factory=list, description="Pages whose text came from OCR (blocks replaced)"
+    )
+    ocr_engine: str | None = None
+    ocr_page_ms: dict[int, float] = Field(default_factory=dict)
+    ocr_mean_confidence: dict[int, float] = Field(
+        default_factory=dict,
+        description="Per OCR page mean word confidence, engine-native and UNCALIBRATED",
+    )
 
 
 def _ms(t0: float) -> float:
     return round((time.perf_counter() - t0) * 1000, 3)
 
 
-def run(pdf_path: str | Path, max_pages: int = DEFAULT_MAX_PAGES) -> PipelineResult:
-    """Run the pipeline. Never raises for document problems; they land in ``errors``."""
+def _run_ocr(
+    pdf_path: str | Path,
+    insp: pdf.PdfInspection,
+    result: PipelineResult,
+    page_texts: list[PageText],
+    *,
+    engine: OcrEngine,
+    langs: Sequence[str],
+    dpi: float,
+    deskew: bool,
+    binarize_image: bool,
+    force: bool,
+    deadline: float,
+) -> None:
+    """OCR stage: scanned / text-less pages -> blocks, replacing that page's entry in
+    ``result.pages`` and ``page_texts``. Page errors are recorded and the page keeps its
+    (empty) text-layer entry; ``OcrUnavailableError`` aborts the stage once."""
+    targets = [p for p in insp.pages if force or p.probable_scanned or not p.has_text_layer]
+    if not targets:
+        return
+    t0 = time.perf_counter()
+    result.ocr_engine = engine.name
+    try:
+        for info in targets:
+            if time.monotonic() > deadline:
+                result.errors.append(StageError(
+                    stage="ocr", page_no=info.page_no, error_type="limit_exceeded",
+                    message=f"time budget of {MAX_SECONDS_PER_DOC}s exhausted; "
+                            "remaining pages not OCRed"))  # fmt: skip
+                break
+            t_page = time.perf_counter()
+            try:
+                eff_dpi = pdf.clamp_dpi(dpi, info.width, info.height)
+                png = pdf.render_page(pdf_path, info.page_no, eff_dpi)
+                prep = preprocess(png, deskew=deskew, binarize_image=binarize_image)
+                ocr_page = engine.recognize(prep.png, list(langs))
+                blocks = ocr_page_to_blocks(ocr_page, info.page_no, eff_dpi, prep.deskew)
+            except OcrUnavailableError as exc:
+                result.errors.append(StageError(stage="ocr", page_no=info.page_no,
+                                                error_type="ocr_unavailable",
+                                                message=str(exc)))  # fmt: skip
+                break
+            except OcrError as exc:
+                result.errors.append(StageError(stage="ocr", page_no=info.page_no,
+                                                error_type=exc.error_type,
+                                                message=str(exc)))  # fmt: skip
+                continue
+            except Exception as exc:  # per-page isolation; recorded, not swallowed
+                result.errors.append(StageError(stage="ocr", page_no=info.page_no,
+                                                error_type=type(exc).__name__,
+                                                message=str(exc)))  # fmt: skip
+                continue
+            result.ocr_page_ms[info.page_no] = _ms(t_page)
+            confs = [w.confidence for w in ocr_page.words if w.confidence is not None]
+            if confs:
+                result.ocr_mean_confidence[info.page_no] = round(sum(confs) / len(confs), 2)
+            result.ocr_pages.append(info.page_no)
+            new_text = PageText.from_blocks(info.page_no, info.width, info.height, blocks)
+            replaced = False
+            for pb in result.pages:
+                if pb.page_no == info.page_no:
+                    pb.blocks = blocks
+                    replaced = True
+            if not replaced:
+                result.pages.append(PageBlocks(page_no=info.page_no, blocks=blocks))
+                result.pages.sort(key=lambda x: x.page_no)
+            for i, pt in enumerate(page_texts):
+                if pt.page_no == info.page_no:
+                    page_texts[i] = new_text
+                    break
+            else:
+                page_texts.append(new_text)
+                page_texts.sort(key=lambda x: x.page_no)
+    finally:
+        result.timings_ms["ocr"] = _ms(t0)
+
+
+def _mark_ocr_fields(fields: list[ExtractedField], ocr_pages: set[int]) -> list[ExtractedField]:
+    """Fields whose evidence lies on an OCR page get ``method='ocr'`` (rule_id is kept)."""
+    out: list[ExtractedField] = []
+    for f in fields:
+        ev: Evidence | None = f.evidence
+        if ev is not None and ev.page_no in ocr_pages:
+            f = f.model_copy(update={"method": "ocr", "evidence": ev.model_copy(
+                update={"source": "ocr"})})  # fmt: skip
+        out.append(f)
+    return out
+
+
+def run(
+    pdf_path: str | Path,
+    max_pages: int = DEFAULT_MAX_PAGES,
+    *,
+    enable_ocr: bool = True,
+    ocr_engine: OcrEngine | None = None,
+    ocr_langs: Sequence[str] = DEFAULT_OCR_LANGS,
+    ocr_dpi: float = DEFAULT_OCR_DPI,
+    ocr_deskew: bool = True,
+    ocr_binarize: bool = False,
+    force_ocr: bool = False,
+) -> PipelineResult:
+    """Run the pipeline. Never raises for document problems; they land in ``errors``.
+
+    OCR (stage ``ocr``) runs only for pages that are probably scanned or have no text layer
+    (or all pages with ``force_ocr``). Missing tesseract -> stage error ``ocr_unavailable``,
+    everything else is kept."""
     result = PipelineResult(status=PipelineStatus.FAILED)
 
     started = time.monotonic()
@@ -141,9 +261,16 @@ def run(pdf_path: str | Path, max_pages: int = DEFAULT_MAX_PAGES) -> PipelineRes
                                         message=str(exc)))  # fmt: skip
     result.timings_ms["text_extraction"] = _ms(t0)
 
+    if enable_ocr:
+        _run_ocr(
+            pdf_path, insp, result, page_texts,
+            engine=ocr_engine or TesseractCli(), langs=ocr_langs, dpi=ocr_dpi,
+            deskew=ocr_deskew, binarize_image=ocr_binarize, force=force_ocr, deadline=deadline,
+        )  # fmt: skip
+
     t0 = time.perf_counter()
     try:
-        result.fields = extract_contract_fields(page_texts)
+        result.fields = _mark_ocr_fields(extract_contract_fields(page_texts), set(result.ocr_pages))
     except Exception as exc:
         result.errors.append(StageError(stage="rules", error_type=type(exc).__name__,
                                         message=str(exc)))  # fmt: skip

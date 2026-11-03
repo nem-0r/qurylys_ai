@@ -23,6 +23,7 @@ PIPELINE_VERSION = "pymupdf-rules-1"
 STAGE_MAP: dict[str, str] = {
     "inspect": "inspect",
     "text_extraction": "text",
+    "ocr": "ocr",
     "rules": "extract",
 }
 
@@ -133,7 +134,7 @@ def adapt(result: pipeline.PipelineResult) -> PipelineOutput:
         pages=pages,
         fields=tuple(_adapt_field(f) for f in result.fields),
         pipeline_version=PIPELINE_VERSION,
-        methods=("rule",),
+        methods=("rule", "ocr") if result.ocr_pages else ("rule",),
         stage_timings=timings,
         stage_errors={stage: "; ".join(msgs) for stage, msgs in stage_errors.items()},
     )
