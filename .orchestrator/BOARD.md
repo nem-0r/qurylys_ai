@@ -16,7 +16,7 @@ Every task is done only when its acceptance check was RUN and passed (record evi
 | W1-09 | Rule-based contract field extraction (RU/KZ regex: number, date, amount, parties, deadline) + evidence | opus:main design / sonnet impl | done | golden synthetic fixtures RU+KZ |
 | W1-10 | Synthetic contract PDFs generator (RU, KZ, mixed, rotated) | haiku:docs-writer→sonnet | done | fixtures in datasets/synthetic |
 | W1-11 | Fields/pages/file endpoints + review (append-only) | sonnet:backend-engineer | done | API tests |
-| W1-12 | Wire frontend Document Analyzer to real API, highlight evidence | codex | doing | E2E: upload → see highlight |
+| W1-12 | Wire frontend Document Analyzer to real API, highlight evidence | codex | done | E2E: upload → see highlight |
 | W1-13 | Independent review of W1 | codex review + sonnet:code-reviewer | todo | blocking findings fixed |
 | W1-14 | Owner explanation + exercise (Russian) | opus:main | todo | delivered |
 
@@ -38,3 +38,7 @@ LangChain tools + tool-calling eval; LangGraph review with interrupt/checkpoint;
 - 2026-11-03 iter5: backend core verified (177 unit + 26 integ) and committed. Next: wire real pipeline (adapter), /process /reprocess /cancel, zombie fencing, Content-Length guard.
 - 2026-11-03 iter6: pipeline wired (e5f52b6, 184u+49i). Codex PDF review 21 findings → fix agent running. Research protocol + ANALYSIS_PLAN committed. inference contracts committed. Dispatched W2: inference adapters+BudgetGuard, evaluation (scoring/bootstrap), research DB+freeze+runner; Codex W1-12 (frontend↔real API) via codex_run.sh.
 - OWNER DECISIONS pending before freeze: D6 reviewers, D11 temp 0, D12 contrasts, D13 Holm, D14 MIXED rule, D17 annotators/κ, D18 BoQ description, D26 pre-registration email.
+- 2026-11-03 iter7: inference (009a2a8) and 21 PDF/rules fixes committed (265u+49i). RAG agent dispatched.
+- 2026-11-03 iter8: evaluation (6b453f6), celery solo + storage_root bugs found by real-worker E2E (60bb439), W1-12 web↔API committed and browser-verified. Codex on UX fixes (structured values). W1 vertical slice DONE except W1-13 review + W1-14 lesson.
+- 2026-11-03 iter9: research module (3625703) and RAG (retrieval commit) verified+committed. KK retrieval weaker (MRR 0.50) → hybrid BM25 candidate. Norms license: OWNER decision before public release.
+- 2026-11-03 iter10 (after limit reset 23:50): OCR (bfac08d) + web UX (bdf6ed6) committed; research-integration agent resumed; dispatched BoQ+validation (owns migrations), LangChain assistant, Codex Research Lab UI.
