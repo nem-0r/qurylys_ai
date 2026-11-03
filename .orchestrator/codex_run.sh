@@ -8,7 +8,9 @@ WAIT="${CODEX_RETRY_WAIT:-900}"; MAX_HOURS="${CODEX_MAX_HOURS:-12}"
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 LIMIT_RE='usage limit|rate limit|rate_limit|429|quota|Too Many Requests|try again (at|in)'
 deadline=$(( $(date +%s) + MAX_HOURS*3600 ))
-NET=(-c sandbox_workspace_write.network_access=true)
+# Quality settings: strongest configured model at high reasoning effort (override via env).
+CODEX_MODEL="${CODEX_MODEL:-gpt-6.1-sol}"; CODEX_EFFORT="${CODEX_EFFORT:-high}"
+NET=(-c sandbox_workspace_write.network_access=true -m "$CODEX_MODEL" -c model_reasoning_effort="$CODEX_EFFORT")
 
 : > "$LOG"; echo "[$(date '+%F %T')] start $TASK_FILE" >> "$LOG"
 codex exec -C "$REPO" -s "$SANDBOX" "${NET[@]}" --skip-git-repo-check - < "$TASK_FILE" >> "$LOG" 2>&1
