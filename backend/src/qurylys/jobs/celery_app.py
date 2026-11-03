@@ -4,7 +4,11 @@ from celery import Celery
 
 from qurylys.core.config import get_settings
 
-celery_app = Celery("qurylys", broker=get_settings().redis_url, include=["qurylys.jobs.tasks"])
+celery_app = Celery(
+    "qurylys",
+    broker=get_settings().redis_url,
+    include=["qurylys.jobs.tasks", "qurylys.research.tasks"],
+)
 celery_app.conf.update(
     task_acks_late=True,
     task_reject_on_worker_lost=True,

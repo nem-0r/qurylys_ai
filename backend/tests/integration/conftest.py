@@ -1,5 +1,6 @@
 """Integration fixtures: a throwaway Postgres database migrated with Alembic."""
 
+import os
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
@@ -20,7 +21,8 @@ from qurylys.db.session import get_db
 from qurylys.storage import LocalStorage
 
 BACKEND = Path(__file__).resolve().parents[2]
-TEST_DB = "qurylys_test"
+# Override per agent/CI job to avoid concurrent runs dropping each other's database.
+TEST_DB = os.environ.get("QURYLYS_TEST_DB", "qurylys_test")
 
 
 @pytest.fixture(scope="session")

@@ -354,3 +354,6 @@ class FieldReview(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.clock_timestamp()
     )
+
+
+from qurylys.db import research_models  # noqa: E402, F401  (register research tables)
