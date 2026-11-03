@@ -106,7 +106,7 @@
      "annotator": "annotator-a",
      "role": "A",
      "raw_value": "Тест-Заказчик 0",
-     "canonical_value": "Тест-Заказчик 0",
+     "canonical_value": "|тест-заказчик 0",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -116,7 +116,7 @@
      "annotator": "annotator-b",
      "role": "B",
      "raw_value": "Тест-Заказчик 0",
-     "canonical_value": "Тест-Заказчик 0",
+     "canonical_value": "|тест-заказчик 0",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -126,7 +126,7 @@
      "annotator": "annotator-a",
      "role": "A",
      "raw_value": "Тест-Подрядчик 0",
-     "canonical_value": "Тест-Подрядчик 0",
+     "canonical_value": "|тест-подрядчик 0",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -136,7 +136,7 @@
      "annotator": "annotator-b",
      "role": "B",
      "raw_value": "Тест-Подрядчик 0",
-     "canonical_value": "Тест-Подрядчик 0",
+     "canonical_value": "|тест-подрядчик 0",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -305,7 +305,7 @@
      "annotator": "annotator-a",
      "role": "A",
      "raw_value": "Тест-Заказчик 1",
-     "canonical_value": "Тест-Заказчик 1",
+     "canonical_value": "|тест-заказчик 1",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -315,7 +315,7 @@
      "annotator": "annotator-b",
      "role": "B",
      "raw_value": "Тест-Заказчик 1",
-     "canonical_value": "Тест-Заказчик 1",
+     "canonical_value": "|тест-заказчик 1",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -325,7 +325,7 @@
      "annotator": "annotator-a",
      "role": "A",
      "raw_value": "Тест-Подрядчик 1",
-     "canonical_value": "Тест-Подрядчик 1",
+     "canonical_value": "|тест-подрядчик 1",
      "flag": "value",
      "guideline_version": "syn-1"
     },
@@ -335,7 +335,7 @@
      "annotator": "annotator-b",
      "role": "B",
      "raw_value": "Тест-Подрядчик 1",
-     "canonical_value": "Тест-Подрядчик 1",
+     "canonical_value": "|тест-подрядчик 1",
      "flag": "value",
      "guideline_version": "syn-1"
     },

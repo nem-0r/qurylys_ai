@@ -57,6 +57,9 @@ def _labels(doc_type: str, i: int, disagree: bool) -> list[dict[str, object]]:
     out: list[dict[str, object]] = []
 
     def add(field: str, value: str, line_key: str = "") -> None:
+        # Party gold is stored in the frozen normaliser's canonical form "<legal form>|<core>"
+        # (no legal form in the synthetic texts); the scorer compares it verbatim (RD 8).
+        canonical = f"|{value.casefold()}" if field in ("customer", "contractor") else value
         for role, who in (("A", "annotator-a"), ("B", "annotator-b")):
             val = value
             if disagree and i == 0 and field == "contract_number" and role == "B":
@@ -68,7 +71,7 @@ def _labels(doc_type: str, i: int, disagree: bool) -> list[dict[str, object]]:
                     "annotator": who,
                     "role": role,
                     "raw_value": val,
-                    "canonical_value": val,
+                    "canonical_value": canonical if val == value else val,
                     "flag": "value",
                     "guideline_version": "syn-1",
                 }
