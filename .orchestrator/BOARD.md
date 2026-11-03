@@ -42,3 +42,4 @@ LangChain tools + tool-calling eval; LangGraph review with interrupt/checkpoint;
 - 2026-11-03 iter8: evaluation (6b453f6), celery solo + storage_root bugs found by real-worker E2E (60bb439), W1-12 web↔API committed and browser-verified. Codex on UX fixes (structured values). W1 vertical slice DONE except W1-13 review + W1-14 lesson.
 - 2026-11-03 iter9: research module (3625703) and RAG (retrieval commit) verified+committed. KK retrieval weaker (MRR 0.50) → hybrid BM25 candidate. Norms license: OWNER decision before public release.
 - 2026-11-03 iter10 (after limit reset 23:50): OCR (bfac08d) + web UX (bdf6ed6) committed; research-integration agent resumed; dispatched BoQ+validation (owns migrations), LangChain assistant, Codex Research Lab UI.
+- iter11: research integration+CLI committed; fixed normalize idempotence bug (v1.1.0). Codex running: Research Lab UI + research review + security review (high effort).
