@@ -13,10 +13,10 @@ Every task is done only when its acceptance check was RUN and passed (record evi
 | W1-06 | Projects + documents API (upload multipart, size/type validation, dedupe → 409/200, 202 + job) | sonnet:backend-engineer | done | API tests; problem+json errors |
 | W1-07 | Celery app + process_document task + job state machine + idempotency | sonnet:backend-engineer | done | duplicate-delivery test; illegal transition test |
 | W1-08 | PyMuPDF inspection + text blocks + bbox (rotation-normalized, top-left points) | sonnet:ai-inference-engineer | done | tests: rotated page, empty PDF, corrupt PDF, scanned detection |
-| W1-09 | Rule-based contract field extraction (RU/KZ regex: number, date, amount, parties, deadline) + evidence | opus:main design / sonnet impl | doing | golden synthetic fixtures RU+KZ |
+| W1-09 | Rule-based contract field extraction (RU/KZ regex: number, date, amount, parties, deadline) + evidence | opus:main design / sonnet impl | done | golden synthetic fixtures RU+KZ |
 | W1-10 | Synthetic contract PDFs generator (RU, KZ, mixed, rotated) | haiku:docs-writer→sonnet | done | fixtures in datasets/synthetic |
 | W1-11 | Fields/pages/file endpoints + review (append-only) | sonnet:backend-engineer | done | API tests |
-| W1-12 | Wire frontend Document Analyzer to real API, highlight evidence | codex | todo | E2E: upload → see highlight |
+| W1-12 | Wire frontend Document Analyzer to real API, highlight evidence | codex | doing | E2E: upload → see highlight |
 | W1-13 | Independent review of W1 | codex review + sonnet:code-reviewer | todo | blocking findings fixed |
 | W1-14 | Owner explanation + exercise (Russian) | opus:main | todo | delivered |
 
@@ -36,3 +36,5 @@ LangChain tools + tool-calling eval; LangGraph review with interrupt/checkpoint;
 - 2026-11-03 iter3: W1-08/W1-10 + rules verified (114 passed, ruff/mypy clean) and committed.
 - 2026-11-03 iter4: W1-01 web verified (lint/typecheck/build ok, vitest 34/34, screenshots ok) and committed. Follow-up: RU number format (comma decimal), decimal-string money in mocks.
 - 2026-11-03 iter5: backend core verified (177 unit + 26 integ) and committed. Next: wire real pipeline (adapter), /process /reprocess /cancel, zombie fencing, Content-Length guard.
+- 2026-11-03 iter6: pipeline wired (e5f52b6, 184u+49i). Codex PDF review 21 findings → fix agent running. Research protocol + ANALYSIS_PLAN committed. inference contracts committed. Dispatched W2: inference adapters+BudgetGuard, evaluation (scoring/bootstrap), research DB+freeze+runner; Codex W1-12 (frontend↔real API) via codex_run.sh.
+- OWNER DECISIONS pending before freeze: D6 reviewers, D11 temp 0, D12 contrasts, D13 Holm, D14 MIXED rule, D17 annotators/κ, D18 BoQ description, D26 pre-registration email.
