@@ -33,14 +33,21 @@ erDiagram
 
   research_dataset ||--o{ research_sample : contains
   research_sample ||--o{ sample_variant : "6 conditions"
-  sample_variant ||--o{ gold_annotation : labeled
-  research_dataset ||--o{ glossary_term : uses
-  experiment_config ||--o{ experiment_run : executes
+  research_sample ||--o{ gold_line : "BoQ gold lines"
+  research_sample ||--o{ gold_label : "labeled (append-only)"
+  gold_label }o--|| gold_annotation : "resolved into"
+  research_sample ||--o{ gold_annotation : "resolved gold"
+  glossary ||--o{ glossary_term : contains
+  experiment_config ||--o{ experiment_config : "derived_from"
+  experiment_config ||--o{ experiment_run : "runs (pilot|final)"
   research_dataset ||--o{ experiment_run : "evaluated in"
   experiment_run ||--o{ model_call : schedules
   sample_variant ||--o{ model_call : input
+  model_call ||--o{ llm_call_ledger : "attempts"
   model_call ||--o{ field_score : "scored as"
+  model_call ||--o{ boq_line_match : "line matching"
   gold_annotation ||--o{ field_score : reference
+  experiment_run ||--o{ analysis_run : analysed
 ```
 
 ## Product tables
@@ -82,32 +89,49 @@ Later: `document_chunk` (W3; id = Qdrant point id, page, bbox, text_sha256, inde
 
 ## Research tables — W2
 
+Protocol: [RESEARCH_DESIGN.md](RESEARCH_DESIGN.md), [ANALYSIS_PLAN.md](ANALYSIS_PLAN.md). Rules for this section: research rows are never deleted by the application; rows marked *append-only* are insert-only (DB trigger rejects UPDATE/DELETE); rows marked *immutable after freeze* reject UPDATE once the referenced dataset/config is frozen. Path A and Path B rows are separated by `experiment_config.path` and are never aggregated together (ADR-003).
+
 ### research_dataset
-Columns: `name`, `version int`, `kind check in (pilot, final, synthetic)`, `frozen_at`, `content_hash char(64)`. Unique `(name, version)`. Frozen datasets reject child inserts.
+Columns: `name`, `version int`, `kind check in (pilot, final, synthetic)`, `hosted_use_permitted bool not null default false` (R25: may this dataset's text be sent to a hosted API), `frozen_at`, `content_hash char(64)` (manifest hash). Unique `(name, version)`. Frozen datasets reject child inserts/updates. Pilot and final are **separate datasets** (R24).
 
 ### research_sample
-One base excerpt (30 final + 5 pilot). FK `dataset_id`. Columns: `source_doc_ref` (manifest id), `doc_type check in (contract, boq)`, `provenance_url`, `obtained_at date`, `license_note`, `anonymization_status`. Unique `(dataset_id, source_doc_ref)`.
+One base excerpt (30 final + 5 pilot). FK `dataset_id`. Provenance columns (R24): `origin check in (public, permission_granted, synthetic)`, `source_doc_ref` (manifest id), `source_doc_group text not null` (procurement/source document identity; one group may appear in only one dataset of kind pilot|final — checked at freeze), `provenance_url`, `source_file_sha256 char(64)`, `obtained_at date`, `license_note text not null`, `anonymized_by`, `anonymization_status check in (pending, done, not_needed)`, `text_verified_by`, `text_verified_at`. Design columns: `doc_type check in (contract, boq)`, `selection_rank int` (position in the deterministic candidate order), `status check in (candidate, provenance_ok, text_verified, labeled, adjudicated, locked, excluded)`, `excluded_reason`. Unique `(dataset_id, source_doc_ref)`; index `source_doc_group`.
 
 ### sample_variant
-One condition text. FK `sample_id`. Columns: `condition check in (RU_STANDARD, RU_VARIANT, KZ_STANDARD, KZ_VARIANT, MIXED_STANDARD, MIXED_VARIANT)`, `language`, `terminology check in (standard, variant)`, `text not null`, `text_sha256`, `construction_method check in (original, bilingual_original, glossary_substitution, translation)`, `substitution_log jsonb` (applied glossary term ids + offsets). Unique `(sample_id, condition)`.
+One condition text. FK `sample_id`. Columns: `condition check in (RU_STANDARD, RU_VARIANT, KZ_STANDARD, KZ_VARIANT, MIXED_STANDARD, MIXED_VARIANT)`, `language check in (ru, kk, mixed)`, `terminology check in (standard, variant)`, `text not null`, `text_sha256`, `construction_method check in (original, bilingual_original, human_translation, mt_postedited, glossary_substitution, mixed_rule)`, `substitution_log jsonb` (per span: glossary_term_id, lemma, surface, char offsets), `substitution_count int`, `segment_language_map jsonb` (MIXED only: segment index → ru|kk), `invariants_passed bool`, `verified_by`, `verified_at`. Unique `(sample_id, condition)`. Immutable after dataset freeze.
 
-### glossary_term
-Frozen standard↔variant pairs. FK `dataset_id`. Columns: `concept_key`, `language`, `standard_form`, `variant_form`, `source_note`. Unique `(dataset_id, concept_key, language, variant_form)`.
+### glossary / glossary_term
+`glossary`: `name`, `version`, `sha256`, `frozen_at`; unique `(name, version)`. `glossary_term`: FK `glossary_id`; `concept_key`, `language check in (ru, kk)`, `standard_form`, `variant_form` (exactly one per concept × language), `field_scope text[]`, `category check in (role_label, document_label, field_label, boq_header, unit)`, `attestation text not null`, `valid_a bool`, `valid_b bool` (annotator equivalence ratings), `status check in (candidate, accepted, rejected)`. Unique `(glossary_id, concept_key, language)`. `research_dataset.glossary_id` FK.
 
-### gold_annotation
-Reference value per field per variant. FK `sample_variant_id`. Columns: `field_name`, `expected_value`, `canonical_value`, `support_span`, `status check in (draft, reviewer_a, reviewer_b, disputed, resolved, approved)`, `reviewer_a`, `reviewer_b`, `value_a`, `value_b`, `resolution_note`, `resolved_by`, `approved_at`. Unique `(sample_variant_id, field_name)`. Only `approved` rows are scored; the system never fills reviewer fields itself.
+### gold_line — BoQ only
+Gold line identity used for matching (R3). FK `sample_id`. Columns: `line_key text` (e.g. `L01`), `row_order int`, `item_code_canonical text not null`. Unique `(sample_id, line_key)`, unique `(sample_id, row_order)`.
 
-### experiment_config
-Immutable once frozen. Columns: `name`, `path check in (A, B)`, `provider`, `model_id`, `model_version`, `params jsonb` (temperature, top_p, max_tokens, seed), `prompt_version`, `prompt_sha256`, `schema_sha256`, `normalization_sha256`, `scoring_sha256`, `glossary_sha256`, `software_versions jsonb`, `repetitions int default 3`, `frozen_at`. Unique `(name, prompt_version, model_id)`.
+### gold_label — append-only (R23)
+Every individual label by every person. FKs `sample_id`, `sample_variant_id null` (set only for condition-specific fields such as BoQ `description`), `supersedes_id null → gold_label`. Columns: `field_name`, `line_key text not null default ''` (`''` for contract fields), `annotator text not null`, `role check in (A, B, adjudicator)`, `raw_value text`, `canonical_value text`, `accepted_forms text[]` (party name cores as they appear in the condition texts), `flag check in (value, not_present, ambiguous)`, `rationale text` (required for adjudicator), `guideline_version`, `normalization_sha256`, `created_at`. Blind A/B is enforced by the API (an annotator cannot read the other role's labels for the item until both exist). The system never writes labels on a person's behalf.
 
-### experiment_run
-FKs `config_id`, `dataset_id`. Columns: `status check in (planned, pilot, in_progress, completed, failed, incomplete, cancelled)`, `is_pilot`, `randomization_seed bigint`, `planned_calls`, `completed_calls`, `failed_calls`, `cost_usd numeric(10,4)`, `started_at`, `finished_at`. Index `status`.
+### gold_annotation — resolved gold
+One reference unit per (sample, [variant], field, line). FKs `sample_id`, `sample_variant_id null`, `label_a_id`, `label_b_id`, `adjudication_label_id null` (all → gold_label). Columns: `field_name`, `line_key text not null default ''`, `canonical_value`, `accepted_forms text[]`, `not_present bool`, `status check in (pending, agreed, adjudicated, excluded)`, `excluded_reason`, `locked_at`. Unique index on `(sample_id, coalesce(sample_variant_id, '00000000-0000-0000-0000-000000000000'), field_name, line_key)`. Only `agreed`/`adjudicated` rows are scored; `excluded` (decided before freeze) removes the unit for all conditions. Immutable after `locked_at`.
 
-### model_call
-One planned/actual call; rows pre-created at schedule time so counts are exact. FKs `experiment_run_id`, `sample_variant_id`. Columns: `repetition_index smallint`, `order_position int`, `status check in (pending, ok, failed)`, `request_payload_sha256`, `raw_output jsonb`, `raw_text`, `parse_status check in (valid, invalid_json, schema_error, timeout, provider_error)`, `latency_ms`, `input_tokens`, `output_tokens`, `cost_usd numeric(10,6)`, `provider_request_id`, `started_at`, `finished_at`. **Unique `(experiment_run_id, sample_variant_id, repetition_index)`**; unique `(experiment_run_id, order_position)`.
+### experiment_config — immutable rows (R4, R25, R29)
+A config row is never edited once any run references it; changes create a new row with `derived_from_id`. Columns: `name`, `path check in (A, B)`, `derived_from_id null → experiment_config`, `status check in (draft, frozen, superseded)`, `provider`, `model_id` (exact snapshot), `model_version` / `model_digest` (Ollama digest, quantisation), `is_hosted bool`, `hosted_opt_in bool not null default false`, `params jsonb` (temperature, top_p, max_tokens, num_ctx, output_mode, think, retry policy), `prompt_version`, `prompt_template_text jsonb not null` (exact template text per doc_type), `prompt_sha256`, `output_schema jsonb`, `schema_sha256`, `glossary_id`, `normalization_sha256`, `scoring_sha256`, `analysis_plan_sha256`, `call_order_seed bigint`, `model_seed bigint`, `bootstrap_seed bigint`, `bootstrap_resamples int default 2000`, `repetitions int default 3`, `budget_cap_usd numeric(10,4)`, `software_versions jsonb`, `freeze_manifest jsonb`, `freeze_sha256 char(64)`, `frozen_at`, `frozen_by`. Unique `(name, prompt_version, model_id)`.
+
+### experiment_run (R4)
+FKs `config_id`, `dataset_id`. Columns: `kind check in (pilot, final)`, `status check in (planned, in_progress, completed, incomplete, failed, cancelled)`, `failure_reason`, `planned_calls`, `terminal_calls`, `model_failed_calls`, `infra_failed_calls`, `cost_usd numeric(10,4)`, `started_at`, `finished_at`. Constraints (trigger + service): `kind = pilot` requires dataset kind pilot; `kind = final` requires dataset kind final, config `status = frozen`, and a completed pilot run on a config in its `derived_from` chain. **Partial unique index `(config_id) where kind = 'final' and status <> 'cancelled'`** — one analysed final run per frozen config. Two experiments (E1 hosted, E2 local) = two configs, two final runs (R27). Index `status`.
+
+### model_call — one planned research call
+Rows pre-created at schedule time so counts are exact. FKs `experiment_run_id`, `sample_variant_id`, `terminal_attempt_id null → llm_call_ledger`. Columns: `repetition_index smallint`, `order_position int`, `model_seed_used bigint`, `rendered_prompt_text text` (R29: exact payload text sent), `rendered_prompt_sha256`, `status check in (pending, started, terminal)`, `attempts smallint default 0` (R30), `outcome check in (ok, invalid_json, schema_error, infra_failure) null`, `failure_kind check in (none, model, infra) null` (R30), `finish_reason`, `raw_text` (terminal attempt output, immutable), `parsed_output jsonb`. **Unique `(experiment_run_id, sample_variant_id, repetition_index)`**; unique `(experiment_run_id, order_position)`. Model failures are never retried; infra failures retried per frozen policy, each attempt a ledger row.
+
+### llm_call_ledger — append-only, ALL model calls (R5, R30)
+One row per provider attempt for every purpose, hosted or local. Columns: `purpose check in (extraction, research, assistant, review, other)`, `model_call_id null`, `extraction_run_id null`, `conversation_id null`, `provider`, `model_id`, `is_hosted bool`, `attempt_no smallint`, `request_payload_sha256`, `status check in (started, succeeded, failed)`, `error_class check in (timeout, rate_limit, provider_5xx, network, auth, budget_refused, other) null`, `raw_response jsonb` (provider payload, immutable), `input_tokens`, `output_tokens`, `cost_usd numeric(10,6)`, `cost_basis check in (provider_reported, estimated)`, `price_in_per_mtok`, `price_out_per_mtok` (snapshot used for the estimate), `reserved_cost_usd` (max-cost reservation while `started`), `provider_request_id`, `latency_ms`, `started_at`, `finished_at`. BudgetGuard: spent = Σ `cost_usd` over hosted rows + Σ `reserved_cost_usd` over hosted rows still `started` (orphans count, BP-09 A4); refuses a call if spent + max cost of the call > cap (env `HOSTED_BUDGET_USD`, default 3). Index `(is_hosted, started_at)`, `model_call_id`.
+
+### boq_line_match
+Recomputable per scoring version. FKs `model_call_id`. Columns: `scoring_version`, `pred_index int null`, `line_key text null`, `match_method check in (item_code, order, unmatched_gold, spurious)`. Spurious predicted lines have `line_key` null and are counted here, not in `field_score`.
 
 ### field_score
-Recomputable from model_call + gold_annotation. FKs `model_call_id`, `gold_annotation_id`. Columns: `field_name`, `predicted_normalized`, `expected_normalized`, `is_correct`, `error_category check in (none, missing, incorrect, wrong_field, hallucinated, invalid_json)`, `scoring_version`. Unique `(model_call_id, field_name, scoring_version)`.
+Recomputable from model_call + gold_annotation. FKs `model_call_id`, `gold_annotation_id`. Columns: `field_name`, `line_key text not null default ''` (R3), `match_method` (copied from boq_line_match; `n/a` for contracts), `predicted_raw`, `predicted_normalized`, `expected_normalized`, `grounded bool null`, `is_correct bool`, `error_category check in (none, missing, incorrect, wrong_field, hallucinated, invalid_json, infra_failure)`, `scoring_version`, `scoring_sha256`. Unique `(model_call_id, field_name, line_key, scoring_version)`. Category rules: RESEARCH_DESIGN §10.
+
+### analysis_run
+One execution of the frozen analysis plan. FK `experiment_run_id`. Columns: `analysis_plan_sha256`, `scoring_version`, `bootstrap_seed`, `bootstrap_resamples`, `code_commit`, `variant check in (ALL, EXCL_INFRA)`, `export_manifest jsonb` (file → sha256, row count), `created_at`. Re-running with identical inputs must reproduce identical export hashes.
 
 ## Week plan
 

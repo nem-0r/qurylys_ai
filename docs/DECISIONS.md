@@ -12,6 +12,24 @@
 | D8 | Thesis = Path A; Path B = portfolio/future work | default-adopted |
 | D9 | Cut order if late: VLM → OCR → Model Lab; keep RAG + LangGraph (in Armeta job reqs) | default-adopted |
 | D10 | VAT: dated table, 12% < 2026-01-01, 16% ≥ 2026-01-01 | adopted (verified) |
+| D11 | Research decoding: temperature 0 (top_p 1, Qwen3 thinking off); 3 repetitions then measure serving non-determinism, averaged per excerpt before bootstrap. If the hosted model forbids T=0, record the enforced value before freeze (RESEARCH_DESIGN §12) | NEEDS OWNER (rec: T=0) |
+| D12 | Primary contrasts per doc type: C1 pooled VARIANT−STANDARD, C2 KZ_S−RU_S, C3 MIX_S−RU_S; per-language terminology effects secondary; H3 interaction exploratory; no pooled contract+BoQ headline | NEEDS OWNER (supervisor confirm) |
+| D13 | Multiplicity: Holm–Bonferroni over the 6 primary tests per experiment using bootstrap p-values; all estimates also with unadjusted 95% CI; exploratory unadjusted | NEEDS OWNER (supervisor confirm) |
+| D14 | MIXED = alternation of aligned clause/row segments, odd → KZ, even → RU; VARIANT applies language-appropriate glossary variant per segment | NEEDS OWNER (rec: adopt) |
+| D15 | VARIANT = all occurrences of all applicable glossary concepts, one frozen variant per concept×language, ≥3 concepts per excerpt, values/structure invariants checked by script | default-adopted |
+| D16 | KZ source preference: bilingual original > human translation > MT with full post-edit; never the tested model; bilingual-only sensitivity analysis | default-adopted |
+| D17 | Gold: two blind annotators, append-only `gold_label`; agreement on canonical values, thresholds % agreement ≥ 0.90 and κ ≥ 0.80 (categorical); adjudicator = third person, never the author alone | NEEDS OWNER (names of A, B, adjudicator; extends D6) |
+| D18 | BoQ `description` scored against condition-specific gold, excluded from primary macro (5 BoQ fields); reported as exploratory | NEEDS OWNER (rec: adopt) |
+| D19 | Party fields strict: legal-form code + name core in accepted forms; ТОО=ЖШС, АО=АҚ etc.; Kazakh letters not folded; lenient name-only exploratory | default-adopted |
+| D20 | BoQ excerpts 5–10 lines with printed position numbers; line matching by item_code then order; spurious lines reported separately | default-adopted |
+| D21 | Infra errors retried ≤ 3 attempts (all logged in `llm_call_ledger`); model failures never retried; primary analysis counts infra failures as failures, sensitivity excludes them | default-adopted |
+| D22 | Prompt: one zero-shot template per doc type, English instructions identical across conditions, JSON mode on, strict schema decoding off, no glossary hints | default-adopted |
+| D23 | Seeds (order, model, bootstrap) derived from SHA-256 of pre-registered strings; full random permutation of 540 calls | default-adopted |
+| D24 | Config rows immutable once used (changes = derived config); one analysed final run per frozen config; E1 hosted and E2 local = two configs × 540 (R27) | default-adopted |
+| D25 | Pilot = 5 excerpts (2 contracts + 3 BoQ), disjoint source docs, run on both models (90 calls each); hosted model chosen by pre-stated criteria (JSON validity, T=0 support, cost, data terms), not by pilot accuracy | default-adopted |
+| D26 | Pre-registration: freeze manifest (hashes only) committed and e-mailed to supervisor before the final run | NEEDS OWNER (supervisor agreement) |
+| D27 | `llm_call_ledger` records every model attempt (all purposes); BudgetGuard counts hosted cost + reservations of in-flight attempts; env cap default 3 USD | default-adopted |
+| D28 | Excerpt length cap ≤ 1,500 RU tokens (value confirmed in pilot, then frozen); budget computed by formula in RESEARCH_DESIGN §18 with prices filled from provider page | default-adopted |
 
 ## Human gates (orchestrator must stop and ask)
 - Freezing research config / glossary / normalization.
