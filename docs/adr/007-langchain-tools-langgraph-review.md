@@ -18,3 +18,6 @@ Two framework dependencies with fast-moving APIs — pin versions, verify docs a
 
 ## Reversibility
 Medium: tools are plain functions with Pydantic schemas, reusable without LangChain; graph nodes are plain functions.
+
+## Implementation note (2026-11-04)
+LangChain tools and the tool-calling loop exist in `qurylys.agents` (7 read-only tools, 6 iterations, 12 tool calls, 60 s per turn; the hosted-budget guard wraps the chat model). LangGraph is installed but the review graph is **not implemented**; `POST /reviews/{thread_id}/resume` does not exist.

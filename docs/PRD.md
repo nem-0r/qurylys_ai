@@ -68,13 +68,15 @@ Based on the owner's description and general product categories; no verified fea
 4. Append-only review history preserving raw, normalized, corrected value, reason, timestamp.
 5. Honest uncertainty: no fabricated confidence; unsupported or invalid outputs counted as failures; empty states shown as empty.
 6. Deterministic-first: Decimal arithmetic, rules before models (ADR-002).
-7. Later: RAG over public Kazakhstan building norms (SN RK / SP RK) with citations; package completeness; seal/signature presence only.
+7. RAG over public Kazakhstan building norms (SN RK / SP RK) with citations (built; quality measured only on a small self-built set). Later: package completeness; seal/signature presence only.
 
 ## 5. Scope
 
 Priority key: **Must** = needed for the 4-week deliverable; **Should** = in plan if time allows; **Later** = after week 4; **Out** = explicitly not done.
 
 ### 5.1 MVP scope
+
+Implementation status at 2026-11-04 (from the code, not from plans): F-01 to F-07 done; F-08 inference layer, BudgetGuard and ledger done (not yet wired into the document job pipeline); F-09 research pipeline done (CLI + partial API, no final run yet); F-10 gold storage and workflow code done (no real gold labels); F-13 OCR done (synthetic scans only); F-15 norms RAG done; F-16 agent in progress (uncommitted); F-11, F-12, F-14, F-17 not started; F-18 CI workflow written, demo script pending. F-22 (package completeness) is not part of v1.
 
 | ID | Capability | Priority | Week | Process |
 |----|-----------|----------|------|---------|
@@ -237,7 +239,7 @@ Each stage logs its duration; the PRD targets are compared with logged p50/p95 i
 | R2 | Hosted cost exceeds $20 | M / H | Pre-run token estimate; hard guard; mock for dev; short prompts; stop-and-resume | If estimate is too high: fewer items or cheaper model; changes made before freeze only |
 | R3 | Local model quality poor on Kazakh | H / M | Hosted opt-in for final; report per-provider; do not mix providers in one experiment | Use hosted model for Path A final run |
 | R4 | 8 GB memory pressure (Postgres, Redis, worker, UI, model) | M / M | One model at a time; worker concurrency 1; qdrant only on demand; measure RSS | Run model outside the stack or use hosted for demo |
-| R5 | Scope too large for 4 weeks | H / H | Must/Should split; vertical slices; cut order: F-17, F-15, F-14, F-13, F-20 | Cut at end of each week by exit check |
+| R5 | Scope too large for 4 weeks | H / H | Must/Should split; vertical slices; cut order per DECISIONS D9 (authoritative): F-14 (VLM), then F-13 (OCR), then F-21 (Model Lab); keep F-15 (RAG) and F-17 (LangGraph). F-20 is already Later. (At 2026-11-04 OCR and RAG are built, so this order now only governs the remaining items.) | Cut at end of each week by exit check |
 | R6 | Protocol leaks (pilot data reused, config tweaks after freeze) | L / H | Hash-based freeze; pilot items excluded by hash; edits rejected | Create derived experiment; disclose |
 | R7 | Layout variety breaks rules | H / M | Rules for common patterns; LLM fallback; unresolved fields shown as unresolved | Report rule coverage honestly |
 | R8 | Bbox misalignment (rotation, cropbox) | M / M | Contract: top-left origin, rotation applied; tests with rotated PDFs | Fix in W1 slice before building on it |

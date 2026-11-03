@@ -1,6 +1,6 @@
 # System Architecture — Qurylys AI
 
-Status: Draft v1 (2026-11-03). Source of scope: `docs/requirements/PRODUCT_BRIEF.md`. Decisions: `docs/adr/`.
+Status: v1, synced with the implemented code (2026-11-04). Where the code and this document disagree, the code wins; sections describing unbuilt parts are marked **Planned**. Source of scope: `docs/requirements/PRODUCT_BRIEF.md`. Decisions: `docs/adr/`, `docs/DECISIONS.md`.
 
 ## 1. System context
 
@@ -30,27 +30,28 @@ flowchart TB
   API -->|agent/chat| OLL & HOST
 ```
 
-Rules: API never runs OCR/LLM/VLM inline (except chat streaming, which is bounded by a timeout). Job state lives in PostgreSQL; Redis only transports task messages.
+Rules: API never runs OCR/LLM/VLM inline (except the synchronous chat turn, bounded by 6 iterations and 60 s). There is no SSE yet. Job state lives in PostgreSQL; Redis only transports task messages.
 
 ## 3. Backend modules (`backend/src/qurylys/*`)
 
-| Module | Responsibility | May depend on |
+| Module | Responsibility | Status |
 |---|---|---|
-| `core` | settings, logging, ids, clock, errors | — |
-| `db` | engine, session, Base, migrations | core |
-| `storage` | `FileStore` protocol: local, S3 later; content hashing | core |
-| `projects` | project CRUD | db |
-| `documents` | upload, dedupe, pages metadata | db, storage, projects |
-| `jobs` | job/attempt state machine, Celery app | db |
-| `inference` | provider protocols + adapters (mock, ollama, hosted), budget guard | core |
-| `extraction` | rule extractors, LLM extractors, Pydantic field schemas, normalization | inference, core |
-| `processing` | pipeline stages orchestration (worker side) | documents, extraction, validation, storage, jobs, inference |
-| `validation` | Decimal BoQ checks, contract↔BoQ comparison, findings | db (reads extracted data) |
-| `retrieval` | chunking, embeddings, Qdrant index/search | inference, db |
-| `agents` | LangChain tools, LangGraph review graph | retrieval, validation, documents, extraction (read APIs only) |
-| `evaluation` | normalization-for-scoring, metrics, bootstrap | core (pure functions, no db) |
-| `research` | datasets, gold labels, configs, runner | evaluation, extraction, inference, db, jobs |
-| `api` | HTTP routers, request/response schemas | all application modules (never their internals) |
+| `core` | settings (`QURYLYS_*` env) | done |
+| `db` | engine/session, ORM models (`models`, `research_models`), UUIDv7 ids; Alembic in `backend/alembic` | done |
+| `storage` | `Storage` protocol + local FS implementation (sha256, atomic promote, safe keys) | done |
+| `projects` | empty package; project routes live in `api/v1/projects.py` | done (in api) |
+| `documents` | upload service (size/type/duplicate/idempotency), append-only review service | done |
+| `jobs` | job state machine, attempts/leases/sweeper, Celery app and tasks, pipeline runner adapter | done |
+| `document_processing` | PyMuPDF inspection, text blocks + bbox, OCR (Tesseract CLI, preprocessing), pipeline orchestration, table/number parsing helpers | done (tables: in progress) |
+| `extraction` | rule-based RU/KZ contract field extraction and normalization | done |
+| `inference` | `LlmProvider` protocol, `MockLlm`, `OpenAICompatibleLlm` (Ollama and hosted share it), `BudgetGuard`, ledger protocol | done |
+| `retrieval` | chunking, `Embedder` (E5, hashing double), Qdrant index with project boundary, eval | done |
+| `evaluation` | pure scoring: normalization, field scores, BoQ matching, aggregation, paired bootstrap, Holm, CSV export | done |
+| `research` | datasets, gold, freeze, randomized idempotent runner, scoring stage, analysis, `qurylys-research` CLI | done |
+| `agents` | LangChain tool runtime, guarded chat model, runner loop, citation grounding, trace sink | in progress (uncommitted) |
+| `validation` | Decimal BoQ checks, contract-BoQ comparison, findings | **Planned** (package empty) |
+| LangGraph review graph | human-in-the-loop review | **Planned** (dependencies only) |
+| `api` | routers: projects, documents, jobs, research, chat; problem+json errors; upload-size middleware | done |
 
 Constraints: no module imports `api`; `evaluation` and rule-based `extraction` are pure (no I/O) → trivially unit-testable; vendor SDKs (`ollama`, `openai`, `anthropic`, `paddleocr`, `qdrant_client`, `langchain*`) imported only inside `inference`, `retrieval`, `agents` adapters.
 
@@ -65,33 +66,37 @@ sequenceDiagram
   participant W as Worker
   U->>A: POST /projects/{id}/documents (PDF)
   A->>A: validate size/type/magic bytes, sha256
-  A->>DB: insert document (unique project_id+sha256), job PENDING
+  A->>DB: insert document (unique project_id+sha256), job QUEUED (commit)
   A->>Q: enqueue process_document(job_id)
-  A-->>U: 202 {document_id, job_id}
+  A-->>U: 202 {document_id, job_id, job}
   Q->>W: deliver (acks_late)
   W->>DB: job → PROCESSING, new job_attempt
-  W->>W: inspect → classify → text → OCR? → tables → extract → validate → evidence
-  W->>DB: extraction_run + fields + evidence + findings (one tx per stage output)
+  W->>W: inspect → text → OCR (scanned pages) → extract (rules)
+  W->>DB: extraction_run + fields + evidence (one tx at the end of the attempt)
   W->>DB: job → COMPLETED | PARTIALLY_COMPLETED | FAILED
   U->>A: GET /documents/{id}/fields
 ```
 
-| # | Stage | Input → Output | Error contract | Retry | Metric | Tests |
-|---|---|---|---|---|---|---|
-| 1 | Ingestion (API) | multipart file → `document`, stored original | 413 too large, 415 type, 409 duplicate, 500 storage | client retries with Idempotency-Key | `ingest_ms` | API tests: empty, corrupt, oversize, duplicate |
-| 2 | Inspection | file → page_count, per-page w/h/rotation, `has_text_layer`, encrypted? | `CorruptPdf`, `EncryptedPdf` → FAILED (no retry) | none (deterministic) | `inspect_ms` | fixtures: rotated, scanned, encrypted |
-| 3 | Classification | first-pages text → `doc_type` contract/boq/other + method | unknown → `other`, flagged | none | `classify_ms` | keyword fixtures RU/KZ |
-| 4 | Text extraction | page → text blocks with bbox (PyMuPDF `get_text("dict")`) | per-page error recorded, continue | none | `text_ms/page` | bbox vs known fixture |
-| 5 | OCR fallback (W3) | rendered page/region (controlled DPI) → words+bbox+conf | engine error → page marked `ocr_failed`, continue | 2× transient | `ocr_ms/page`, CER on labeled set | mock engine unit; real engine integration |
-| 6 | Layout/table (W3) | blocks/lines → BoQ rows/cells | unparseable table → finding `requires_review` | none | `table_ms`, cell accuracy | golden BoQ fixtures |
-| 7 | Structured extraction | text/rows → `extracted_field[]` via rules, then LLM for unresolved | invalid JSON → field missing + `parse_error` stored | LLM: 2× on timeout/5xx, not on invalid output | `llm_ms`, tokens, cost | mock provider, invalid-JSON fixtures |
-| 8 | Deterministic validation | fields/boq_lines → `validation_finding[]` | rule exception → finding `rule_error` | none | `validate_ms` | Decimal arithmetic table tests |
-| 9 | Evidence association | field value → page + bbox + span | not found → field `evidence_status=unlocated` | none | located-rate | coordinate conversion tests |
-| 10 | Persistence | stage outputs → rows | tx rollback per stage; earlier stages kept | job-level retry | — | integration w/ Postgres |
-| 11 | Indexing (W3) | approved text → chunks → embeddings → Qdrant | index failure doesn't fail job (PARTIAL) | 3× backoff | `embed_ms`, chunks | retrieval eval set |
-| 12 | Review (UI) | field → `field_review` append-only | — | — | review latency | API tests |
+Stage names are the `job_stage` enum: `inspect, detect_language, text, ocr, tables, extract, validate, evidence, persist`. Only `inspect`, `text`, `ocr`, `extract` are emitted by the current pipeline (internal names `text_extraction` and `rules` map to `text` and `extract`); the rest are reserved. The table below keeps the full target pipeline; the Status column says what exists.
 
-Partial failure policy: any stage after 4 failing yields `PARTIALLY_COMPLETED` with stored error per stage; successful outputs are never discarded.
+| # | Stage (enum) | Input → Output | Error contract | Retry | Status |
+|---|---|---|---|---|---|
+| 1 | Ingestion (API) | multipart file → `document`, stored original | 413, 415, 422, 409, 503 (see API_CONTRACTS error table) | client retries with Idempotency-Key | done |
+| 2 | `inspect` | file → page_count, per-page w/h/rotation, `has_text_layer`, encrypted? | corrupt/encrypted/empty → job FAILED (permanent) | none | done |
+| 3 | `detect_language` | text → language | - | none | reserved |
+| 4 | `text` | page → text blocks with bbox (PyMuPDF) | per-page error recorded, continue | none | done |
+| 5 | `ocr` | scanned page (300 dpi render, deskew) → words + bbox + conf (Tesseract kaz+rus+eng) | `ocr_unavailable`, per-page errors → stage error, job PARTIALLY_COMPLETED | none | done |
+| 6 | `tables` | blocks/lines → BoQ rows/cells | unparseable → finding `requires_review` | none | in progress (helpers only) |
+| 7 | `extract` | text → `extracted_field[]` via rules | missing field = no row | none; LLM stage not in the job pipeline | rules done; LLM/VLM planned |
+| 8 | `validate` | fields/boq_lines → findings | - | none | planned |
+| 9 | `evidence` | field value → page + bbox + span | not found → `evidence_status=unlocated` | none | done (inside extract) |
+| 10 | `persist` | outputs → rows | transaction rolls back as a unit; fenced by attempt (zombie results discarded) | job-level retry | done |
+| 11 | Indexing | approved text → chunks → embeddings → Qdrant | - | - | norms corpus indexed by script; project documents not yet indexed by the pipeline |
+| 12 | Review (UI) | field → `field_review` append-only | 409 stale `expected_seq` | - | done |
+
+**Retry policy (implemented):** job-level only. A `TransientPipelineError` moves the job `PROCESSING → RETRYING → QUEUED` and re-publishes it with a 30 s delay, up to `QURYLYS_JOB_MAX_ATTEMPTS` total attempts (default 3); then `FAILED`. Permanent errors and unknown exceptions fail immediately. A worker that dies is recovered by `sweep_stuck_jobs` (lease 2100 s, Celery task that must be scheduled; it is not scheduled by default).
+
+Partial failure policy: per-stage errors recorded by the pipeline (for example OCR unavailable) yield `PARTIALLY_COMPLETED` with the error stored per stage; successful outputs are kept. Retry exhaustion yields `FAILED`, not `PARTIALLY_COMPLETED`.
 
 ### Job state machine
 
@@ -104,42 +109,42 @@ stateDiagram-v2
   PROCESSING --> PARTIALLY_COMPLETED
   PROCESSING --> RETRYING: transient error
   RETRYING --> QUEUED
-  PROCESSING --> FAILED: permanent error / max attempts
+  RETRYING --> PROCESSING: claimed directly
+  RETRYING --> FAILED: attempts exhausted
+  PROCESSING --> FAILED: permanent error
+  PENDING --> FAILED
   PENDING --> CANCELLED
   QUEUED --> CANCELLED
   RETRYING --> CANCELLED
+  PROCESSING --> CANCELLED: cancel_requested honoured at stage boundary
 ```
 
-Transitions are enforced in `jobs` by a single `transition(job, to)` function using `UPDATE ... WHERE status IN (allowed_from)`; 0 rows updated → illegal/concurrent transition.
+Transitions are enforced in `jobs/state.py` by a single `transition(session, job_id, to, guard=...)` function using `UPDATE ... WHERE status IN (allowed_from)`; 0 rows updated → illegal/concurrent transition.
 
 ## 5. Inference abstraction (`qurylys.inference`)
 
 ```python
-class LlmProvider(Protocol):
-    info: ModelInfo  # provider, model_id, model_version, params
-    def extract(self, *, schema: type[BaseModel], system: str, text: str,
-                prompt_version: str, timeout_s: float) -> ExtractionResult: ...
-    # ExtractionResult: raw_text, parsed: dict|None, parse_status, latency_ms,
-    #                   input_tokens, output_tokens, cost_usd, request_id
-    def chat(self, *, messages: list[Message], tools: list[ToolSpec] | None,
-             timeout_s: float) -> ChatResult: ...
+class LlmProvider(Protocol):            # inference/base.py
+    config: ModelConfig                  # provider, model_id, temperature, max_output_tokens, timeout_s
+    is_hosted: bool
+    def complete_structured(self, request: StructuredRequest) -> LlmResponse: ...
 
-class VisionProvider(Protocol):
-    info: ModelInfo
-    def extract_region(self, *, image: bytes, schema: type[BaseModel], instruction: str,
-                       max_side_px: int, timeout_s: float) -> ExtractionResult: ...
+class LedgerWriter(Protocol):
+    def record(self, entry: LedgerEntry) -> None: ...
+    def hosted_spend_usd(self) -> Decimal: ...   # read by BudgetGuard
 
-class OcrEngine(Protocol):
-    name: str
-    def recognize(self, *, image: bytes, languages: Sequence[str]) -> list[OcrWord]:  # text, bbox_px, conf
-        ...
-
-class Embedder(Protocol):
+class Embedder(Protocol):               # retrieval/embedder.py
     model_id: str; dim: int
-    def embed(self, texts: Sequence[str], *, kind: Literal["query", "passage"]) -> list[list[float]]: ...
+    def embed_documents(self, texts: list[str]) -> list[list[float]]: ...
+    def embed_query(self, text: str) -> list[float]: ...
+
+class OcrEngine(Protocol):              # document_processing/ocr/base.py
+    ...                                  # TesseractCli is the only engine
 ```
 
-Adapters: `MockLlm` (deterministic fixtures, default in tests), `OllamaLlm`, `HostedLlm` (one vendor first). Every hosted call passes through `BudgetGuard.reserve(estimated_cost)` → refuses when cumulative `model_call.cost_usd + reservations > QURYLYS_HOSTED_LLM_BUDGET_USD`. Model confidence, if returned, is stored as `uncalibrated_confidence` only.
+`VisionProvider` (VLM region extraction) is **Planned**; no code exists.
+
+Adapters: `MockLlm` (deterministic, default in tests) and `OpenAICompatibleLlm`, which serves both local Ollama and hosted OpenAI-compatible endpoints (there is no separate `OllamaLlm`/`HostedLlm` class). Every hosted call passes through `BudgetGuard`, which records **every attempt** (all purposes: extraction, research, chat, embedding) in `llm_call_ledger` and refuses when cumulative hosted cost plus reservations of in-flight attempts would exceed `QURYLYS_HOSTED_LLM_BUDGET_USD` (default 3 USD, the pilot gate; the owner raises it explicitly). LangChain model objects are wrapped by `agents.guard.GuardedChat`, so chat calls go through the same guard and ledger. Prices come from `QURYLYS_LLM_PRICES`, never from code. Model confidence, if returned, is stored as `uncalibrated_confidence` only.
 
 ## 6. AI assistant (LangChain tools)
 
@@ -156,16 +161,18 @@ sequenceDiagram
   LLM-->>AG: tool_call(search_documents, {query})
   AG->>T: execute with project_id injected; validate args (Pydantic)
   T-->>AG: structured result + evidence refs
-  AG->>API: record tool_execution row
+  AG->>API: tool trace entry (optional JSONL sink; no tool_execution table)
   AG->>LLM: tool result (marked as untrusted data)
   LLM-->>AG: final answer with citations
   AG->>AG: citation check: every cited chunk/field id exists in tool results
   API-->>U: answer + tool trace + sources
 ```
 
-Tools (read-only except none): `search_documents`, `get_document_metadata`, `get_extracted_fields`, `get_document_page`, `calculate_boq_line` (Decimal), `validate_contract_amount`, `compare_contract_and_boq`, `retrieve_source_evidence`, `search_norms` (W3+). Max 6 tool iterations, 60 s total budget.
+Tools (all read-only): `search_documents`, `search_norms`, `get_document_metadata`, `get_extracted_fields`, `retrieve_source_evidence`, `calculate_boq_line` (Decimal), `list_findings`. Tool results are wrapped as `untrusted_data`. Limits: 6 model iterations, 12 tool calls, 60 s total per turn. Tools planned but not built: `get_document_page`, `validate_contract_amount`, `compare_contract_and_boq` (need the `validation` module). The model is configured by `QURYLYS_CHAT_PROVIDER`/`QURYLYS_CHAT_MODEL_ID`; unset means the endpoint answers 503.
 
-## 7. LangGraph review workflow
+## 7. LangGraph review workflow (Planned)
+
+> Not implemented: `langgraph` and `langgraph-checkpoint-postgres` are installed (ADR-007) but no graph code exists. The design below is the target.
 
 ```mermaid
 stateDiagram-v2
@@ -190,10 +197,10 @@ State: `{project_id, finding_ids, proposals[], decisions[], iteration}`. Checkpo
 - `processing_job.id` (UUIDv7) is the Celery task argument; Celery `task_id = job_id` so duplicate enqueue is visible.
 - Celery: `acks_late=True`, `task_reject_on_worker_lost=True`, `worker_prefetch_multiplier=1`; Redis `visibility_timeout` (3600 s) > max task runtime (hard time limit 1800 s) to limit spurious redelivery.
 - On delivery the worker does a conditional claim (`QUEUED|RETRYING → PROCESSING`); if 0 rows, the message is a duplicate → ack and exit.
-- Each claim creates `job_attempt(job_id, attempt_no)` unique → attempt numbering is race-free.
+- Each claim creates `job_attempt(job_id, attempt_no)` unique with a lease; result writes are fenced on "my attempt is still the latest running one", so a zombie worker cannot overwrite a newer attempt.
 - Outputs keyed by `extraction_run(job_attempt_id)`; a retry creates a new run, the job points to its `current_run_id` → no duplicate "current" fields.
-- Research: `model_call` unique `(experiment_run_id, sample_variant_id, repetition_index)`; insert-before-call with status `pending`, update after → redelivery skips completed calls, never deduplicates intentional repetitions.
-- Uploads: `Idempotency-Key` header + unique `(project_id, sha256)`.
+- Research: `model_call` unique `(experiment_run_id, sample_variant_id, repetition_index)`; all calls are pre-inserted as `pending` when the run is created, then `started` and `terminal` → redelivery skips completed calls, never deduplicates intentional repetitions.
+- Uploads: `Idempotency-Key` header (stored request hash + response, replayed verbatim) + unique `(project_id, sha256)`. Process/reprocess: at most one active job per document (partial unique index).
 
 ## 9. Observability
 
@@ -206,7 +213,7 @@ structlog JSON, contextvars bound per request/task: `request_id, project_id, doc
 | Malicious/oversized PDF | size limit, magic-byte check, PyMuPDF in worker with page limit & time limit, no JS/embedded file execution |
 | Path traversal | storage keys = `{project_id}/{document_id}/original.pdf`, never user filenames |
 | Prompt injection in documents | document text passed as delimited data; system prompt states data is untrusted; tools are read-only, project_id injected server-side; outputs schema-validated |
-| Unauthorized access | single-user MVP, bind 127.0.0.1, documented "not safe for public exposure"; every query scoped by project_id for future authz |
+| Unauthorized access | single-user MVP; Docker ports bound to 127.0.0.1 (uvicorn is started on the loopback by default); documented "not safe for public exposure"; every query scoped by project_id for future authz |
 | Data leakage to vendors | hosted providers off by default; per-project `allow_hosted` flag; research datasets record permission |
 | Cost overrun | BudgetGuard hard cap, per-call cost recorded |
 | Secrets | env vars, `SecretStr`, `.env` gitignored |
@@ -230,10 +237,10 @@ Not simultaneously: VLM + PaddleOCR + Next dev. Measured numbers replace these e
 
 | Capability | Where | Approach |
 |---|---|---|
-| Package completeness check | `validation` rule set | required doc types per project template, deterministic |
-| Norms compliance Q&A | `retrieval` (`norms` collection) + `search_norms` tool | RAG over a few public СН/СП РК documents, clause-level citations |
-| Seal/signature presence | `processing` CV stage (W3) | OpenCV candidate regions → VLM yes/no; presence only, never authenticity |
-| Extractor/verifier agents | LangGraph review | second-pass verification, human on disagreement |
+| Package completeness check | **Later** (BP-11), not in v1 | would need a checklist template source; out of the validation v1 rule set |
+| Norms compliance Q&A | `retrieval` (`norms` collection) + `search_norms` tool | RAG over 5 public СП РК/НДЦС РК documents (4632 chunks), clause-level citations; retrieval quality measured on a small set (see retrieval README) |
+| Seal/signature presence | **Later** (BP-11); `document_processing` CV stage | OpenCV candidate regions → VLM yes/no; presence only, never authenticity |
+| Extractor/verifier agents | LangGraph review (Planned) | second-pass verification, human on disagreement |
 | Our differentiators | `evaluation`, `research` | published per-field accuracy with CIs; RU/KZ/mixed robustness; bbox-grounded evidence |
 
 ## 13. Future scaling points

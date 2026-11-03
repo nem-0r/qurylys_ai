@@ -10,13 +10,13 @@ Use Node.js 24+ and npm (verified with Node 24.22.2 / npm 11.19.1).
 cd web
 cp .env.example .env.local
 npm ci
-npm run dev
+npm run dev -- --port 3101
 ```
 
-Open http://localhost:3000. `.env.example` connects to the real backend. To keep synthetic demo data available, set `NEXT_PUBLIC_USE_MOCKS=true`. Live configuration:
+Open http://localhost:3101. `.env.example` connects to the real backend. To keep synthetic demo data available, set `NEXT_PUBLIC_USE_MOCKS=true`. Live configuration:
 
 ```dotenv
-NEXT_PUBLIC_API_URL=http://localhost:8000
+NEXT_PUBLIC_API_URL=http://localhost:8001
 NEXT_PUBLIC_USE_MOCKS=false
 ```
 
@@ -29,13 +29,13 @@ Public environment variables are compiled into the browser bundle: rebuild after
 - PDF/field split view, page navigation, zoom, source overlays, rule/OCR/LLM/VLM method styles, validation states, approval and reason-required corrections. Original extracted values stay immutable; corrections and approvals append to review history.
 - Findings grouped into all five categories with severity, provenance, affected fields and source links. Differences between contract and BoQ are not automatically errors.
 - Project-isolated assistant conversation with a separate tool trace showing arguments, results, status and source links. No chain-of-thought is displayed.
-- Research experiment list, frozen/configuration metadata, separate protocol A/B labels, all six research statuses, six-cell condition matrix and an honest results empty state. The sample experiment has no measurements, confidence intervals or predictions.
+- Research Lab uses the research API for experiment creation/freeze, pilot/final run creation, progress, cursor-paginated calls and start/pause/resume/cancel. Config statuses (draft/frozen/superseded) and run kinds/statuses are separate. The matrix counts all planned call pages, including model and infrastructure failures. Analysis results remain empty until the API exposes them.
 
 ## Demo boundaries
 
 Every screen displays **Demo data** in the shared top bar when `NEXT_PUBLIC_USE_MOCKS=true`. The fixture project, PDF, extracted values, validation finding and assistant answer are explicitly synthetic. No model, OCR or processing service is called. The PDF has a prominent synthetic-data notice and its source generation script is included.
 
-Mock changes live only in browser memory and reset on reload. Uploaded originals use object URLs and remain in memory until the page unloads; they are never sent to a server in demo mode. Uploads stay QUEUED with no extracted fields. There is no simulated progress, fabricated review history or fabricated research result. Approval/correction history contains only actions actually taken in this session.
+Mock changes live only in browser memory and reset on reload. Uploaded originals use object URLs and remain in memory until the page unloads; they are never sent to a server in demo mode. Uploads stay QUEUED with no extracted fields. Research mock runs advance explicitly on polling and are labelled mock; no research accuracy or CI is generated. There is no fabricated review history. Approval/correction history contains only actions actually taken in this session.
 
 Hosted model calls are disabled. Live uploads use the backend validation, storage and processing API. The client-side PDF check is a usability check, not a security boundary.
 
@@ -97,7 +97,7 @@ Uploads send multipart `file` and `doc_type`, with a UUID `Idempotency-Key` for 
 
 RFC 9457 errors retain title, detail, validation errors, request ID and duplicate document ID. Duplicate uploads link to the existing document; 413 and 415/422 show upload guidance. Reviews send `expected_seq`, optional `reason_code` and comment; conflicts refetch fields before the user retries. Current and candidate values come from the backend; null values display **Не найдено**. Decimal strings use NBSP thousands separators and comma decimals without passing through JS floating point.
 
-Findings, assistant and research remain provisional: this backend currently mounts only projects, documents and jobs. Those screens show request errors in live mode rather than invented results. Their synthetic fixtures remain available in mock mode.
+Research is wired to the mounted research routes. Browser research requests use the same-origin `/api/v1/research/*` Next.js rewrite to the configured backend (default port 8001), so preview port 3101 does not require a backend CORS change. Other feature availability depends on the mounted backend routes.
 
 ## Structure
 
@@ -148,3 +148,17 @@ npm run smoke:http
 Verified: lint exits 0 with no warnings; strict typecheck exits 0; Vitest passes 55 tests across 5 files; optimized Next build succeeds with all nine routes. Tests cover evidence geometry (including already-rotated pages, bounds, fractional scale and DPR independence), all eight job badges, immutable originals/append-only reviews, project isolation, no invented upload results and live transport failures/URLs.
 
 Production dependency audit: zero vulnerabilities. Full development audit currently reports 16 moderate findings, propagated through lint dependencies from minimatch; npm proposes incompatible downgrades, which were not applied. This limitation should be revisited before upgrading the toolchain. The synthetic PDF was rendered and visually inspected. Browser automation was unavailable because the environment denied Chrome control; responsive layouts, PDF interactions and theme switching still need a real browser smoke check. The production HTTP smoke test passes 12 checks (eight pages, the 404 route, PDF, worker and font). HTTP route checks do not substitute for that browser check.
+
+## Research Lab
+
+Run the preview with `npm run dev -- --port 3101` (or `npm run start -- --port 3101` after build). Use `NEXT_PUBLIC_API_URL=http://localhost:8001` and `NEXT_PUBLIC_USE_MOCKS=false`; rebuild after changing public environment variables.
+
+- Experiment creation accepts the exact `ExperimentCreate` JSON contract, including reviewed prompt templates and output schemas. The server derives seeds; 60-bit JSON integers are preserved as strings where JavaScript would round them.
+- Freeze asks for normalization/scoring hashes and an optional frozen final/synthetic dataset UUID. The manifest is read-only and contains model parameters, artifact hashes and seeds.
+- There is no run-list endpoint. Runs created here are remembered in this browser; CLI runs can be opened by ID. The progress response omits config/dataset IDs, so attached runs do not imply a verified completed pilot for the selected experiment.
+- Final stays disabled when local prerequisites are unmet. For a pilot in the derivation chain or created via CLI, the explicit API-check action opens a confirmation: a successful check **creates** the final plan. Server refusal details are shown verbatim. Start is a separate confirmed action.
+- The matrix scans every cursor page without raw output. The inspector independently paginates with `include_raw=true`; condition/outcome filters apply to loaded pages because the API does not expose these filters.
+- Call prompt hash, latency, tokens and per-call cost are DB fields omitted by `CallOut`. They are labelled unavailable, rather than inferred. Raw output is rendered as escaped React text in a monospace drawer.
+- No analysis/export endpoints are mounted. The results section displays “Анализ ещё не выполнен” and never derives accuracy from `outcome=ok`.
+
+Validation and live limitations are recorded in [RESEARCH-SMOKE.md](./RESEARCH-SMOKE.md).

@@ -16,3 +16,6 @@ Must benchmark each provider; behaviour differs.
 
 ## Reversibility
 High.
+
+## Implementation note (2026-11-04)
+Implemented as `MockLlm` plus one `OpenAICompatibleLlm` that serves both Ollama and hosted OpenAI-compatible endpoints (no separate Ollama/hosted classes). `VisionProvider` is not implemented. The budget guard records every attempt in `llm_call_ledger`; the default cap is 3 USD (`QURYLYS_HOSTED_LLM_BUDGET_USD`).

@@ -1,0 +1,117 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: qurylys
+          POSTGRES_PASSWORD: qurylys
+          POSTGRES_DB: qurylys
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U qurylys"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      QURYLYS_DATABASE_URL: postgresql+psycopg://qurylys:qurylys@localhost:5432/qurylys
+      QURYLYS_REDIS_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+
+      - name: Install Tesseract (rus, kaz)
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-rus tesseract-ocr-kaz
+        working-directory: .
+
+      # The lockfile resolves torch to the CUDA build (multi-GB nvidia-* wheels). CI never runs the
+      # embedding model, so install everything except torch/nvidia/triton, then add CPU torch.
+      - name: Install dependencies (CPU torch, no model download)
+        run: |
+          skip=$(grep -oE '^name = "(nvidia-[^"]+|triton|torch)"' uv.lock | cut -d'"' -f2 | sort -u | sed 's/^/--no-install-package /' | tr '\n' ' ')
+          uv sync --frozen $skip
+          uv pip install --no-deps "torch==$(grep -A1 '^name = "torch"$' uv.lock | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)" \
+            --index-url https://download.pytorch.org/whl/cpu \
+            || uv pip install --no-deps torch
+
+      - name: Ruff lint
+        run: uv run --no-sync ruff check .
+
+      - name: Ruff format check
+        run: uv run --no-sync ruff format --check .
+
+      - name: Mypy
+        run: uv run --no-sync mypy src
+
+      - name: Unit tests
+        run: uv run --no-sync pytest
+
+      - name: Migrations apply and match models
+        run: |
+          uv run --no-sync alembic upgrade head
+          uv run --no-sync alembic check
+
+      # Integration tests create and drop their own database (QURYLYS_TEST_DB) on the service.
+      # Qdrant tests skip themselves when no Qdrant is reachable; Ollama tests are marked `ollama`
+      # and never selected; real-Tesseract tests skip without var/tessdata; the 470 MB E5 model is
+      # never downloaded (tests use HashingEmbedder).
+      - name: Integration tests
+        run: uv run --no-sync pytest -m integration
+        env:
+          QURYLYS_TEST_DB: qurylys_ci
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    env:
+      NEXT_PUBLIC_USE_MOCKS: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
