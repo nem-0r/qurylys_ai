@@ -40,7 +40,17 @@ class ExtractedField(BaseModel):
     method: Literal["rule"] = "rule"
     rule_id: str | None = None
     evidence: Evidence | None = None
+    reason: str | None = Field(
+        default=None, description="Why a not_found field was rejected (e.g. negative_amount)"
+    )
 
     @classmethod
-    def not_found(cls, field_name: str, value_type: str) -> ExtractedField:
-        return cls(field_name=field_name, value_type=value_type, status=FieldStatus.NOT_FOUND)
+    def not_found(
+        cls, field_name: str, value_type: str, reason: str | None = None
+    ) -> ExtractedField:
+        return cls(
+            field_name=field_name,
+            value_type=value_type,
+            status=FieldStatus.NOT_FOUND,
+            reason=reason,
+        )

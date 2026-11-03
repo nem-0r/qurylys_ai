@@ -11,6 +11,8 @@ PyMuPDF reports text coordinates in the *unrotated* page space; we convert them 
 # mypy: disable-error-code="no-untyped-call,no-any-return"
 from __future__ import annotations
 
+import math
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -26,6 +28,13 @@ MIN_DPI = 36
 MAX_DPI = 300
 MAX_RENDER_PIXELS = 40_000_000
 DEFAULT_RENDER_DPI = 150
+
+# Content-complexity limits (finding #1). Exceeding one stops collection and is reported as a
+# typed ``limit_exceeded`` error with the partial result kept; never silent.
+# Future hardening: run parsing in an isolated child process with memory/CPU rlimits; the
+# in-process caps below cannot bound memory used by MuPDF itself while it builds a page.
+MAX_SPANS_PER_PAGE = 20_000
+MAX_CHARS_PER_DOC = 2_000_000
 
 # Scanned-page heuristic thresholds (see ``_is_probably_scanned``).
 MIN_TEXT_CHARS = 20
@@ -54,6 +63,24 @@ class PageNotFoundError(PdfError, IndexError):
     """Requested page_no is outside 1..page_count."""
 
 
+class PdfLimitError(PdfError):
+    """A content-complexity limit was hit. ``partial`` holds what was collected before it."""
+
+    error_type = "limit_exceeded"
+
+    def __init__(self, message: str, partial: list[TextBlock] | None = None) -> None:
+        super().__init__(message)
+        self.partial: list[TextBlock] = partial or []
+
+
+# MuPDF raises its own exception family (``FzErrorBase``) that is not a RuntimeError.
+_MUPDF_ERRORS: tuple[type[BaseException], ...] = (
+    pymupdf.mupdf.FzErrorBase,
+    RuntimeError,
+    ValueError,
+)
+
+
 class _Frozen(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -68,9 +95,19 @@ class PageInfo(_Frozen):
     probable_scanned: bool
 
 
+class PageIssue(_Frozen):
+    """A page that could not be inspected (isolated; other pages are still reported)."""
+
+    page_no: int
+    error_type: str
+    message: str
+
+
 class PdfInspection(_Frozen):
-    page_count: int
+    page_count: int = Field(description="Real number of pages in the document")
     pages: list[PageInfo]
+    page_issues: list[PageIssue] = Field(default_factory=list)
+    truncated: bool = Field(default=False, description="Stopped early (max_pages / time budget)")
 
     @property
     def any_scanned(self) -> bool:
@@ -121,7 +158,7 @@ def open_pdf(path: str | Path) -> Iterator[pymupdf.Document]:
         doc = pymupdf.open(p)
     except pymupdf.EmptyFileError as exc:
         raise PdfEmptyError(str(exc)) from exc
-    except (pymupdf.FileDataError, RuntimeError, ValueError) as exc:
+    except _MUPDF_ERRORS as exc:
         raise PdfCorruptError(str(exc)) from exc
     try:
         if doc.needs_pass:
@@ -130,7 +167,7 @@ def open_pdf(path: str | Path) -> Iterator[pymupdf.Document]:
             raise PdfCorruptError(f"not a PDF document: {p.name}")
         try:
             page_count = doc.page_count
-        except (RuntimeError, ValueError) as exc:
+        except _MUPDF_ERRORS as exc:
             raise PdfCorruptError(str(exc)) from exc
         if page_count == 0:
             raise PdfEmptyError(f"PDF has no pages: {p.name}")
@@ -144,7 +181,7 @@ def _load_page(doc: pymupdf.Document, page_no: int) -> pymupdf.Page:
         raise PageNotFoundError(f"page {page_no} not in 1..{doc.page_count}")
     try:
         return doc.load_page(page_no - 1)
-    except (RuntimeError, ValueError) as exc:
+    except _MUPDF_ERRORS as exc:
         raise PdfCorruptError(f"cannot load page {page_no}: {exc}") from exc
 
 
@@ -152,13 +189,19 @@ def _load_page(doc: pymupdf.Document, page_no: int) -> pymupdf.Page:
 
 
 def _image_coverage(page: pymupdf.Page) -> float:
-    """Fraction (0..1) of the page area covered by images (overlaps summed, then capped)."""
-    area = page.rect.width * page.rect.height
+    """Fraction (0..1) of the *visible* page area covered by images.
+
+    ``get_image_info`` bboxes live in the unrotated, mediabox-anchored y-down space, which is
+    the space ``page.cropbox`` is reported in. Both sides are therefore intersected in that
+    one system (rotation does not change areas). Overlaps are summed, then capped.
+    """
+    visible = pymupdf.Rect(page.cropbox)
+    area = visible.width * visible.height
     if area <= 0:
         return 0.0
     covered = 0.0
     for info in page.get_image_info():
-        r = pymupdf.Rect(info["bbox"]) & page.mediabox
+        r = pymupdf.Rect(info["bbox"]) & visible
         if not r.is_empty:
             covered += r.width * r.height
     return min(1.0, covered / area)
@@ -188,11 +231,34 @@ def inspect_page(page: pymupdf.Page, page_no: int) -> PageInfo:
     )
 
 
-def inspect_pdf(path: str | Path) -> PdfInspection:
-    """Per-page geometry and text-layer facts. Pages are visited one at a time."""
+def inspect_pdf(
+    path: str | Path, max_pages: int | None = None, deadline: float | None = None
+) -> PdfInspection:
+    """Per-page geometry and text-layer facts. Pages are visited one at a time.
+
+    ``max_pages`` is applied from ``doc.page_count`` *before* any per-page work. ``deadline``
+    is an absolute ``time.monotonic()`` value checked between pages. A page whose inspection
+    fails is recorded in ``page_issues`` and the remaining pages are still inspected.
+    """
     with open_pdf(path) as doc:
-        pages = [inspect_page(_load_page(doc, n), n) for n in range(1, doc.page_count + 1)]
-    return PdfInspection(page_count=len(pages), pages=pages)
+        total = doc.page_count
+        last = total if max_pages is None else min(total, max(0, max_pages))
+        pages: list[PageInfo] = []
+        issues: list[PageIssue] = []
+        truncated = last < total
+        for n in range(1, last + 1):
+            if deadline is not None and time.monotonic() > deadline:
+                truncated = True
+                break
+            try:
+                pages.append(inspect_page(_load_page(doc, n), n))
+            except PdfError as exc:
+                issues.append(PageIssue(page_no=n, error_type=type(exc).__name__,
+                                        message=str(exc)))  # fmt: skip
+            except _MUPDF_ERRORS as exc:
+                issues.append(PageIssue(page_no=n, error_type="PdfCorruptError",
+                                        message=str(exc)))  # fmt: skip
+    return PdfInspection(page_count=total, pages=pages, page_issues=issues, truncated=truncated)
 
 
 # --------------------------------------------------------------------------- text
@@ -205,9 +271,16 @@ def to_displayed_bbox(raw: Any, page: pymupdf.Page) -> BBox:
     return (round(r.x0, 2), round(r.y0, 2), round(r.x1, 2), round(r.y1, 2))
 
 
-def extract_blocks_from_page(page: pymupdf.Page, page_no: int) -> list[TextBlock]:
+def extract_blocks_from_page(
+    page: pymupdf.Page, page_no: int, max_spans: int | None = None
+) -> list[TextBlock]:
+    """Text blocks of a page. Stops after ``max_spans`` spans (default ``MAX_SPANS_PER_PAGE``)
+    and raises ``PdfLimitError`` carrying the blocks collected so far."""
+    limit = MAX_SPANS_PER_PAGE if max_spans is None else max_spans
     data = page.get_text("dict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE)
     blocks: list[TextBlock] = []
+    n_spans = 0
+    exceeded = False
     for b_idx, block in enumerate(data.get("blocks", [])):
         if block.get("type") != 0:  # text blocks only
             continue
@@ -215,17 +288,25 @@ def extract_blocks_from_page(page: pymupdf.Page, page_no: int) -> list[TextBlock
         lines: list[TextLine] = []
         for l_idx, line in enumerate(block.get("lines", [])):
             line_id = f"{block_id}-l{l_idx}"
-            spans = [
-                TextSpan(
-                    span_id=f"{line_id}-s{s_idx}",
-                    text=span["text"],
-                    bbox=to_displayed_bbox(span["bbox"], page),
-                    font=span.get("font", ""),
-                    size=round(float(span.get("size", 0.0)), 2),
+            spans: list[TextSpan] = []
+            for s_idx, span in enumerate(line.get("spans", [])):
+                if not span["text"]:
+                    continue
+                if n_spans >= limit:
+                    exceeded = True
+                    break
+                n_spans += 1
+                spans.append(
+                    TextSpan(
+                        span_id=f"{line_id}-s{s_idx}",
+                        text=span["text"],
+                        bbox=to_displayed_bbox(span["bbox"], page),
+                        font=span.get("font", ""),
+                        size=round(float(span.get("size", 0.0)), 2),
+                    )
                 )
-                for s_idx, span in enumerate(line.get("spans", []))
-                if span["text"]
-            ]
+            if exceeded and not spans:
+                break
             if not spans:
                 continue
             lines.append(
@@ -236,17 +317,20 @@ def extract_blocks_from_page(page: pymupdf.Page, page_no: int) -> list[TextBlock
                     spans=spans,
                 )
             )
-        if not lines:
-            continue
-        blocks.append(
-            TextBlock(
-                block_id=block_id,
-                page_no=page_no,
-                text="\n".join(ln.text for ln in lines),
-                bbox=to_displayed_bbox(block["bbox"], page),
-                lines=lines,
+        if lines:
+            blocks.append(
+                TextBlock(
+                    block_id=block_id,
+                    page_no=page_no,
+                    text="\n".join(ln.text for ln in lines),
+                    bbox=to_displayed_bbox(block["bbox"], page),
+                    lines=lines,
+                )
             )
-        )
+        if exceeded:
+            raise PdfLimitError(
+                f"page {page_no}: more than {limit} text spans; extraction stopped", blocks
+            )
     return blocks
 
 
@@ -259,15 +343,26 @@ def extract_text_blocks(path: str | Path, page_no: int) -> list[TextBlock]:
 # --------------------------------------------------------------------------- rendering
 
 
+def raster_size(width_pt: float, height_pt: float, dpi: float) -> tuple[int, int]:
+    """Integer bitmap size (pixels) produced for a page of the given size at ``dpi``."""
+    scale = dpi / PDF_POINTS_PER_INCH
+    return max(1, math.ceil(width_pt * scale)), max(1, math.ceil(height_pt * scale))
+
+
 def clamp_dpi(dpi: float, width_pt: float, height_pt: float) -> float:
-    """Cap dpi to [MIN_DPI, MAX_DPI] and so that the bitmap stays <= MAX_RENDER_PIXELS."""
+    """Cap dpi to [MIN_DPI, MAX_DPI] and so that the *integer* bitmap stays within
+    ``MAX_RENDER_PIXELS`` (checked on the final rounded dimensions)."""
     if dpi <= 0:
         raise ValueError("dpi must be positive")
     eff = min(max(float(dpi), MIN_DPI), MAX_DPI)
-    scale = eff / PDF_POINTS_PER_INCH
-    pixels = width_pt * scale * height_pt * scale
-    if pixels > MAX_RENDER_PIXELS:
-        eff = eff * (MAX_RENDER_PIXELS / pixels) ** 0.5
+    w, h = raster_size(width_pt, height_pt, eff)
+    if w * h > MAX_RENDER_PIXELS:
+        eff = eff * (MAX_RENDER_PIXELS / (w * h)) ** 0.5
+        for _ in range(64):  # rounding up can still overshoot by a hair; shrink until it fits
+            w, h = raster_size(width_pt, height_pt, eff)
+            if w * h <= MAX_RENDER_PIXELS:
+                break
+            eff *= 0.999
     return eff
 
 
