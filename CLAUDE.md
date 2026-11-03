@@ -30,3 +30,6 @@ Owner is learning AI engineering: **all communication in Russian**; code, identi
 - sonnet: implementation from a clear spec, tests, frontend (`backend-engineer`, `ai-inference-engineer`, `code-reviewer`)
 - haiku: search, docs, mechanical edits (`docs-writer`)
 Delegate only well-scoped tasks with explicit file paths and acceptance criteria. Main session integrates and verifies.
+
+## Codex tasks
+Always launch Codex via `.orchestrator/codex_run.sh <task.md> <log> [sandbox]` (background). It auto-resumes the same Codex session after usage limits reset (retry every 15 min, up to 12 h). Exit 75 = gave up on limits.
