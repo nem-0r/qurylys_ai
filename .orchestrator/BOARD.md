@@ -46,3 +46,6 @@ LangChain tools + tool-calling eval; LangGraph review with interrupt/checkpoint;
 - iter12: Codex goal loop started (.orchestrator/codex_goal_loop.sh): Codex owns web/ + read-only reviewer; orchestrator verifies & commits each iteration (reports in .orchestrator/codex_reports/). Stop: touch .orchestrator/CODEX_STOP.
 - iter13: BoQ+validation verified (152u+37i, alembic 0004 clean); commit deferred until security agent finishes (shared jobs/service.py, api/main.py).
 - iter14: assistant UI (bba2230) committed+browser-verified; LangGraph review graph verified (14u+5i); dep fix langchain-core 1.7.4 / uuid-utils<1 committed. Pending combined commit: BoQ+validation+review_graph after security agent finishes (shared files).
+- iter15: combined commit 5b7f527 (BoQ+validation+findings, LangGraph review, security hardening 21/23). Verified 609u+103i (research excluded), mypy 134 files.
+- NEXT (for Codex lane): web client must send `Authorization: Bearer $NEXT_PUBLIC_API_TOKEN` when configured (backend QURYLYS_API_TOKEN); Validation UI on findings API; Review session UI on /reviews API.
+- NEXT (backend): migration 0005 from .orchestrator/SECURITY_DB_FOLLOWUP.md + RESEARCH_DB_FOLLOWUP.md after research-fix agent finishes.
