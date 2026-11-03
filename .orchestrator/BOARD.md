@@ -43,3 +43,4 @@ LangChain tools + tool-calling eval; LangGraph review with interrupt/checkpoint;
 - 2026-11-03 iter9: research module (3625703) and RAG (retrieval commit) verified+committed. KK retrieval weaker (MRR 0.50) → hybrid BM25 candidate. Norms license: OWNER decision before public release.
 - 2026-11-03 iter10 (after limit reset 23:50): OCR (bfac08d) + web UX (bdf6ed6) committed; research-integration agent resumed; dispatched BoQ+validation (owns migrations), LangChain assistant, Codex Research Lab UI.
 - iter11: research integration+CLI committed; fixed normalize idempotence bug (v1.1.0). Codex running: Research Lab UI + research review + security review (high effort).
+- iter12: Codex goal loop started (.orchestrator/codex_goal_loop.sh): Codex owns web/ + read-only reviewer; orchestrator verifies & commits each iteration (reports in .orchestrator/codex_reports/). Stop: touch .orchestrator/CODEX_STOP.
