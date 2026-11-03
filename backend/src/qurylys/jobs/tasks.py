@@ -10,6 +10,10 @@ from qurylys.jobs.service import Outcome, run_job
 from qurylys.storage import LocalStorage
 
 
+def _storage() -> LocalStorage:
+    return LocalStorage(get_settings().storage_root)
+
+
 @celery_app.task(name="qurylys.process_document")  # type: ignore[untyped-decorator]
 def process_document(job_id: str) -> str:
     settings = get_settings()
@@ -17,7 +21,7 @@ def process_document(job_id: str) -> str:
     outcome = run_job(
         job_uuid,
         session_factory=SessionLocal,
-        storage=LocalStorage(settings.storage_root),
+        storage=_storage(),
         runner=get_runner(),
         max_attempts=settings.job_max_attempts,
     )

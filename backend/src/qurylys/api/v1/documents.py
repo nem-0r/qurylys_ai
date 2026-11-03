@@ -17,6 +17,7 @@ from qurylys.api.schemas import (
     JobOut,
     Page,
     PageOut,
+    ReprocessRequest,
     ReviewCreate,
     ReviewOut,
     UploadAccepted,
@@ -35,7 +36,7 @@ from qurylys.db.models import (
 )
 from qurylys.db.session import get_db
 from qurylys.documents import review as review_service
-from qurylys.documents.service import upload_document
+from qurylys.documents.service import start_job, upload_document
 from qurylys.jobs.dispatch import Enqueuer
 from qurylys.storage import Storage
 
@@ -141,6 +142,52 @@ def get_pages(document_id: uuid.UUID, db: Db) -> list[PageOut]:
         )
         for p in pages
     ]
+
+
+def _start(
+    db: Session,
+    enqueue: Enqueuer,
+    response: Response,
+    document_id: uuid.UUID,
+    kind: str,
+    methods: list[str],
+    idempotency_key: str | None,
+) -> JobOut:
+    get_document_or_404(db, document_id)
+    body = start_job(
+        db,
+        enqueue,
+        document_id=document_id,
+        kind=kind,
+        methods=methods,
+        idempotency_key=idempotency_key,
+    )
+    response.headers["Location"] = f"/api/v1/jobs/{body['id']}"
+    return JobOut.model_validate(body)
+
+
+@router.post("/documents/{document_id}/process", status_code=202, response_model=JobOut)
+def process(
+    document_id: uuid.UUID,
+    response: Response,
+    db: Db,
+    enqueue: Annotated[Enqueuer, Depends(get_enqueuer)],
+    idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
+) -> JobOut:
+    return _start(db, enqueue, response, document_id, "process", ["rule"], idempotency_key)
+
+
+@router.post("/documents/{document_id}/reprocess", status_code=202, response_model=JobOut)
+def reprocess(
+    document_id: uuid.UUID,
+    response: Response,
+    db: Db,
+    enqueue: Annotated[Enqueuer, Depends(get_enqueuer)],
+    body: ReprocessRequest | None = None,
+    idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
+) -> JobOut:
+    methods = (body or ReprocessRequest()).methods
+    return _start(db, enqueue, response, document_id, "reprocess", list(methods), idempotency_key)
 
 
 @router.get("/documents/{document_id}/jobs", response_model=list[JobOut])

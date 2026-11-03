@@ -1,7 +1,7 @@
 """Boundary to the document-processing pipeline.
 
-The worker depends only on `PipelineRunner`. The real implementation
-(`qurylys.document_processing.pipeline.run`) is adapted to these DTOs later; tests inject stubs.
+The worker depends only on `PipelineRunner`. The real implementation is
+`PymupdfPipelineRunner` (jobs/pymupdf_runner.py); tests inject stubs.
 """
 
 from dataclasses import dataclass, field
@@ -59,6 +59,8 @@ class FieldOutput:
     rule_id: str | None = None
     uncalibrated_confidence: Decimal | None = None
     evidence: tuple[EvidenceOutput, ...] = ()
+    # False: the rule ran but found nothing. Stored as a row with no value, never a guess.
+    found: bool = True
 
 
 @dataclass(frozen=True)
@@ -85,13 +87,23 @@ class UnconfiguredRunner:
         raise PermanentPipelineError("runner_not_configured", "no PipelineRunner is configured")
 
 
-_runner: PipelineRunner = UnconfiguredRunner()
+_runner: PipelineRunner | None = None
 
 
 def get_runner() -> PipelineRunner:
-    return _runner
+    """Injected runner if set, else the one selected by `QURYLYS_PIPELINE_RUNNER`."""
+    if _runner is not None:
+        return _runner
+    from qurylys.core.config import get_settings
+
+    if get_settings().pipeline_runner == "unconfigured":
+        return UnconfiguredRunner()
+    from qurylys.jobs.pymupdf_runner import PymupdfPipelineRunner
+
+    return PymupdfPipelineRunner()
 
 
-def set_runner(runner: PipelineRunner) -> None:
+def set_runner(runner: PipelineRunner | None) -> None:
+    """Tests inject a stub; `None` restores the configured default."""
     global _runner
     _runner = runner

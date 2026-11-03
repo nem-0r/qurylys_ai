@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, exists, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -46,6 +46,7 @@ class Outcome(StrEnum):
     PARTIAL = "partial"
     FAILED = "failed"
     RETRYING = "retrying"
+    DISCARDED = "discarded"  # zombie: attempt was reclaimed or superseded, results thrown away
 
 
 # Hard task time limit is 1800 s (celery_app); the lease must outlive it.
@@ -82,10 +83,37 @@ def claim_job(session: Session, job_id: uuid.UUID) -> JobAttempt | None:
     return attempt
 
 
+def attempt_is_current(job_id: uuid.UUID, attempt_id: uuid.UUID) -> ColumnElement[bool]:
+    """Zombie fence: the attempt is still running and is the job's latest attempt.
+
+    The sweeper marks a reclaimed attempt `failed` and a re-claim creates a higher attempt_no,
+    so a worker that outlived its lease fails this check in the final UPDATE ... WHERE.
+    """
+    latest = (
+        select(func.max(JobAttempt.attempt_no)).where(JobAttempt.job_id == job_id).scalar_subquery()
+    )
+    return exists().where(
+        JobAttempt.id == attempt_id,
+        JobAttempt.job_id == job_id,
+        JobAttempt.status == "running",
+        JobAttempt.attempt_no == latest,
+    )
+
+
+def _lock_job(session: Session, job_id: uuid.UUID) -> None:
+    """Serialize with the sweeper and concurrent workers on the job row until commit."""
+    session.execute(
+        select(ProcessingJob.id).where(ProcessingJob.id == job_id).with_for_update()
+    ).one()
+
+
 def _persist_results(
     session: Session, job: ProcessingJob, attempt: JobAttempt, output: PipelineOutput
 ) -> uuid.UUID:
     assert job.document_id is not None
+    _lock_job(session, job.id)
+    if not session.scalar(select(attempt_is_current(job.id, attempt.id))):
+        raise state.IllegalTransition(None, "result-write by a non-current attempt")
     document = session.get_one(Document, job.document_id)
     status = "partial" if output.stage_errors else "completed"
     run = ExtractionRun(
@@ -138,7 +166,9 @@ def _persist_results(
             method=f.method,
             rule_id=f.rule_id,
             uncalibrated_confidence=f.uncalibrated_confidence,
-            evidence_status="located" if f.evidence else "unlocated",
+            evidence_status=(
+                "located" if f.evidence else ("unlocated" if f.found else "not_applicable")
+            ),
         )
         session.add(fld)
         session.flush()
@@ -157,13 +187,11 @@ def _persist_results(
             )
 
     document.page_count = len(output.pages) or document.page_count
-    document.doc_type = output.doc_type
-    document.language = output.language
+    if output.doc_type != "unknown":  # never overwrite the uploaded type with "unknown"
+        document.doc_type = output.doc_type
+    if output.language != "unknown":
+        document.language = output.language
     document.status = "PROCESSED"
-    attempt.status = "partial" if output.stage_errors else "succeeded"
-    attempt.stage_timings = dict(output.stage_timings)
-    attempt.error = dict(output.stage_errors) or None
-    attempt.finished_at = datetime.now(UTC)
     cursor = attempt.started_at
     for stage, ms in output.stage_timings.items():
         if stage not in STAGE_NAMES:
@@ -190,7 +218,15 @@ def _persist_results(
         final = state.PARTIALLY_COMPLETED
     else:
         final = state.COMPLETED
-    state.transition(session, job.id, final, current_run_id=run.id)
+    # Fenced: the UPDATE matches only while this attempt is still the job's current one. The
+    # attempt row is finalised after it, so the guard still sees status == "running".
+    state.transition(
+        session, job.id, final, guard=attempt_is_current(job.id, attempt.id), current_run_id=run.id
+    )
+    attempt.status = "partial" if output.stage_errors else "succeeded"
+    attempt.stage_timings = dict(output.stage_timings)
+    attempt.error = dict(output.stage_errors) or None
+    attempt.finished_at = datetime.now(UTC)
     return run.id
 
 
@@ -203,6 +239,11 @@ def _fail(
     retry: bool,
 ) -> Outcome:
     session.rollback()
+    _lock_job(session, job_id)
+    if not session.scalar(select(attempt_is_current(job_id, attempt_id))):
+        session.rollback()
+        log.warning("job.zombie_failure_discarded", job_id=str(job_id), attempt_id=str(attempt_id))
+        return Outcome.DISCARDED
     attempt = session.get_one(JobAttempt, attempt_id)
     attempt.status = "failed"
     attempt.error = {"category": err.category, "message": err.message}
@@ -263,6 +304,16 @@ def run_job(
         try:
             _persist_results(session, job, attempt, output)
             session.commit()
+        except state.IllegalTransition:
+            # Zombie: lease reclaimed or a newer attempt owns the job. Discard, never overwrite.
+            session.rollback()
+            log.warning(
+                "job.zombie_result_discarded",
+                job_id=str(job_id),
+                attempt_id=str(attempt_id),
+                attempt_no=attempt_no,
+            )
+            return Outcome.DISCARDED
         except IntegrityError:
             # A run for this attempt already exists: another delivery won. Keep its result.
             session.rollback()

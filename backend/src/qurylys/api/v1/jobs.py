@@ -9,6 +9,7 @@ from qurylys.api.errors import ApiProblem
 from qurylys.api.schemas import JobError, JobOut
 from qurylys.db.models import JobAttempt, ProcessingJob
 from qurylys.db.session import get_db
+from qurylys.documents.service import cancel_job
 
 router = APIRouter(tags=["jobs"])
 
@@ -35,6 +36,7 @@ def job_out(db: Session, job: ProcessingJob) -> JobOut:
         document_id=job.document_id,
         kind=job.kind,
         status=job.status,
+        cancel_requested=job.cancel_requested,
         attempts=count,
         error=error,
         stage_timings=timings,
@@ -49,3 +51,8 @@ def get_job(job_id: uuid.UUID, db: Annotated[Session, Depends(get_db)]) -> JobOu
     if job is None:
         raise ApiProblem(404, "not-found", "Job not found")
     return job_out(db, job)
+
+
+@router.post("/jobs/{job_id}/cancel", response_model=JobOut)
+def cancel(job_id: uuid.UUID, db: Annotated[Session, Depends(get_db)]) -> JobOut:
+    return job_out(db, cancel_job(db, job_id))

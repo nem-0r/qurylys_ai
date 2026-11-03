@@ -14,7 +14,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import ColumnElement, select, update
 from sqlalchemy.orm import Session
 
 from qurylys.db.models import ProcessingJob
@@ -61,10 +61,18 @@ def _allowed_from(to_status: str) -> list[str]:
     return [src for src, targets in LEGAL_TRANSITIONS.items() if to_status in targets]
 
 
-def transition(session: Session, job_id: uuid.UUID, to_status: str, **fields: Any) -> ProcessingJob:
+def transition(
+    session: Session,
+    job_id: uuid.UUID,
+    to_status: str,
+    *,
+    guard: ColumnElement[bool] | None = None,
+    **fields: Any,
+) -> ProcessingJob:
     """Atomically move a job to `to_status`; raise IllegalTransition if not allowed.
 
-    Extra `fields` (error_message, current_run_id...) are set in the same UPDATE.
+    Extra `fields` (error_message, current_run_id...) are set in the same UPDATE. `guard` is an
+    extra WHERE condition (zombie fencing: "my attempt is still the current one").
     Timestamps queued_at/started_at/finished_at are set automatically.
     """
     allowed = _allowed_from(to_status)
@@ -78,9 +86,12 @@ def transition(session: Session, job_id: uuid.UUID, to_status: str, **fields: An
         values["started_at"] = now
     elif to_status in TERMINAL:
         values["finished_at"] = now
+    conditions = [ProcessingJob.id == job_id, ProcessingJob.status.in_(allowed)]
+    if guard is not None:
+        conditions.append(guard)
     stmt = (
         update(ProcessingJob)
-        .where(ProcessingJob.id == job_id, ProcessingJob.status.in_(allowed))
+        .where(*conditions)
         .values(**values)
         .returning(ProcessingJob)
         .execution_options(populate_existing=True)

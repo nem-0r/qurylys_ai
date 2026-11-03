@@ -8,14 +8,14 @@ Every task is done only when its acceptance check was RUN and passed (record evi
 | W1-01 | Frontend shell + design system + mock layer | codex | done | lint/typecheck/build/vitest pass; visual check |
 | W1-02 | Commit docs (BP, PRD, arch, data model, API, ADR-006/007) | opus:main | done | committed |
 | W1-03 | Cross-doc consistency review (BP ↔ DATA_MODEL ↔ API ↔ brief) | sonnet:code-reviewer | done | findings list; fixes applied |
-| W1-04 | DB models W1 (project, document, document_page, processing_job, job_attempt, extraction_run, extracted_field, field_evidence, field_review) + Alembic initial migration | sonnet:backend-engineer | doing | `alembic upgrade head` on docker pg; unit tests |
-| W1-05 | Storage abstraction (local FS, sha256, immutable originals, safe paths) | sonnet:backend-engineer | doing | tests incl. path traversal, duplicate |
-| W1-06 | Projects + documents API (upload multipart, size/type validation, dedupe → 409/200, 202 + job) | sonnet:backend-engineer | doing | API tests; problem+json errors |
-| W1-07 | Celery app + process_document task + job state machine + idempotency | sonnet:backend-engineer | doing | duplicate-delivery test; illegal transition test |
+| W1-04 | DB models W1 (project, document, document_page, processing_job, job_attempt, extraction_run, extracted_field, field_evidence, field_review) + Alembic initial migration | sonnet:backend-engineer | done | `alembic upgrade head` on docker pg; unit tests |
+| W1-05 | Storage abstraction (local FS, sha256, immutable originals, safe paths) | sonnet:backend-engineer | done | tests incl. path traversal, duplicate |
+| W1-06 | Projects + documents API (upload multipart, size/type validation, dedupe → 409/200, 202 + job) | sonnet:backend-engineer | done | API tests; problem+json errors |
+| W1-07 | Celery app + process_document task + job state machine + idempotency | sonnet:backend-engineer | done | duplicate-delivery test; illegal transition test |
 | W1-08 | PyMuPDF inspection + text blocks + bbox (rotation-normalized, top-left points) | sonnet:ai-inference-engineer | done | tests: rotated page, empty PDF, corrupt PDF, scanned detection |
 | W1-09 | Rule-based contract field extraction (RU/KZ regex: number, date, amount, parties, deadline) + evidence | opus:main design / sonnet impl | doing | golden synthetic fixtures RU+KZ |
 | W1-10 | Synthetic contract PDFs generator (RU, KZ, mixed, rotated) | haiku:docs-writer→sonnet | done | fixtures in datasets/synthetic |
-| W1-11 | Fields/pages/file endpoints + review (append-only) | sonnet:backend-engineer | doing | API tests |
+| W1-11 | Fields/pages/file endpoints + review (append-only) | sonnet:backend-engineer | done | API tests |
 | W1-12 | Wire frontend Document Analyzer to real API, highlight evidence | codex | todo | E2E: upload → see highlight |
 | W1-13 | Independent review of W1 | codex review + sonnet:code-reviewer | todo | blocking findings fixed |
 | W1-14 | Owner explanation + exercise (Russian) | opus:main | todo | delivered |
@@ -35,3 +35,4 @@ LangChain tools + tool-calling eval; LangGraph review with interrupt/checkpoint;
 - 2026-11-03 iter2: W1-03 review done (40 items) → W1 code fixes sent to backend agent; research items in DOC_REVIEW_BACKLOG.md; redis noeviction set.
 - 2026-11-03 iter3: W1-08/W1-10 + rules verified (114 passed, ruff/mypy clean) and committed.
 - 2026-11-03 iter4: W1-01 web verified (lint/typecheck/build ok, vitest 34/34, screenshots ok) and committed. Follow-up: RU number format (comma decimal), decimal-string money in mocks.
+- 2026-11-03 iter5: backend core verified (177 unit + 26 integ) and committed. Next: wire real pipeline (adapter), /process /reprocess /cancel, zombie fencing, Content-Length guard.

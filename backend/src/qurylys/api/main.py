@@ -7,11 +7,14 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 from qurylys import __version__
 from qurylys.api.errors import ApiProblem, install_error_handlers
+from qurylys.api.upload_limit import UploadSizeLimitMiddleware
 from qurylys.api.v1 import documents, jobs, projects
 from qurylys.core.config import get_settings
 from qurylys.db.session import engine
 
 app = FastAPI(title="Qurylys AI", version=__version__)
+# Added before the request-id middleware so that one stays outermost and tags 413 responses.
+app.add_middleware(UploadSizeLimitMiddleware)
 install_error_handlers(app)
 app.add_middleware(
     CORSMiddleware,

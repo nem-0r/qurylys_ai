@@ -133,6 +133,13 @@ class ProcessingJob(Base):
             postgresql_where=text("status IN ('QUEUED', 'PROCESSING', 'RETRYING')"),
         ),
         Index("ix_processing_job_document_id", "document_id"),
+        # At most one active job per document; makes /process and /reprocess race-free.
+        Index(
+            "uq_processing_job_active_document",
+            "document_id",
+            unique=True,
+            postgresql_where=text("status IN ('PENDING', 'QUEUED', 'PROCESSING', 'RETRYING')"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = _pk()
@@ -259,7 +266,8 @@ class ExtractedField(Base):
             name="uq_extracted_field_extraction_run_id_field_name",
         ),
         CheckConstraint(
-            _in("value_type", ("string", "date", "decimal", "party", "currency")), name="value_type"
+            _in("value_type", ("string", "date", "decimal", "party", "currency", "deadline")),
+            name="value_type",
         ),
         CheckConstraint(_in("method", ("rule", "ocr", "llm", "vlm")), name="method"),
         CheckConstraint(

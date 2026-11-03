@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     hosted_llm_budget_usd: float = Field(default=20.0, ge=0)
 
     job_max_attempts: int = Field(default=3, ge=1)
+    pipeline_runner: Literal["pymupdf", "unconfigured"] = "pymupdf"
 
     ollama_base_url: str = "http://localhost:11434"
 

@@ -49,11 +49,19 @@ class JobOut(BaseModel):
     document_id: uuid.UUID | None
     kind: str
     status: str
+    cancel_requested: bool = False
     attempts: int
     error: JobError | None
     stage_timings: dict[str, Any] | None
     created_at: datetime
     finished_at: datetime | None
+
+
+class ReprocessRequest(BaseModel):
+    """Only the deterministic `rule` method exists so far; llm/vlm arrive with later phases."""
+
+    methods: list[Literal["rule"]] = Field(default=["rule"], min_length=1)
+    provider: str | None = None
 
 
 class UploadAccepted(BaseModel):

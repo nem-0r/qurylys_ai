@@ -8,7 +8,7 @@ from typing import Any, BinaryIO
 
 import pymupdf
 import structlog
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -251,3 +251,141 @@ def upload_document(
     except Exception as exc:
         log.error("upload.enqueue_failed", job_id=str(job.id), error=str(exc))
     return body
+
+
+ACTIVE_JOB_STATUSES = (state.PENDING, state.QUEUED, state.PROCESSING, state.RETRYING)
+
+
+def _active_conflict(active_id: uuid.UUID) -> ApiProblem:
+    return ApiProblem(
+        409,
+        "job-active",
+        "Job already active",
+        "The document already has an active processing job",
+        active_job_id=str(active_id),
+        code="E_JOB_ACTIVE",
+    )
+
+
+def _active_job_id(session: Session, document_id: uuid.UUID) -> uuid.UUID | None:
+    return session.scalar(
+        select(ProcessingJob.id).where(
+            ProcessingJob.document_id == document_id,
+            ProcessingJob.status.in_(ACTIVE_JOB_STATUSES),
+        )
+    )
+
+
+def start_job(
+    session: Session,
+    enqueue: Enqueuer,
+    *,
+    document_id: uuid.UUID,
+    kind: str,
+    methods: list[str],
+    idempotency_key: str | None,
+) -> dict[str, Any]:
+    """Create a QUEUED process/reprocess job for a document and publish it. Returns the Job body.
+
+    409 when the document already has an active job (also enforced by a partial unique index, so
+    two concurrent requests cannot both win). Every job gets its own extraction_run when it
+    finishes; earlier runs and reviews are never touched.
+    """
+    scope = f"{kind}:{document_id}"
+    request_hash = hashlib.sha256(f"{kind}|{','.join(methods)}".encode()).hexdigest()
+    if idempotency_key:
+        replay = _replay_or_conflict(session, scope, idempotency_key, request_hash)
+        if replay is not None:
+            return replay
+    active = _active_job_id(session, document_id)
+    if active is not None:
+        raise _active_conflict(active)
+
+    try:
+        job = ProcessingJob(id=new_id(), document_id=document_id, kind=kind)
+        session.add(job)
+        session.flush()
+        job = state.transition(session, job.id, state.QUEUED)
+        body = JobOut(
+            id=job.id,
+            document_id=document_id,
+            kind=job.kind,
+            status=job.status,
+            attempts=0,
+            error=None,
+            stage_timings=None,
+            created_at=job.created_at,
+            finished_at=None,
+        ).model_dump(mode="json")
+        if idempotency_key:
+            session.add(
+                IdempotencyRecord(
+                    key=idempotency_key,
+                    scope=scope,
+                    request_hash=request_hash,
+                    response_status=202,
+                    response_body=body,
+                )
+            )
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        winner = _active_job_id(session, document_id)
+        if winner is not None:
+            raise _active_conflict(winner) from exc
+        if idempotency_key:
+            replay = _replay_or_conflict(session, scope, idempotency_key, request_hash)
+            if replay is not None:
+                return replay
+        raise
+    try:
+        enqueue(job.id)
+    except Exception as exc:  # job stays QUEUED; the sweeper re-publishes it
+        log.error("job.enqueue_failed", job_id=str(job.id), error=str(exc))
+    return body
+
+
+def cancel_job(session: Session, job_id: uuid.UUID) -> ProcessingJob:
+    """QUEUED/RETRYING/PENDING -> CANCELLED now; PROCESSING -> cancel_requested (the worker
+    honours it at the stage boundary, keeping its results); terminal -> 409."""
+    job = session.get(ProcessingJob, job_id)
+    if job is None:
+        raise ApiProblem(404, "not-found", "Job not found")
+    if job.status in state.TERMINAL:
+        raise ApiProblem(
+            409, "job-terminal", "Job already finished", f"Job is {job.status}", code="E_TERMINAL"
+        )
+    try:
+        job = state.transition(
+            session,
+            job_id,
+            state.CANCELLED,
+            guard=ProcessingJob.status.in_((state.PENDING, state.QUEUED, state.RETRYING)),
+            cancel_requested=True,
+        )
+    except state.IllegalTransition:
+        session.rollback()
+        # A worker claimed it first. Flag it, unless it finished meanwhile.
+        flagged = session.execute(
+            update(ProcessingJob)
+            .where(
+                ProcessingJob.id == job_id,
+                ProcessingJob.status.not_in(tuple(state.TERMINAL)),
+            )
+            .values(cancel_requested=True)
+            .returning(ProcessingJob)
+            .execution_options(populate_existing=True)
+        ).scalar_one_or_none()
+        if flagged is None:
+            session.rollback()
+            current = session.get_one(ProcessingJob, job_id)
+            raise ApiProblem(
+                409,
+                "job-terminal",
+                "Job already finished",
+                f"Job is {current.status}",
+                code="E_TERMINAL",
+            ) from None
+        job = flagged
+    session.commit()
+    return job
