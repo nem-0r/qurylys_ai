@@ -8,7 +8,7 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from qurylys import __version__
 from qurylys.api.errors import ApiProblem, install_error_handlers
 from qurylys.api.upload_limit import UploadSizeLimitMiddleware
-from qurylys.api.v1 import documents, jobs, projects, research
+from qurylys.api.v1 import chat, documents, jobs, projects, research
 from qurylys.core.config import get_settings
 from qurylys.db.session import engine
 
@@ -23,7 +23,7 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["Location", "ETag", "X-Request-ID"],
 )
-for _router in (projects.router, documents.router, jobs.router, research.router):
+for _router in (projects.router, documents.router, jobs.router, research.router, chat.router):
     app.include_router(_router, prefix="/api/v1")
 
 

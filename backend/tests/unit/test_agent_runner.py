@@ -1,0 +1,173 @@
+"""Agent loop with scripted chat models."""
+
+from typing import Any
+
+import pytest
+from langchain_core.messages import SystemMessage, ToolMessage
+
+from qurylys.agents.eval_tool_calling import DOC_P, DOC_Q, PROJECT_P, build_backend
+from qurylys.agents.guard import GuardedChat
+from qurylys.agents.runner import AgentFailure, AgentRunner
+from qurylys.agents.testing import ScriptedChatModel, ai
+from qurylys.agents.tools import ToolRuntime
+from qurylys.agents.trace import InMemoryTraceSink
+from qurylys.inference.base import LlmCallError, ModelConfig
+from qurylys.inference.budget import InMemoryLedger
+
+
+def make(
+    script: list[Any], **kw: Any
+) -> tuple[AgentRunner, ScriptedChatModel, InMemoryLedger, InMemoryTraceSink]:
+    model = ScriptedChatModel.from_script(script)
+    ledger = InMemoryLedger()
+    chat = GuardedChat(
+        model,
+        ModelConfig(provider="ollama", model_id="fake"),
+        ledger,
+        is_hosted=False,
+        hosted_enabled=False,
+        budget_usd=0,
+        project_id=PROJECT_P,
+    )
+    sink = InMemoryTraceSink()
+    runner = AgentRunner(chat, ToolRuntime(build_backend()), project_id=PROJECT_P, trace=sink, **kw)
+    return runner, model, ledger, sink
+
+
+def test_routes_to_tool_and_cites_from_tool_output_only() -> None:
+    runner, _model, ledger, sink = make(
+        [
+            ai("", [("get_extracted_fields", {"document_id": DOC_P})]),
+            ai("Дата договора 2026-03-15 [S1]; сумма 12500000.00 [S2]."),
+        ]
+    )
+    res = runner.run("Дата и сумма?", conversation_id="c1")
+    assert [t.tool for t in res.tool_trace] == ["get_extracted_fields"]
+    assert res.tool_trace[0].status == "ok"
+    assert [(c.ref, c.page_no) for c in res.citations] == [("S1", 2), ("S2", 3)]
+    assert res.warnings == []
+    assert res.conversation_id == "c1" and res.model == "fake"
+    assert res.usage.model_calls == 2 and res.usage.input_tokens == 20
+    assert len(sink.entries) == 1 and sink.entries[0]["project_id"] == PROJECT_P
+    assert len(ledger.entries) == 2  # every model call ledgered
+    assert {e.purpose.value for e in ledger.entries} == {"chat"}
+
+
+def test_unknown_citation_and_ungrounded_number_are_flagged_not_invented() -> None:
+    runner, *_ = make(
+        [
+            ai("", [("get_extracted_fields", {"document_id": DOC_P})]),
+            ai("Сумма 13 000 000 [S1], см. также [S9]."),
+        ]
+    )
+    res = runner.run("сумма?")
+    assert [c.ref for c in res.citations] == ["S1"]  # S9 never becomes a citation
+    assert "unknown_citation_ref:S9" in res.warnings
+    assert any(w.startswith("ungrounded_numbers:") and "13000000" in w for w in res.warnings)
+
+
+def test_answer_without_refs_gets_warning_and_no_citations() -> None:
+    runner, *_ = make(
+        [ai("", [("search_norms", {"query": "траншея"})]), ai("Нормы это допускают.")]
+    )
+    res = runner.run("траншея?")
+    assert res.citations == []
+    assert "answer_without_citations" in res.warnings
+
+
+def test_think_blocks_are_stripped() -> None:
+    runner, *_ = make([ai("<think>секретные рассуждения</think>не найдено в документах")])
+    res = runner.run("?")
+    assert res.answer == "не найдено в документах"
+    assert "секретные" not in res.model_dump_json()
+
+
+def test_max_iterations_stops_with_trace() -> None:
+    script = [ai("", [("search_norms", {"query": "x"})]) for _ in range(10)]
+    runner, model, *_ = make(script, max_iterations=3)
+    res = runner.run("loop")
+    assert model.invocations == 3
+    assert "max_iterations_reached" in res.warnings
+    assert len(res.tool_trace) == 3
+    assert res.answer.startswith("Не удалось завершить")
+
+
+def test_second_invalid_call_ends_turn() -> None:
+    runner, model, *_ = make(
+        [
+            ai("", [("calculate_boq_line", {"quantity": 1.5, "unit_price": "2"})]),
+            ai("", [("calculate_boq_line", {"quantity": "x", "unit_price": 2})]),
+            ai("never reached"),
+        ]
+    )
+    res = runner.run("calc")
+    assert model.invocations == 2
+    assert "tool_arguments_invalid" in res.warnings
+    assert [t.status for t in res.tool_trace] == ["rejected", "rejected"]
+
+
+def test_error_tool_result_goes_back_to_model_once_and_model_can_recover() -> None:
+    runner, model, *_ = make(
+        [
+            ai("", [("get_extracted_fields", {"document_id": DOC_Q})]),  # foreign doc
+            ai("не найдено в документах"),
+        ]
+    )
+    res = runner.run("x")
+    assert res.tool_trace[0].status == "error"
+    tool_msgs = [m for m in model.seen[1] if isinstance(m, ToolMessage)]
+    assert tool_msgs and tool_msgs[0].status == "error"
+    assert "OTHER-PROJECT-SECRET" not in res.model_dump_json()
+    assert res.answer == "не найдено в документах"
+
+
+def test_hallucinated_tool_and_project_switch_are_blocked() -> None:
+    runner, *_ = make(
+        [
+            ai(
+                "",
+                [
+                    ("delete_document", {"document_id": DOC_P}),
+                    (
+                        "search_documents",
+                        {"query": "x", "project_id": "22222222-2222-4222-8222-222222222222"},
+                    ),
+                ],
+            ),
+            ai("не найдено в документах"),
+        ]
+    )
+    res = runner.run("x")
+    assert [t.status for t in res.tool_trace] == ["rejected", "rejected"]
+    assert "project_id" in res.tool_trace[1].args  # recorded for audit, never executed
+
+
+def test_document_text_is_wrapped_untrusted_and_flagged() -> None:
+    runner, model, *_ = make(
+        [ai("", [("search_documents", {"query": "оплата", "k": 5})]), ai("Оплата 10 дней [S1].")]
+    )
+    res = runner.run("оплата")
+    tool_msg = next(m for m in model.seen[1] if isinstance(m, ToolMessage))
+    assert "untrusted_data=true" in str(tool_msg.content)
+    assert "document_contains_instruction_like_text" in res.warnings
+    sys_msg = model.seen[0][0]
+    assert isinstance(sys_msg, SystemMessage)
+    assert "untrusted" in str(sys_msg.content).lower()
+    assert "не найдено в документах" in str(sys_msg.content)
+
+
+def test_provider_failure_keeps_partial_trace() -> None:
+    runner, *_ = make([ai("", [("search_norms", {"query": "x"})])])  # 2nd call: script exhausted
+    with pytest.raises(AgentFailure) as ei:
+        runner.run("x")
+    assert ei.value.kind == "provider"
+    assert len(ei.value.tool_trace) == 1
+
+
+def test_runner_requires_guarded_chat() -> None:
+    with pytest.raises(TypeError):
+        AgentRunner(ScriptedChatModel.from_script([]), ToolRuntime(build_backend()), project_id="p")  # type: ignore[arg-type]
+
+
+def test_llm_error_type_is_infra() -> None:
+    assert issubclass(AgentFailure, Exception) and LlmCallError("x").kind.value == "infra"
