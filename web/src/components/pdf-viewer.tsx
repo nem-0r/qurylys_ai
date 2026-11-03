@@ -9,10 +9,16 @@ import { scalePdfBbox, type HighlightRect, type PdfEvidence } from "@/lib/bbox";
 export interface PdfViewerProps {
   fileUrl: string;
   evidence?: PdfEvidence;
+  sourcePage?: number;
   pages?: import("@/lib/api/types").DocumentPage[];
 }
 
-export function PdfViewer({ fileUrl, evidence, pages }: PdfViewerProps) {
+export function PdfViewer({
+  fileUrl,
+  evidence,
+  sourcePage,
+  pages,
+}: PdfViewerProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
@@ -71,15 +77,16 @@ export function PdfViewer({ fileUrl, evidence, pages }: PdfViewerProps) {
   }, []);
 
   useEffect(() => {
+    const targetPage = evidence?.page ?? sourcePage;
     if (
       !document ||
-      !evidence ||
-      evidence.page < 1 ||
-      evidence.page > document.numPages
+      !targetPage ||
+      targetPage < 1 ||
+      targetPage > document.numPages
     )
       return;
-    queueMicrotask(() => setPage(evidence.page));
-  }, [document, evidence]);
+    queueMicrotask(() => setPage(targetPage));
+  }, [document, evidence, sourcePage]);
 
   useEffect(() => {
     if (!document) return;
@@ -166,7 +173,8 @@ export function PdfViewer({ fileUrl, evidence, pages }: PdfViewerProps) {
             <ChevronLeft size={16} />
           </button>
           <span className="tabular-nums">
-            {ru.pdf.page} {page.toLocaleString("ru-RU")} {ru.pdf.of} {document?.numPages.toLocaleString("ru-RU") ?? "—"}
+            {ru.pdf.page} {page.toLocaleString("ru-RU")} {ru.pdf.of}{" "}
+            {document?.numPages.toLocaleString("ru-RU") ?? "—"}
           </span>
           <button
             className="button"
@@ -186,7 +194,9 @@ export function PdfViewer({ fileUrl, evidence, pages }: PdfViewerProps) {
           >
             <Minus size={16} />
           </button>
-          <span className="tabular-nums">{Math.round(zoom * 100).toLocaleString("ru-RU")}%</span>
+          <span className="tabular-nums">
+            {Math.round(zoom * 100).toLocaleString("ru-RU")}%
+          </span>
           <button
             className="button"
             aria-label={ru.pdf.zoomIn}

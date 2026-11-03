@@ -1,39 +1,94 @@
 "use client";
-import Link from "next/link";
-import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { Bot, Code2, Send, Terminal } from "lucide-react";
-import { api } from "@/lib/api/client";
-import type { ChatMessage } from "@/lib/api/types";
+import { useEffect, useRef, useState } from "react";
+import { Bot, Send } from "lucide-react";
+import { useChatMutation } from "@/lib/api/chat";
+import type { ChatAnswer, ChatRequest } from "@/lib/api/chat-types";
 import { ru } from "@/lib/i18n";
 import { useWorkspace } from "./providers";
 import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
-import { Badge } from "./ui/badge";
+import { AnswerPanel, ChatFailure } from "./chat-answer";
 import { Button } from "./ui/button";
-function Conversation({ projectId }: { projectId: string }) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+
+type Turn = { id: string; input: ChatRequest } & (
+  | { status: "pending" }
+  | { status: "answered"; answer: ChatAnswer }
+  | { status: "failed"; error: Error }
+);
+function PendingTurn() {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const startedAt = Date.now();
+    const timer = setInterval(
+      () => setElapsed(Math.floor((Date.now() - startedAt) / 1000)),
+      1000,
+    );
+    return () => clearInterval(timer);
+  }, []);
+  return (
+    <p role="status" className="chat-pending">
+      {ru.assistant.thinking}{" "}
+      <span className="tabular-nums">
+        {elapsed} {ru.assistant.seconds}
+      </span>
+    </p>
+  );
+}
+export function Conversation({ projectId }: { projectId: string }) {
+  const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");
-  const mutation = useMutation({
-    mutationFn: (message: string) => api.chat(projectId, message),
-    onSuccess: (message) => setMessages((current) => [...current, message]),
-  });
-  const tools = messages.flatMap((m) => m.tools ?? []);
+  const [conversationId] = useState(() => crypto.randomUUID());
+  const mutation = useChatMutation(projectId);
+  // Prevent a second keyboard event before React renders the pending mutation.
+  const sending = useRef(false);
+  const bottom = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ block: "nearest" });
+  }, [turns]);
+  function send(input: ChatRequest, retryId?: string) {
+    if (sending.current) return;
+    sending.current = true;
+    const id = retryId ?? crypto.randomUUID();
+    const pending: Turn = { id, input, status: "pending" };
+    setTurns((current) =>
+      retryId
+        ? current.map((turn) => (turn.id === id ? pending : turn))
+        : [...current, pending],
+    );
+    mutation.mutate(input, {
+      onSuccess: (answer) =>
+        setTurns((current) =>
+          current.map((turn) =>
+            turn.id === id ? { id, input, status: "answered", answer } : turn,
+          ),
+        ),
+      onError: (error) =>
+        setTurns((current) =>
+          current.map((turn) =>
+            turn.id === id ? { id, input, status: "failed", error } : turn,
+          ),
+        ),
+      onSettled: () => {
+        sending.current = false;
+      },
+    });
+  }
   function submit(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault();
     const message = draft.trim();
-    if (!message || mutation.isPending) return;
-    setMessages((current) => [
-      ...current,
-      { id: crypto.randomUUID(), role: "user", content: message },
-    ]);
+    if (!message || sending.current) return;
     setDraft("");
-    mutation.mutate(message);
+    send({ message, conversation_id: conversationId });
   }
   return (
-    <div className="chat-layout">
-      <section className="chat-panel">
-        <div className="chat-messages" aria-live="polite">
-          {!messages.length ? (
+    <div className="chat-layout assistant-conversation">
+      <section className="chat-panel" aria-label={ru.assistant.title}>
+        <div
+          className="chat-messages"
+          role="log"
+          aria-label={ru.assistant.title}
+          aria-live="polite"
+        >
+          {!turns.length ? (
             <div className="chat-empty">
               <span className="assistant-mark">
                 <Bot size={28} strokeWidth={1.3} />
@@ -42,53 +97,59 @@ function Conversation({ projectId }: { projectId: string }) {
               <p className="muted">{ru.assistant.hint}</p>
             </div>
           ) : (
-            messages.map((message) => (
-              <article
-                key={message.id}
-                className={`chat-message chat-${message.role}`}
-              >
-                <div className="message-label">
-                  {message.role === "user"
-                    ? ru.assistant.you
-                    : ru.assistant.model}
-                </div>
-                <p>{message.content}</p>
-                {!!message.sources?.length && (
-                  <div className="source-links">
-                    {message.sources.map((source, index) => (
-                      <Link
-                        key={`${source.document_id}-${source.field_id}`}
-                        href={`/analyzer?document=${source.document_id}&field=${source.field_id}`}
-                      >
-                        {ru.assistant.source} {index + 1}
-                      </Link>
-                    ))}
-                  </div>
-                )}
-              </article>
+            turns.map((turn) => (
+              <div className="chat-turn" key={turn.id}>
+                <article className="chat-message chat-user">
+                  <div className="message-label">{ru.assistant.you}</div>
+                  <p>{turn.input.message}</p>
+                </article>
+                <article className="chat-message chat-assistant">
+                  {turn.status === "pending" ? (
+                    <PendingTurn />
+                  ) : turn.status === "answered" ? (
+                    <AnswerPanel answer={turn.answer} />
+                  ) : (
+                    <ChatFailure
+                      error={turn.error}
+                      retry={() => send(turn.input, turn.id)}
+                      disabled={mutation.isPending}
+                    />
+                  )}
+                </article>
+              </div>
             ))
           )}
-          {mutation.isPending && (
-            <p role="status" className="muted">
-              {ru.assistant.thinking}
-            </p>
-          )}
-          {mutation.isError && (
-            <ErrorState retry={() => mutation.mutate(mutation.variables)} />
-          )}
+          <div ref={bottom} />
         </div>
         <form className="chat-composer" onSubmit={submit}>
-          <label className="sr-only" htmlFor="message">
-            {ru.assistant.placeholder}
-          </label>
-          <textarea
-            id="message"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder={ru.assistant.placeholder}
-            required
-            maxLength={8000}
-          />
+          <div className="chat-composer-input">
+            <label className="sr-only" htmlFor="message">
+              {ru.assistant.placeholder}
+            </label>
+            <textarea
+              id="message"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.nativeEvent.isComposing
+                ) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
+              aria-describedby="composer-hint"
+              placeholder={ru.assistant.placeholder}
+              required
+              maxLength={4000}
+            />
+            <p className="muted" id="composer-hint">
+              {ru.assistant.composerHint}
+            </p>
+            <p className="muted">{ru.assistant.turnHint}</p>
+          </div>
           <Button
             type="submit"
             size="icon"
@@ -99,43 +160,6 @@ function Conversation({ projectId }: { projectId: string }) {
           </Button>
         </form>
       </section>
-      <aside className="trace-panel">
-        <div className="panel-toolbar">
-          <h2>
-            <Terminal size={16} />
-            {ru.assistant.trace}
-          </h2>
-        </div>
-        {!tools.length ? (
-          <div className="trace-empty">
-            <Code2 size={24} />
-            <p>{ru.assistant.traceHint}</p>
-          </div>
-        ) : (
-          tools.map((tool) => (
-            <article className="tool-call" key={tool.id}>
-              <div className="tool-heading">
-                <code>{tool.name}</code>
-                <Badge
-                  tone={
-                    tool.status === "failed"
-                      ? "danger"
-                      : tool.status === "completed"
-                        ? "success"
-                        : "info"
-                  }
-                >
-                  {ru.assistant.statuses[tool.status]}
-                </Badge>
-              </div>
-              <h3>{ru.assistant.args}</h3>
-              <pre>{JSON.stringify(tool.args, null, 2)}</pre>
-              <h3>{ru.assistant.result}</h3>
-              <pre>{JSON.stringify(tool.result, null, 2)}</pre>
-            </article>
-          ))
-        )}
-      </aside>
     </div>
   );
 }

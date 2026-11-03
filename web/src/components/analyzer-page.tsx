@@ -8,6 +8,11 @@ import { useJob } from "@/lib/api/polling";
 import { ApiProblem } from "./api-problem";
 import { api } from "@/lib/api/client";
 import type { PdfEvidence } from "@/lib/bbox";
+import {
+  citationEvidence,
+  citationLocation,
+  type CitationLocation,
+} from "@/lib/chat";
 import { ru } from "@/lib/i18n";
 import { PdfViewer } from "./pdf-viewer";
 import { useWorkspace } from "./providers";
@@ -17,9 +22,11 @@ import { Button } from "./ui/button";
 function AnalyzerDocument({
   id,
   fieldId,
+  source,
 }: {
   id: string;
   fieldId: string | null;
+  source: CitationLocation;
 }) {
   const client = useQueryClient();
   const reprocess = useMutation({
@@ -56,6 +63,7 @@ function AnalyzerDocument({
   });
   const evidence =
     selected?.evidence ??
+    citationEvidence(source, pages.data) ??
     (initial?.evidence[0] ? toPdf(initial.evidence[0]) : undefined);
   if (document.isPending) return <Loading />;
   if (document.isError)
@@ -95,12 +103,15 @@ function AnalyzerDocument({
         <PdfViewer
           fileUrl={api.file(document.data)}
           evidence={evidence}
+          sourcePage={source.page}
           pages={pages.data}
         />
         <section className="fields-panel" aria-label={ru.analyzer.fields}>
           <div className="fields-title">
             <h2>{ru.analyzer.fields}</h2>
-            <span className="count">{fields.data?.length.toLocaleString("ru-RU") ?? "—"}</span>
+            <span className="count">
+              {fields.data?.length.toLocaleString("ru-RU") ?? "—"}
+            </span>
           </div>
           {fields.isPending ? (
             <Loading />
@@ -183,9 +194,10 @@ export function AnalyzerPage() {
         <Empty title={ru.common.noProject} />
       ) : selected ? (
         <AnalyzerDocument
-          key={selected}
+          key={`${selected}-${params.get("page")}-${params.get("bbox")}-${params.get("field")}`}
           id={selected}
           fieldId={params.get("field")}
+          source={citationLocation(params)}
         />
       ) : documents.isError ? (
         <ErrorState retry={documents.refetch} error={documents.error} />

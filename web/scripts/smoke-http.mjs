@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-const base = process.env.WEB_SMOKE_URL || "http://127.0.0.1:3100";
+const base = process.env.WEB_SMOKE_URL || "http://localhost:3101";
 const pages = [
   "/",
   "/projects",

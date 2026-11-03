@@ -146,20 +146,6 @@ export interface Finding {
   document_id: string;
   evidence?: PdfEvidence;
 }
-export interface ToolTrace {
-  id: string;
-  name: string;
-  args: Record<string, unknown>;
-  result: unknown;
-  status: "running" | "completed" | "failed";
-}
-export interface ChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  sources?: { document_id: string; field_id: string }[];
-  tools?: ToolTrace[];
-}
 export type { Experiment, ExperimentStatus } from "./research-types";
 export { EXPERIMENT_STATUSES } from "./research-types";
 export interface UploadResponse {

@@ -1,8 +1,8 @@
-// Run against an existing backend: API_URL=http://localhost:8000 node scripts/smoke-api.mjs
+// Run against an existing backend: API_URL=http://localhost:8001 node scripts/smoke-api.mjs
 // Creates a synthetic project/document. No worker required; QUEUED is a valid result.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-const base = `${(process.env.API_URL ?? "http://localhost:8000").replace(/\/$/, "")}/api/v1`;
+const base = `${(process.env.API_URL ?? "http://localhost:8001").replace(/\/$/, "")}/api/v1`;
 const projectResponse = await fetch(`${base}/projects`, {
   method: "POST", headers: { "Content-Type": "application/json" },
   body: JSON.stringify({ name: "W1-12 API smoke", allow_hosted_llm: false }),

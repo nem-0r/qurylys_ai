@@ -27,9 +27,7 @@ export function parseResearchJson(text: string): unknown {
   );
 }
 async function researchRequest<T>(path: string, body?: unknown): Promise<T> {
-  // Same-origin rewrite avoids requiring backend CORS changes for preview port 3101.
-  const origin = typeof window === "undefined" ? API_URL : "";
-  const response = await fetch(`${origin}/api/v1/research${path}`, {
+  const response = await fetch(`${API_URL}/api/v1/research${path}`, {
     ...(body === undefined
       ? {}
       : { method: "POST", body: JSON.stringify(body) }),

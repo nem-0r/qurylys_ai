@@ -1754,3 +1754,171 @@ dd {
 .config-grid dd {
   overflow-wrap: anywhere;
 }
+
+/* Every answer retains its own sources, notices and operation timeline. */
+.chat-layout.assistant-conversation {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 1080px;
+  margin-inline: auto;
+  min-height: 600px;
+}
+.chat-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.chat-turn .chat-assistant {
+  width: 100%;
+  max-width: 100%;
+  white-space: normal;
+}
+.answer-text {
+  white-space: pre-wrap;
+}
+.chat-composer-input {
+  flex: 1;
+  min-width: 0;
+}
+.chat-composer-input textarea {
+  display: block;
+  width: 100%;
+}
+.chat-composer-input > p {
+  font-size: 10px;
+  margin: 4px 8px;
+}
+.chat-pending {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  color: var(--muted);
+}
+.citation-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+.citation-chip {
+  display: inline-flex;
+  align-items: center;
+  text-align: left;
+  font-size: 11px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--primary);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+button.citation-chip,
+a.citation-chip {
+  cursor: pointer;
+}
+.citation-chip:hover {
+  border-color: var(--primary);
+}
+.citation-popover {
+  position: relative;
+  z-index: 60;
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 20px 48px 20px 20px;
+  background: var(--surface);
+  color: var(--foreground);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.citation-popover > button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+}
+.citation-popover p {
+  margin-top: 8px;
+}
+.citation-popover-arrow {
+  fill: var(--surface);
+}
+.chat-notice,
+.chat-error-card {
+  padding: 14px 16px;
+  margin-top: 12px;
+  border-radius: 6px;
+  background: var(--warning-bg);
+  color: var(--warning);
+  border: 1px solid currentColor;
+}
+.chat-error-card {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.chat-failure h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.chat-failure p {
+  margin-top: 8px;
+}
+.chat-failure a {
+  display: block;
+  margin-top: 12px;
+  text-decoration: underline;
+}
+.chat-failure .button {
+  margin-top: 12px;
+}
+.chat-trace {
+  border-top: 1px solid var(--border-strong);
+  margin-top: 16px;
+  padding-top: 12px;
+}
+.chat-trace > summary {
+  cursor: pointer;
+  color: var(--primary);
+  font-weight: 600;
+}
+.chat-trace > p {
+  margin-top: 12px;
+}
+.tool-timeline {
+  list-style: decimal;
+  padding: 0 0 0 20px;
+  margin: 12px 0 0;
+  border-left: 2px solid var(--border-strong);
+}
+.tool-timeline .tool-call {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+.tool-timeline pre {
+  overflow: auto;
+  white-space: pre;
+  max-height: 280px;
+}
+.tool-summary {
+  padding: 12px;
+  white-space: pre-wrap;
+}
+.deterministic-label {
+  padding: 12px 12px 0;
+}
+.chat-usage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin-top: 16px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.chat-usage > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.chat-usage dd {
+  overflow-wrap: anywhere;
+}

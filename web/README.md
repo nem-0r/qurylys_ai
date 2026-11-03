@@ -28,7 +28,7 @@ Public environment variables are compiled into the browser bundle: rebuild after
 - Project creation, searchable project table, workspace and PDF dropzone (25 MiB limit and PDF header check), original-file access and all eight processing states. Jobs poll `/jobs/{id}` with exponential backoff from 1 to 30 seconds and stop at COMPLETED, PARTIALLY_COMPLETED, FAILED or CANCELLED.
 - PDF/field split view, page navigation, zoom, source overlays, rule/OCR/LLM/VLM method styles, validation states, approval and reason-required corrections. Original extracted values stay immutable; corrections and approvals append to review history.
 - Findings grouped into all five categories with severity, provenance, affected fields and source links. Differences between contract and BoQ are not automatically errors.
-- Project-isolated assistant conversation with a separate tool trace showing arguments, results, status and source links. No chain-of-thought is displayed.
+- Project-isolated assistant conversation using the real chat API, with per-answer citations, warnings, usage and collapsible tool timelines. No chain-of-thought is displayed.
 - Research Lab uses the research API for experiment creation/freeze, pilot/final run creation, progress, cursor-paginated calls and start/pause/resume/cancel. Config statuses (draft/frozen/superseded) and run kinds/statuses are separate. The matrix counts all planned call pages, including model and infrastructure failures. Analysis results remain empty until the API exposes them.
 
 ## Demo boundaries
@@ -97,7 +97,7 @@ Uploads send multipart `file` and `doc_type`, with a UUID `Idempotency-Key` for 
 
 RFC 9457 errors retain title, detail, validation errors, request ID and duplicate document ID. Duplicate uploads link to the existing document; 413 and 415/422 show upload guidance. Reviews send `expected_seq`, optional `reason_code` and comment; conflicts refetch fields before the user retries. Current and candidate values come from the backend; null values display **Не найдено**. Decimal strings use NBSP thousands separators and comma decimals without passing through JS floating point.
 
-Research is wired to the mounted research routes. Browser research requests use the same-origin `/api/v1/research/*` Next.js rewrite to the configured backend (default port 8001), so preview port 3101 does not require a backend CORS change. Other feature availability depends on the mounted backend routes.
+Research is wired to the mounted research routes. All browser API requests, including Research and Chat, go directly to `NEXT_PUBLIC_API_URL` (default `http://localhost:8001`) with backend CORS. There are no Next.js API rewrites. The backend allows `http://localhost:3101`, `http://localhost:3100` and `http://localhost:3000`. Other feature availability depends on the mounted backend routes.
 
 ## Structure
 
@@ -141,7 +141,7 @@ npm run test
 npm run build
 node scripts/check-contrast.mjs
 npm audit --omit=dev
-# With the production preview running on port 3100:
+# With the production preview running on port 3101:
 npm run smoke:http
 ```
 
@@ -162,3 +162,41 @@ Run the preview with `npm run dev -- --port 3101` (or `npm run start -- --port 3
 - No analysis/export endpoints are mounted. The results section displays “Анализ ещё не выполнен” and never derives accuracy from `outcome=ok`.
 
 Validation and live limitations are recorded in [RESEARCH-SMOKE.md](./RESEARCH-SMOKE.md).
+
+
+## AI Assistant
+
+Preview: `NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run dev -- --port 3101`.
+For production, build with those same public variables, then `npm run start -- --port 3101`.
+
+`api.chat` sends `{message, conversation_id}` to `POST /api/v1/projects/{id}/chat`.
+The TanStack mutation does not retry automatically. Enter sends, Shift+Enter inserts a newline,
+and IME composition does not submit. Messages are limited to the backend's 4,000 characters.
+Each project conversation stays in memory and resets when switching projects/reloading. The
+backend currently processes each question independently; `conversation_id` groups the trace,
+not a server-side message history. The composer explains this limitation.
+
+Each answer shows the public model text, citation chips, amber warning notices, model/usage,
+and its own collapsed operation timeline. `calculate_boq_line` is labelled
+“Детерминированный расчёт”; other answer text is labelled “Текст модели”. Only the public
+response fields are rendered. Private reasoning fields are ignored, and reasoning tags are
+removed from answer text as defense in depth. Tool arguments are escaped, pretty-printed JSON.
+
+Document chips navigate to `/analyzer?document=…&page=…&bbox=…`. Coordinates remain PDF points;
+the existing overlay uses the selected page's real dimensions from `/documents/{id}/pages`.
+No A4 dimensions or normalized geometry are invented. Missing geometry still allows document
+and page navigation. Norm chips open a keyboard-accessible Radix popover with clause ID and title.
+
+RFC 9457 problems map by HTTP status and type: 503 `model-not-configured` shows the setup card,
+429 `budget-exceeded` shows the budget notice, and 503 `model-unavailable` offers an explicit
+retry. Any returned partial `tool_trace` remains attached to the failed turn. Other HTTP/network
+failures stay generic. The setup link serves a bundled copy of the repository's
+`docs/DEV_SETUP.md` at `/docs/DEV_SETUP.md`; refresh `public/docs/DEV_SETUP.md` when that source changes.
+
+`NEXT_PUBLIC_USE_MOCKS=true` uses the same answer schema, labels its fixtures synthetic, reports
+zero model calls/cost, and never substitutes data on a failed live request.
+
+With the real backend and preview running, `npm run smoke:chat` POSTs to the live endpoint and
+renders the actual problem through the setup component. It also checks CORS preflight and
+preview/setup-doc availability. This is a component-render/HTTP smoke, not browser interaction.
+See [CHAT-SMOKE.md](./CHAT-SMOKE.md) for measured results and limitations.

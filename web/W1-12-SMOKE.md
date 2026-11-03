@@ -1,3 +1,5 @@
+> Historical W1-12 report. Current API requests use port 8001 and the preview runs on 3101; see [CHAT-SMOKE.md](./CHAT-SMOKE.md).
+
 # W1-12 verification — 2026-11-03
 
 All implementation changes are within `web/`. No commit created. The workspace contains concurrent backend changes which were left untouched.
@@ -36,4 +38,4 @@ Browser automation was unavailable: native Chrome and Safari control were denied
 
 The actual backend mounts projects, documents and jobs only. Findings, assistant and research remain provisional and show errors in live mode; their explicit mock mode remains usable.
 
-To repeat the API smoke, run the backend then `cd web && API_URL=http://localhost:8000 node scripts/smoke-api.mjs`. For manual UI verification use `NEXT_PUBLIC_USE_MOCKS=false NEXT_PUBLIC_API_URL=http://localhost:8000 npm run build`, then `npm start` on port 3000 (the backend's default allowed origin). Open the project, upload a PDF, observe QUEUED, then run the returned job synchronously with the backend's storage setting and verify the completion link, field values and source highlights.
+To repeat the API smoke, run the backend then `cd web && API_URL=http://localhost:8001 node scripts/smoke-api.mjs`. For manual UI verification use `NEXT_PUBLIC_USE_MOCKS=false NEXT_PUBLIC_API_URL=http://localhost:8001 npm run build`, then `npm start` on port 3000 (the backend's default allowed origin). Open the project, upload a PDF, observe QUEUED, then run the returned job synchronously with the backend's storage setting and verify the completion link, field values and source highlights.

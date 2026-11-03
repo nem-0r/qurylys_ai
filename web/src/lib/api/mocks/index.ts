@@ -1,5 +1,6 @@
+import type { ChatRequest } from "../chat-types";
+import { syntheticChat } from "./chat";
 import type {
-  ChatMessage,
   DocumentRecord,
   ExtractedField,
   Finding,
@@ -274,35 +275,10 @@ export const mockApi = {
       ),
     );
   },
-  async chat(projectId: string, message: string): Promise<ChatMessage> {
-    const pending = documents
-      .filter((d) => d.project_id === projectId)
-      .flatMap((d) =>
-        (fields[d.id] ?? [])
-          .filter((f) => !f.reviews.length)
-          .map((f) => ({
-            document_id: d.id,
-            field_id: f.id,
-            key: f.field_name,
-          })),
-      );
-    return {
-      id: id(),
-      role: "assistant",
-      content: ru.assistant.demoReply,
-      tools: [
-        {
-          id: id(),
-          name: "list_unreviewed_fields",
-          args: { project_id: projectId, question: message },
-          result: { synthetic: true, fields: pending },
-          status: "completed",
-        },
-      ],
-      sources: pending.map((f) => ({
-        document_id: f.document_id,
-        field_id: f.field_id,
-      })),
-    };
+  async chat(projectId: string, input: ChatRequest) {
+    const documentId = documents.find(
+      (d) => d.project_id === projectId && d.id === "demo-contract",
+    )?.id;
+    return syntheticChat(input, documentId);
   },
 };

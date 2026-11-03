@@ -1,5 +1,4 @@
 import type {
-  ChatMessage,
   DocumentPage,
   DocumentRecord,
   ExtractedField,
@@ -13,6 +12,7 @@ import type {
   ReviewInput,
   UploadResponse,
 } from "./types";
+import type { ChatAnswer, ChatRequest, ToolTraceEntry } from "./chat-types";
 export const USE_MOCKS = process.env.NEXT_PUBLIC_USE_MOCKS === "true";
 export const API_URL = (
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001"
@@ -26,6 +26,8 @@ export interface Problem {
   request_id?: string;
   details?: string[];
   errors?: { loc: string[]; msg: string }[];
+  tool_trace?: ToolTraceEntry[];
+  model?: string;
 }
 export class ApiError extends Error {
   constructor(
@@ -157,12 +159,12 @@ export const api = {
     USE_MOCKS
       ? (await mocks()).findings(id)
       : request(`/projects/${key(id)}/findings`),
-  chat: async (id: string, message: string): Promise<ChatMessage> =>
+  chat: async (id: string, input: ChatRequest): Promise<ChatAnswer> =>
     USE_MOCKS
-      ? (await mocks()).chat(id, message)
+      ? (await mocks()).chat(id, input)
       : request(`/projects/${key(id)}/chat`, {
           method: "POST",
-          body: JSON.stringify({ message }),
+          body: JSON.stringify(input),
         }),
   experiments: async () =>
     (await import("./research")).researchApi.experiments(),

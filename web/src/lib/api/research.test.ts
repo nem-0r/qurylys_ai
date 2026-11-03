@@ -35,13 +35,16 @@ describe("research wire contract", () => {
       "http://localhost:8001/api/v1/research/experiments?limit=50&cursor=opaque%2B%2F%3D",
     ]);
   });
-  it("uses the same-origin research proxy in a browser, independent of backend CORS", async () => {
+  it("uses the configured API origin in the browser, like all other APIs", async () => {
     vi.stubGlobal("window", {});
+    vi.stubEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001/");
     const fetch = vi.fn().mockResolvedValue(Response.json({ id: "config" }));
     vi.stubGlobal("fetch", fetch);
     const { researchApi } = await import("./research");
     await researchApi.experiment("config");
-    expect(fetch.mock.calls[0][0]).toBe("/api/v1/research/experiments/config");
+    expect(fetch.mock.calls[0][0]).toBe(
+      "http://localhost:8001/api/v1/research/experiments/config",
+    );
   });
   it("preserves exact seeds and leaves escaped raw output strings intact", async () => {
     const { parseResearchJson } = await import("./research");

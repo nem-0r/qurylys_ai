@@ -1,3 +1,5 @@
+> Historical research verification. The research-only proxy described below has since been removed; all API calls now use direct `NEXT_PUBLIC_API_URL` plus CORS. See [CHAT-SMOKE.md](./CHAT-SMOKE.md).
+
 # Research Lab validation — 2026-11-04
 
 All implementation and documentation changes for this task are in `web/`. No commit was created. Existing concurrent backend and other workspace changes were left untouched.
