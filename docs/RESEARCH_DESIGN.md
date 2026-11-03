@@ -162,7 +162,7 @@ Formulas are in ANALYSIS_PLAN §3. In words: unit scores → per-call field scor
 | Parameter | E1 (hosted) | E2 (local) |
 |---|---|---|
 | Model | one low-cost non-reasoning hosted model, **exact dated snapshot id** (no `latest` alias); chosen after pilot by pre-stated criteria (section 14) | Qwen3 via Ollama, exact tag + model digest + quantisation (download > 1 GB is a human gate) |
-| Temperature | **0** (D11) | **0**, Qwen3 thinking disabled (`think: false`) |
+| Temperature | **0** (D11) | **0**, Qwen3 thinking disabled (`reasoning_effort: "none" (OpenAI-compatible route; native /api/chat uses think: false)`) |
 | top_p | 1 | 1 |
 | max output tokens | 2,048 (frozen); `finish_reason = length` with unparseable JSON → `invalid_json` | same; `num_ctx` set explicitly ≥ prompt + 2,048 and checked against `prompt_eval_count` (Ollama truncates silently otherwise) |
 | Output mode | provider JSON mode on; strict schema-constrained decoding **off** (keeps `invalid_json` measurable and comparable) | `format: "json"` |

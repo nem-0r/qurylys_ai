@@ -1,11 +1,19 @@
 """Application settings loaded from environment variables (12-factor style)."""
 
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ModelPrice(BaseModel):
+    """USD per 1M tokens. Filled by the owner from the provider pricing page; never hardcoded."""
+
+    input_per_1m: Decimal = Field(ge=0)
+    output_per_1m: Decimal = Field(ge=0)
 
 
 class Settings(BaseSettings):
@@ -23,7 +31,10 @@ class Settings(BaseSettings):
     # External model providers are opt-in. Keys are never logged.
     hosted_llm_enabled: bool = False
     hosted_llm_api_key: SecretStr | None = None
-    hosted_llm_budget_usd: float = Field(default=20.0, ge=0)
+    hosted_llm_budget_usd: float = Field(default=3.0, ge=0)  # DECISIONS D27: pilot gate $3
+    hosted_llm_base_url: str | None = None  # e.g. an OpenAI-compatible /v1 endpoint
+    # model_id -> price; env QURYLYS_LLM_PRICES as JSON {id: {input_per_1m, output_per_1m}}
+    llm_prices: dict[str, ModelPrice] = Field(default_factory=dict)
 
     job_max_attempts: int = Field(default=3, ge=1)
     pipeline_runner: Literal["pymupdf", "unconfigured"] = "pymupdf"
