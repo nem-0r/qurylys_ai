@@ -1,0 +1,6 @@
+{
+  "file": "encrypted.pdf",
+  "expected_error": "PdfEncryptedError",
+  "user_password": "synthetic-pw",
+  "expected": null
+}

@@ -1,0 +1,46 @@
+"""Extraction output contracts (names follow docs/DATA_MODEL.md extracted_field/field_evidence)."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class FieldStatus(StrEnum):
+    FOUND = "found"
+    NOT_FOUND = "not_found"
+
+
+class Evidence(BaseModel):
+    """Where a value came from. bbox: [x0, y0, x1, y1] points, displayed top-left origin."""
+
+    model_config = ConfigDict(frozen=True)
+
+    page_no: int = Field(ge=1)
+    bbox: tuple[float, float, float, float]
+    page_width: float
+    page_height: float
+    text_span: str
+    char_start: int = Field(ge=0, description="Offset in the page text built by PageText")
+    char_end: int = Field(ge=0)
+    source: Literal["text_layer"] = "text_layer"
+
+
+class ExtractedField(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    field_name: str
+    value_type: Literal["string", "date", "decimal", "party", "currency", "deadline"]
+    status: FieldStatus
+    raw_value: str | None = None
+    # Strings, ISO dates, Decimal-as-string, or small JSON objects (party, deadline).
+    normalized_value: str | dict[str, Any] | None = None
+    method: Literal["rule"] = "rule"
+    rule_id: str | None = None
+    evidence: Evidence | None = None
+
+    @classmethod
+    def not_found(cls, field_name: str, value_type: str) -> ExtractedField:
+        return cls(field_name=field_name, value_type=value_type, status=FieldStatus.NOT_FOUND)

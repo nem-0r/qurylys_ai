@@ -1,0 +1,5 @@
+{
+  "file": "empty.pdf",
+  "expected_error": "PdfEmptyError",
+  "expected": null
+}

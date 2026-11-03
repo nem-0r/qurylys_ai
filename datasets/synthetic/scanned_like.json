@@ -1,0 +1,22 @@
+{
+  "file": "scanned_like.pdf",
+  "language": "ru",
+  "pages": [
+    {
+      "width": 595.0,
+      "height": 842.0,
+      "rotation": 0
+    }
+  ],
+  "probable_scanned": true,
+  "has_text_layer": false,
+  "expected": {
+    "contract_number": null,
+    "contract_date": null,
+    "customer": null,
+    "contractor": null,
+    "total_amount": null,
+    "currency": null,
+    "completion_deadline": null
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "file": "contract_ru_rotated90.pdf",
+  "language": "ru",
+  "pages": [
+    {
+      "width": 842.0,
+      "height": 595.0,
+      "rotation": 90
+    }
+  ],
+  "note": "Same content as contract_ru.pdf drawn upright, then /Rotate 90 applied.",
+  "expected": {
+    "contract_number": "15/СМР-2025",
+    "contract_date": "2025-03-15",
+    "customer": {
+      "legal_form": "ТОО",
+      "name": "Демо Строй"
+    },
+    "contractor": {
+      "legal_form": "АО",
+      "name": "Тест Монтаж"
+    },
+    "total_amount": "1250000.00",
+    "currency": "KZT",
+    "completion_deadline": {
+      "kind": "date",
+      "date": "2025-12-31"
+    }
+  }
+}

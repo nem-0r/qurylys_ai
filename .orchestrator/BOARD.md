@@ -6,16 +6,16 @@ Every task is done only when its acceptance check was RUN and passed (record evi
 | ID | Task | Owner | Status | Acceptance |
 |---|---|---|---|---|
 | W1-01 | Frontend shell + design system + mock layer | codex | doing | lint/typecheck/build/vitest pass; visual check |
-| W1-02 | Commit docs (BP, PRD, arch, data model, API, ADR-006/007) | opus:main | todo | committed |
-| W1-03 | Cross-doc consistency review (BP ↔ DATA_MODEL ↔ API ↔ brief) | sonnet:code-reviewer | todo | findings list; fixes applied |
-| W1-04 | DB models W1 (project, document, document_page, processing_job, job_attempt, extraction_run, extracted_field, field_evidence, field_review) + Alembic initial migration | sonnet:backend-engineer | todo | `alembic upgrade head` on docker pg; unit tests |
-| W1-05 | Storage abstraction (local FS, sha256, immutable originals, safe paths) | sonnet:backend-engineer | todo | tests incl. path traversal, duplicate |
-| W1-06 | Projects + documents API (upload multipart, size/type validation, dedupe → 409/200, 202 + job) | sonnet:backend-engineer | todo | API tests; problem+json errors |
-| W1-07 | Celery app + process_document task + job state machine + idempotency | sonnet:backend-engineer | todo | duplicate-delivery test; illegal transition test |
-| W1-08 | PyMuPDF inspection + text blocks + bbox (rotation-normalized, top-left points) | sonnet:ai-inference-engineer | todo | tests: rotated page, empty PDF, corrupt PDF, scanned detection |
-| W1-09 | Rule-based contract field extraction (RU/KZ regex: number, date, amount, parties, deadline) + evidence | opus:main design / sonnet impl | todo | golden synthetic fixtures RU+KZ |
-| W1-10 | Synthetic contract PDFs generator (RU, KZ, mixed, rotated) | haiku:docs-writer→sonnet | todo | fixtures in datasets/synthetic |
-| W1-11 | Fields/pages/file endpoints + review (append-only) | sonnet:backend-engineer | todo | API tests |
+| W1-02 | Commit docs (BP, PRD, arch, data model, API, ADR-006/007) | opus:main | done | committed |
+| W1-03 | Cross-doc consistency review (BP ↔ DATA_MODEL ↔ API ↔ brief) | sonnet:code-reviewer | done | findings list; fixes applied |
+| W1-04 | DB models W1 (project, document, document_page, processing_job, job_attempt, extraction_run, extracted_field, field_evidence, field_review) + Alembic initial migration | sonnet:backend-engineer | doing | `alembic upgrade head` on docker pg; unit tests |
+| W1-05 | Storage abstraction (local FS, sha256, immutable originals, safe paths) | sonnet:backend-engineer | doing | tests incl. path traversal, duplicate |
+| W1-06 | Projects + documents API (upload multipart, size/type validation, dedupe → 409/200, 202 + job) | sonnet:backend-engineer | doing | API tests; problem+json errors |
+| W1-07 | Celery app + process_document task + job state machine + idempotency | sonnet:backend-engineer | doing | duplicate-delivery test; illegal transition test |
+| W1-08 | PyMuPDF inspection + text blocks + bbox (rotation-normalized, top-left points) | sonnet:ai-inference-engineer | doing | tests: rotated page, empty PDF, corrupt PDF, scanned detection |
+| W1-09 | Rule-based contract field extraction (RU/KZ regex: number, date, amount, parties, deadline) + evidence | opus:main design / sonnet impl | doing | golden synthetic fixtures RU+KZ |
+| W1-10 | Synthetic contract PDFs generator (RU, KZ, mixed, rotated) | haiku:docs-writer→sonnet | doing | fixtures in datasets/synthetic |
+| W1-11 | Fields/pages/file endpoints + review (append-only) | sonnet:backend-engineer | doing | API tests |
 | W1-12 | Wire frontend Document Analyzer to real API, highlight evidence | codex | todo | E2E: upload → see highlight |
 | W1-13 | Independent review of W1 | codex review + sonnet:code-reviewer | todo | blocking findings fixed |
 | W1-14 | Owner explanation + exercise (Russian) | opus:main | todo | delivered |
@@ -31,3 +31,5 @@ LangChain tools + tool-calling eval; LangGraph review with interrupt/checkpoint;
 
 ## Log
 - 2026-11-03: M0 done (commit 2785b26). Docs written by agents. Codex W1-01 running.
+- 2026-11-03 iter1: docs committed (163e2d7); dispatched backend-core (W1-04..07,11), pdf+rules+synthetic (W1-08..10), doc consistency review (W1-03).
+- 2026-11-03 iter2: W1-03 review done (40 items) → W1 code fixes sent to backend agent; research items in DOC_REVIEW_BACKLOG.md; redis noeviction set.

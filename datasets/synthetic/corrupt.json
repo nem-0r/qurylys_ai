@@ -1,0 +1,5 @@
+{
+  "file": "corrupt.pdf",
+  "expected_error": "PdfCorruptError",
+  "expected": null
+}

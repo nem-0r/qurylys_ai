@@ -1,0 +1,30 @@
+{
+  "file": "contract_mixed.pdf",
+  "language": "mixed",
+  "pages": [
+    {
+      "width": 595.0,
+      "height": 842.0,
+      "rotation": 0
+    }
+  ],
+  "expected": {
+    "contract_number": "33-2025",
+    "contract_date": "2025-03-15",
+    "customer": {
+      "legal_form": "ТОО",
+      "name": "Демо Құрылыс"
+    },
+    "contractor": {
+      "legal_form": "ЖШС",
+      "name": "Тест Монтаж Сервис"
+    },
+    "total_amount": "12000000.00",
+    "currency": "KZT",
+    "completion_deadline": {
+      "kind": "duration",
+      "amount": 120,
+      "unit": "working_day"
+    }
+  }
+}
