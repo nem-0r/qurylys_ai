@@ -1,7 +1,6 @@
 import type {
   ChatMessage,
   DocumentRecord,
-  Experiment,
   ExtractedField,
   Finding,
   Job,
@@ -145,19 +144,6 @@ const findings: Finding[] = [
     provenance: ru.fixtures.provenance,
     review_status: "open",
     document_id: "demo-contract",
-  },
-];
-const experiments: Experiment[] = [
-  {
-    id: "demo-experiment",
-    name: ru.research.sampleName,
-    status: "planned",
-    path: "A",
-    model: ru.research.modelUnset,
-    prompt_version: "draft-01",
-    params: { temperature: 0 },
-    frozen: false,
-    results: [],
   },
 ];
 const copy = <T>(value: T): T => structuredClone(value);
@@ -318,13 +304,5 @@ export const mockApi = {
         field_id: f.field_id,
       })),
     };
-  },
-  async experiments() {
-    return copy(experiments);
-  },
-  async experiment(experimentId: string) {
-    const experiment = experiments.find((e) => e.id === experimentId);
-    if (!experiment) throw new Error("Experiment not found");
-    return copy(experiment);
   },
 };

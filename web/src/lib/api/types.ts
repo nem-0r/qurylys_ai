@@ -160,38 +160,8 @@ export interface ChatMessage {
   sources?: { document_id: string; field_id: string }[];
   tools?: ToolTrace[];
 }
-export const EXPERIMENT_STATUSES = [
-  "planned",
-  "pilot",
-  "in_progress",
-  "completed",
-  "failed",
-  "incomplete",
-] as const;
-export type ExperimentStatus = (typeof EXPERIMENT_STATUSES)[number];
-export interface Experiment {
-  id: string;
-  name: string;
-  status: ExperimentStatus;
-  path: "A" | "B";
-  model: string;
-  prompt_version: string;
-  params: Record<string, unknown>;
-  frozen: boolean;
-  results: ExperimentResult[];
-}
-export interface ExperimentResult {
-  field: FieldKey;
-  language: "RU" | "KZ" | "MIXED";
-  condition: "STANDARD" | "VARIANT";
-  accuracy: number;
-  ci95: [number, number];
-  sample_size: number;
-  errors: Record<
-    "missing" | "incorrect" | "wrong_field" | "hallucinated" | "invalid_json",
-    number
-  >;
-}
+export type { Experiment, ExperimentStatus } from "./research-types";
+export { EXPERIMENT_STATUSES } from "./research-types";
 export interface UploadResponse {
   document_id: string;
   job_id: string;

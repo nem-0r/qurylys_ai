@@ -2,7 +2,6 @@ import type {
   ChatMessage,
   DocumentPage,
   DocumentRecord,
-  Experiment,
   ExtractedField,
   Finding,
   Job,
@@ -16,7 +15,7 @@ import type {
 } from "./types";
 export const USE_MOCKS = process.env.NEXT_PUBLIC_USE_MOCKS === "true";
 export const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001"
 ).replace(/\/$/, "");
 export interface Problem {
   type?: string;
@@ -25,6 +24,7 @@ export interface Problem {
   detail?: string;
   existing_id?: string;
   request_id?: string;
+  details?: string[];
   errors?: { loc: string[]; msg: string }[];
 }
 export class ApiError extends Error {
@@ -164,12 +164,8 @@ export const api = {
           method: "POST",
           body: JSON.stringify({ message }),
         }),
-  experiments: async (): Promise<Experiment[]> =>
-    USE_MOCKS
-      ? (await mocks()).experiments()
-      : request("/research/experiments"),
-  experiment: async (id: string): Promise<Experiment> =>
-    USE_MOCKS
-      ? (await mocks()).experiment(id)
-      : request(`/research/experiments/${key(id)}`),
+  experiments: async () =>
+    (await import("./research")).researchApi.experiments(),
+  experiment: async (id: string) =>
+    (await import("./research")).researchApi.experiment(id),
 };

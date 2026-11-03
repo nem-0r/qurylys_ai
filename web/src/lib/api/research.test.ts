@@ -1,0 +1,195 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+beforeEach(() => {
+  vi.resetModules();
+  vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false");
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+describe("research wire contract", () => {
+  it("uses only port 8001 by default and follows experiment cursors", async () => {
+    vi.stubEnv("NEXT_PUBLIC_API_URL", "");
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({
+          items: [{ id: "a", status: "draft" }],
+          next_cursor: "opaque+/=",
+        }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          items: [{ id: "b", status: "frozen" }],
+          next_cursor: null,
+        }),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const { researchApi } = await import("./research");
+    expect(await researchApi.experiments()).toEqual([
+      { id: "a", status: "draft" },
+      { id: "b", status: "frozen" },
+    ]);
+    expect(fetch.mock.calls.map((c) => c[0])).toEqual([
+      "http://localhost:8001/api/v1/research/experiments?limit=50",
+      "http://localhost:8001/api/v1/research/experiments?limit=50&cursor=opaque%2B%2F%3D",
+    ]);
+  });
+  it("uses the same-origin research proxy in a browser, independent of backend CORS", async () => {
+    vi.stubGlobal("window", {});
+    const fetch = vi.fn().mockResolvedValue(Response.json({ id: "config" }));
+    vi.stubGlobal("fetch", fetch);
+    const { researchApi } = await import("./research");
+    await researchApi.experiment("config");
+    expect(fetch.mock.calls[0][0]).toBe("/api/v1/research/experiments/config");
+  });
+  it("preserves exact seeds and leaves escaped raw output strings intact", async () => {
+    const { parseResearchJson } = await import("./research");
+    const raw =
+      '{"call_order_seed":1152921504606846975,"freeze_manifest":{"seeds":{"model":999999999999999999}},"raw_text":"<script>123456789012345678</script> \\"model\\": 999999999999999999","repetitions":3,"cost_usd":"0.000123"}';
+    expect(parseResearchJson(raw)).toEqual({
+      call_order_seed: "1152921504606846975",
+      freeze_manifest: { seeds: { model: "999999999999999999" } },
+      raw_text:
+        '<script>123456789012345678</script> "model": 999999999999999999',
+      repetitions: 3,
+      cost_usd: "0.000123",
+    });
+  });
+  it("encodes run IDs, opaque call cursors and requests raw output only when asked", async () => {
+    const fetch = vi
+      .fn()
+      .mockImplementation(() =>
+        Promise.resolve(Response.json({ items: [], next_cursor: null })),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const { researchApi } = await import("./research");
+    await researchApi.calls("run/a", {
+      cursor: "NTk=",
+      status: "terminal",
+      include_raw: true,
+    });
+    expect(fetch.mock.calls[0][0]).toBe(
+      "http://localhost:8001/api/v1/research/runs/run%2Fa/calls?limit=50&include_raw=true&cursor=NTk%3D&status=terminal",
+    );
+  });
+  it("loads the complete matrix plan without raw output across all call pages", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ items: [{ id: "one" }], next_cursor: "next" }),
+      )
+      .mockResolvedValueOnce(
+        Response.json({ items: [{ id: "two" }], next_cursor: null }),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const { researchApi } = await import("./research");
+    expect(await researchApi.allCalls("run")).toEqual([
+      { id: "one" },
+      { id: "two" },
+    ]);
+    expect(fetch.mock.calls[1][0]).toContain("include_raw=false&cursor=next");
+  });
+  it("sends create/freeze/run and all four control requests to the actual routes", async () => {
+    const fetch = vi
+      .fn()
+      .mockImplementation(() =>
+        Promise.resolve(Response.json({ id: "result" })),
+      );
+    vi.stubGlobal("fetch", fetch);
+    const { researchApi } = await import("./research");
+    const input = {
+      name: "x",
+      provider: "mock",
+      model_id: "m",
+      prompt_version: "v1",
+      prompt_template_text: {},
+      output_schema: {},
+    };
+    await researchApi.createExperiment(input);
+    await researchApi.freeze("config", {
+      normalization_sha256: "a".repeat(64),
+      scoring_sha256: "b".repeat(64),
+    });
+    await researchApi.createRun("config", {
+      kind: "pilot",
+      dataset_id: "dataset",
+    });
+    for (const action of ["start", "pause", "resume", "cancel"] as const)
+      await researchApi.control("run", action);
+    expect(fetch.mock.calls.map((c) => new URL(c[0]).pathname)).toEqual([
+      "/api/v1/research/experiments",
+      "/api/v1/research/experiments/config/freeze",
+      "/api/v1/research/experiments/config/runs",
+      ...["start", "pause", "resume", "cancel"].map(
+        (a) => `/api/v1/research/runs/run/${a}`,
+      ),
+    ]);
+    expect(fetch.mock.calls.every((c) => c[1].method === "POST")).toBe(true);
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({
+      kind: "pilot",
+      dataset_id: "dataset",
+    });
+  });
+  it("surfaces backend final-run refusal details with no mock fallback", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json(
+          {
+            title: "final run refused",
+            details: [
+              "config is not frozen",
+              "no completed pilot run in the config derivation chain",
+            ],
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+    const { researchApi } = await import("./research");
+    const { errorText } = await import("../research");
+    try {
+      await researchApi.createRun("config", { kind: "final" });
+      expect.fail("must refuse");
+    } catch (error) {
+      expect(errorText(error)).toContain(
+        "no completed pilot run in the config derivation chain",
+      );
+    }
+  });
+});
+describe("research mock wire parity", () => {
+  it("creates a planned pilot, controls it, and exposes cursor pages without synthetic accuracy", async () => {
+    vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "true");
+    const { researchApi } = await import("./research");
+    const config = (await researchApi.experiments())[0];
+    expect(config.status).toBe("draft");
+    expect(config).not.toHaveProperty("results");
+    const run = await researchApi.createRun(config.id, { kind: "pilot" });
+    expect((await researchApi.progress(run.id)).by_status).toEqual({
+      pending: 18,
+      started: 0,
+      terminal: 0,
+    });
+    const first = await researchApi.calls(run.id, { limit: 2 });
+    const second = await researchApi.calls(run.id, {
+      limit: 2,
+      cursor: first.next_cursor,
+    });
+    expect(second.items[0].order_position).toBeGreaterThan(
+      first.items[1].order_position,
+    );
+    await expect(researchApi.control(run.id, "pause")).rejects.toThrow();
+    await researchApi.control(run.id, "start");
+    await researchApi.control(run.id, "pause");
+    expect((await researchApi.progress(run.id)).status).toBe("paused");
+    await researchApi.control(run.id, "resume");
+    expect((await researchApi.progress(run.id)).by_outcome.ok).toBe(1);
+    await researchApi.control(run.id, "cancel");
+    expect((await researchApi.progress(run.id)).status).toBe("cancelled");
+    await expect(
+      researchApi.createRun(config.id, { kind: "final" }),
+    ).rejects.toThrow("final run refused");
+  });
+});

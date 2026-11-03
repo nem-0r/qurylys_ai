@@ -51,7 +51,8 @@ describe("mock workflow", () => {
     });
     expect(await api.documents(project.id)).toEqual([]);
     expect(await api.findings(project.id)).toEqual([]);
-    expect((await api.experiments())[0].results).toEqual([]);
+    expect((await api.experiments())[0].status).toBe("draft");
+    expect((await api.experiments())[0]).not.toHaveProperty("results");
   });
   it("accepts an original without inventing processing or extracted fields", async () => {
     const api = await client();
