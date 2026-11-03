@@ -1,0 +1,38 @@
+# Lightweight local stack for an 8 GB Mac. Heavy services are behind profiles.
+#   core (default): postgres + redis
+#   rag:            + qdrant          -> docker compose --profile rag up -d
+name: qurylys
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: qurylys
+      POSTGRES_PASSWORD: qurylys   # dev-only credentials
+      POSTGRES_DB: qurylys
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U qurylys"]
+      interval: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb"]
+    ports: ["127.0.0.1:6379:6379"]
+    volumes: [redisdata:/data]
+    mem_limit: 192m
+
+  qdrant:
+    image: qdrant/qdrant:v1.15.4
+    profiles: ["rag"]
+    ports: ["127.0.0.1:6333:6333"]
+    volumes: [qdrantdata:/qdrant/storage]
+    mem_limit: 512m
+
+volumes:
+  pgdata:
+  redisdata:
+  qdrantdata:

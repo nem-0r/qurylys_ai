@@ -1,0 +1,48 @@
+[project]
+name = "qurylys"
+version = "0.1.0"
+description = "Bilingual construction document intelligence & research platform"
+requires-python = ">=3.12"
+dependencies = [
+    "alembic>=1.20.1",
+    "celery>=5.6.3",
+    "fastapi>=0.162.0",
+    "psycopg[binary]>=3.3.7",
+    "pydantic-settings>=2.16.2",
+    "pymupdf>=2.1",
+    "python-multipart>=0.0.33",
+    "redis>=8.1.0",
+    "sqlalchemy>=2",
+    "structlog>=26.1.0",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.3",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["integration: requires running Postgres/Redis", "ollama: requires local Ollama"]
+addopts = "-m 'not integration and not ollama'"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]

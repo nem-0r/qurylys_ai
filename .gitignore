@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+# Node
+node_modules/
+.next/
+# Secrets
+.env
+.env.*
+!.env.example
+# Local data — never commit real documents, uploads or model weights
+var/
+datasets/pilot/*
+datasets/research/*
+!datasets/pilot/MANIFEST.md
+!datasets/research/MANIFEST.md
+*.gguf
+*.safetensors
+.DS_Store
