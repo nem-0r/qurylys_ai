@@ -1,4 +1,3 @@
-# ruff: noqa: RUF001
 """Number and date normalization edge cases."""
 
 from __future__ import annotations

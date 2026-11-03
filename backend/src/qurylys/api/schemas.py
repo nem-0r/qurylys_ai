@@ -1,0 +1,135 @@
+"""Request/response models (snake_case, decimals as strings)."""
+
+import uuid
+from datetime import datetime
+from decimal import Decimal
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+
+class ProjectCreate(BaseModel):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    description: Annotated[str, StringConstraints(max_length=2000)] | None = None
+    allow_hosted_llm: bool = False
+
+
+class ProjectOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    description: str | None
+    allow_hosted_llm: bool
+    document_count: int
+    created_at: datetime
+
+
+class DocumentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    project_id: uuid.UUID
+    filename_original: str
+    sha256: str
+    size_bytes: int
+    doc_type: str
+    language: str
+    page_count: int | None
+    status: str
+    created_at: datetime
+
+
+class JobError(BaseModel):
+    category: str | None
+    message: str | None
+
+
+class JobOut(BaseModel):
+    id: uuid.UUID
+    scope: str = "document"
+    document_id: uuid.UUID | None
+    kind: str
+    status: str
+    attempts: int
+    error: JobError | None
+    stage_timings: dict[str, Any] | None
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class UploadAccepted(BaseModel):
+    document_id: uuid.UUID
+    job_id: uuid.UUID
+    job: JobOut
+
+
+class PageOut(BaseModel):
+    page_no: int
+    width: float
+    height: float
+    rotation: int
+    has_text_layer: bool
+    is_probably_scanned: bool
+
+
+class EvidenceOut(BaseModel):
+    page_no: int
+    bbox: list[float]
+    page_width: float
+    page_height: float
+    text_span: str | None
+    source: str
+
+
+class ReviewOut(BaseModel):
+    id: uuid.UUID
+    field_id: uuid.UUID
+    seq: int
+    action: str
+    corrected_value: str | None
+    resulting_value: str | None
+    reason_code: str | None
+    comment: str | None
+    reviewer: str
+    created_at: datetime
+
+
+class FieldOut(BaseModel):
+    id: uuid.UUID
+    field_name: str
+    value_type: str
+    raw_value: str | None
+    normalized_value: str | None
+    current_value: str | None
+    # New prediction that differs from an earlier reviewed value (after reprocessing).
+    candidate_value: str | None = None
+    review_seq: int = 0
+    method: str
+    rule_id: str | None
+    uncalibrated_confidence: Decimal | None
+    evidence_status: str
+    evidence: list[EvidenceOut]
+    validation_status: Literal["ok", "warning", "error", "unchecked"] = "unchecked"
+    reviews: list[ReviewOut]
+
+
+class FieldsOut(BaseModel):
+    extraction_run_id: uuid.UUID | None
+    fields: list[FieldOut]
+
+
+class ReviewCreate(BaseModel):
+    action: Literal["approve", "correct", "reject"]
+    expected_seq: Annotated[int, Field(ge=0)]
+    value: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None = None
+    reason_code: (
+        Literal["ocr_error", "wrong_value", "wrong_field", "formatting", "other"] | None
+    ) = None
+    comment: Annotated[str, StringConstraints(max_length=2000)] | None = None
+    reviewer: Annotated[str, StringConstraints(min_length=1, max_length=120)] = Field(
+        default="local"
+    )
+
+
+class Page[T](BaseModel):
+    items: list[T]
+    next_cursor: str | None

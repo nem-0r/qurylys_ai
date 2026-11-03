@@ -14,6 +14,7 @@ dependencies = [
     "redis>=8.1.0",
     "sqlalchemy>=2",
     "structlog>=26.1.0",
+    "uuid-utils>=1.2.0",
     "uvicorn[standard]>=0.54.0",
 ]
 
@@ -38,11 +39,20 @@ addopts = "-m 'not integration and not ollama'"
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+extend-exclude = ["alembic/versions"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# RU/KZ text is the product: Cyrillic look-alikes in test data are intentional.
+"tests/**" = ["RUF001", "RUF002", "RUF003"]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["celery", "celery.*", "kombu", "kombu.*"]
+ignore_missing_imports = true

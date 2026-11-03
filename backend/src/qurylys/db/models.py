@@ -1,0 +1,348 @@
+"""W1 tables (see docs/DATA_MODEL.md). Enums are text + CHECK; PKs are app-generated UUIDv7."""
+
+import uuid
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+
+from sqlalchemy import (
+    ARRAY,
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    Numeric,
+    SmallInteger,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from qurylys.db.ids import new_id
+from qurylys.db.session import Base
+
+DOC_TYPES = ("contract", "boq", "other", "unknown")
+LANGUAGES = ("ru", "kk", "mixed", "unknown")
+DOC_STATUSES = ("UPLOADED", "PROCESSED", "PROCESSING_FAILED")
+JOB_STATUSES = (
+    "PENDING",
+    "QUEUED",
+    "PROCESSING",
+    "COMPLETED",
+    "PARTIALLY_COMPLETED",
+    "FAILED",
+    "CANCELLED",
+    "RETRYING",
+)
+
+
+def _in(column: str, values: tuple[str, ...]) -> str:
+    return f"{column} IN ({', '.join(repr(v) for v in values)})"
+
+
+def _ts() -> Mapped[datetime]:
+    return mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+def _pk() -> Mapped[uuid.UUID]:
+    return mapped_column(Uuid, primary_key=True, default=new_id)
+
+
+class Project(Base):
+    __tablename__ = "project"
+    __table_args__ = (Index("ix_project_created_at", "created_at"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    name: Mapped[str] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
+    allow_hosted_llm: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _ts()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class Document(Base):
+    __tablename__ = "document"
+    __table_args__ = (
+        UniqueConstraint("project_id", "sha256", name="uq_document_project_id_sha256"),
+        CheckConstraint(_in("doc_type", DOC_TYPES), name="doc_type"),
+        CheckConstraint(_in("language", LANGUAGES), name="language"),
+        CheckConstraint(_in("status", DOC_STATUSES), name="status"),
+        Index("ix_document_project_id_created_at", "project_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("project.id", ondelete="CASCADE"))
+    filename_original: Mapped[str] = mapped_column(Text)
+    storage_key: Mapped[str] = mapped_column(Text, unique=True)
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    mime_type: Mapped[str] = mapped_column(Text, default="application/pdf")
+    doc_type: Mapped[str] = mapped_column(Text, default="unknown", server_default="unknown")
+    doc_type_method: Mapped[str | None] = mapped_column(Text)
+    language: Mapped[str] = mapped_column(Text, default="unknown", server_default="unknown")
+    page_count: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(Text, default="UPLOADED", server_default="UPLOADED")
+    created_at: Mapped[datetime] = _ts()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class DocumentPage(Base):
+    __tablename__ = "document_page"
+    __table_args__ = (
+        UniqueConstraint("document_id", "page_no", name="uq_document_page_document_id_page_no"),
+        CheckConstraint("rotation IN (0, 90, 180, 270)", name="rotation"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("document.id", ondelete="CASCADE"))
+    page_no: Mapped[int] = mapped_column(Integer)
+    width: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    height: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    rotation: Mapped[int] = mapped_column(SmallInteger, default=0)
+    has_text_layer: Mapped[bool] = mapped_column(Boolean)
+    text_char_count: Mapped[int] = mapped_column(Integer, default=0)
+    is_probably_scanned: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ProcessingJob(Base):
+    __tablename__ = "processing_job"
+    __table_args__ = (
+        CheckConstraint(_in("status", JOB_STATUSES), name="status"),
+        CheckConstraint(_in("kind", ("process", "reprocess", "index")), name="kind"),
+        CheckConstraint(_in("scope", ("document", "project", "experiment_run")), name="scope"),
+        CheckConstraint("scope <> 'document' OR document_id IS NOT NULL", name="document_scope"),
+        Index(
+            "ix_processing_job_active_status",
+            "status",
+            postgresql_where=text("status IN ('QUEUED', 'PROCESSING', 'RETRYING')"),
+        ),
+        Index("ix_processing_job_document_id", "document_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    scope: Mapped[str] = mapped_column(Text, default="document", server_default="document")
+    document_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("document.id", ondelete="CASCADE")
+    )
+    kind: Mapped[str] = mapped_column(Text, default="process", server_default="process")
+    status: Mapped[str] = mapped_column(Text, default="PENDING", server_default="PENDING")
+    # use_alter: extraction_run -> job_attempt -> processing_job is a cycle.
+    current_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("extraction_run.id", use_alter=True, name="fk_processing_job_current_run_id"),
+    )
+    cancel_requested: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
+    error_category: Mapped[str | None] = mapped_column(Text)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _ts()
+    queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class JobAttempt(Base):
+    __tablename__ = "job_attempt"
+    __table_args__ = (
+        UniqueConstraint("job_id", "attempt_no", name="uq_job_attempt_job_id_attempt_no"),
+        CheckConstraint(
+            _in("status", ("running", "succeeded", "partial", "failed")), name="status"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("processing_job.id", ondelete="CASCADE"))
+    attempt_no: Mapped[int] = mapped_column(Integer)
+    worker_id: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, default="running")
+    stage_timings: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    error: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    started_at: Mapped[datetime] = _ts()
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+STAGE_NAMES = (
+    "inspect",
+    "detect_language",
+    "text",
+    "ocr",
+    "tables",
+    "extract",
+    "validate",
+    "evidence",
+    "persist",
+)
+
+
+class JobStage(Base):
+    __tablename__ = "job_stage"
+    __table_args__ = (
+        UniqueConstraint(
+            "job_id", "attempt_no", "stage", name="uq_job_stage_job_id_attempt_no_stage"
+        ),
+        CheckConstraint(_in("stage", STAGE_NAMES), name="stage"),
+        CheckConstraint(_in("status", ("succeeded", "failed", "skipped")), name="status"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    job_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("processing_job.id", ondelete="CASCADE"))
+    attempt_no: Mapped[int] = mapped_column(Integer)
+    stage: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    error_code: Mapped[str | None] = mapped_column(Text)
+    error_detail: Mapped[str | None] = mapped_column(Text)
+
+
+class IdempotencyRecord(Base):
+    __tablename__ = "idempotency_record"
+    __table_args__ = (UniqueConstraint("scope", "key", name="uq_idempotency_record_scope_key"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    key: Mapped[str] = mapped_column(Text)
+    scope: Mapped[str] = mapped_column(Text)
+    request_hash: Mapped[str] = mapped_column(String(64))
+    response_status: Mapped[int] = mapped_column(Integer)
+    response_body: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _ts()
+
+
+class ExtractionRun(Base):
+    __tablename__ = "extraction_run"
+    __table_args__ = (
+        # Duplicate delivery of a job can never produce a second run for the same attempt.
+        UniqueConstraint("job_attempt_id", name="uq_extraction_run_job_attempt_id"),
+        CheckConstraint(_in("status", ("completed", "partial", "failed")), name="status"),
+        Index("ix_extraction_run_document_id_created_at", "document_id", text("created_at DESC")),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("document.id", ondelete="CASCADE"))
+    job_attempt_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("job_attempt.id"))
+    pipeline_version: Mapped[str] = mapped_column(Text)
+    methods: Mapped[list[str]] = mapped_column(ARRAY(Text))
+    provider: Mapped[str | None] = mapped_column(Text)
+    model_id: Mapped[str | None] = mapped_column(Text)
+    model_version: Mapped[str | None] = mapped_column(Text)
+    prompt_version: Mapped[str | None] = mapped_column(Text)
+    params: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    raw_output: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = _ts()
+
+
+class ExtractedField(Base):
+    __tablename__ = "extracted_field"
+    __table_args__ = (
+        UniqueConstraint(
+            "extraction_run_id",
+            "field_name",
+            name="uq_extracted_field_extraction_run_id_field_name",
+        ),
+        CheckConstraint(
+            _in("value_type", ("string", "date", "decimal", "party", "currency")), name="value_type"
+        ),
+        CheckConstraint(_in("method", ("rule", "ocr", "llm", "vlm")), name="method"),
+        CheckConstraint(
+            _in("evidence_status", ("located", "unlocated", "not_applicable")),
+            name="evidence_status",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    extraction_run_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("extraction_run.id", ondelete="CASCADE")
+    )
+    field_name: Mapped[str] = mapped_column(Text)
+    value_type: Mapped[str] = mapped_column(Text)
+    raw_value: Mapped[str | None] = mapped_column(Text)
+    normalized_value: Mapped[str | None] = mapped_column(Text)
+    normalized_decimal: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    normalized_date: Mapped[date | None] = mapped_column(Date)
+    method: Mapped[str] = mapped_column(Text)
+    rule_id: Mapped[str | None] = mapped_column(Text)
+    uncalibrated_confidence: Mapped[Decimal | None] = mapped_column(Numeric(5, 4))
+    evidence_status: Mapped[str] = mapped_column(Text, default="unlocated")
+    created_at: Mapped[datetime] = _ts()
+
+    evidence: Mapped[list["FieldEvidence"]] = relationship(
+        viewonly=True, order_by="FieldEvidence.id"
+    )
+
+
+class FieldEvidence(Base):
+    __tablename__ = "field_evidence"
+    __table_args__ = (
+        # boq_line_id arrives with boq_line (W2/W3); until then evidence belongs to a field.
+        CheckConstraint(_in("source", ("text_layer", "ocr", "vlm")), name="source"),
+        Index("ix_field_evidence_extracted_field_id", "extracted_field_id"),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    extracted_field_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("extracted_field.id", ondelete="CASCADE")
+    )
+    document_page_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("document_page.id"))
+    bbox: Mapped[list[Decimal]] = mapped_column(ARRAY(Numeric(10, 2)))
+    text_span: Mapped[str | None] = mapped_column(Text)
+    char_start: Mapped[int | None] = mapped_column(Integer)
+    char_end: Mapped[int | None] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(Text, default="text_layer")
+
+    page: Mapped[DocumentPage] = relationship(viewonly=True)
+
+
+REVIEW_REASONS = ("ocr_error", "wrong_value", "wrong_field", "formatting", "other")
+
+
+class FieldReview(Base):
+    """Append-only. Identity is (document_id, field_name) so reviews survive reprocessing;
+    extracted_field_id records which run's prediction the reviewer looked at."""
+
+    __tablename__ = "field_review"
+    __table_args__ = (
+        UniqueConstraint(
+            "document_id", "field_name", "seq", name="uq_field_review_document_id_field_name_seq"
+        ),
+        CheckConstraint(_in("action", ("approve", "correct", "reject")), name="action"),
+        CheckConstraint(
+            "reason_code IS NULL OR " + _in("reason_code", REVIEW_REASONS), name="reason_code"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("document.id", ondelete="CASCADE"))
+    field_name: Mapped[str] = mapped_column(Text)
+    seq: Mapped[int] = mapped_column(Integer)
+    extracted_field_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("extracted_field.id", ondelete="CASCADE")
+    )
+    action: Mapped[str] = mapped_column(Text)
+    corrected_value: Mapped[str | None] = mapped_column(Text)
+    # Effective value after this review: prediction (approve), corrected (correct), NULL (reject).
+    resulting_value: Mapped[str | None] = mapped_column(Text)
+    reason_code: Mapped[str | None] = mapped_column(Text)
+    comment: Mapped[str | None] = mapped_column(Text)
+    reviewer: Mapped[str] = mapped_column(Text, default="local")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )

@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://qurylys:qurylys@localhost:5432/qurylys"
     redis_url: str = "redis://localhost:6379/0"
 
+    cors_origins: list[str] = ["http://localhost:3000"]
+
     storage_root: Path = Path("../var/storage")
     max_upload_bytes: int = Field(default=25 * 1024 * 1024, gt=0)
 
@@ -22,6 +24,8 @@ class Settings(BaseSettings):
     hosted_llm_enabled: bool = False
     hosted_llm_api_key: SecretStr | None = None
     hosted_llm_budget_usd: float = Field(default=20.0, ge=0)
+
+    job_max_attempts: int = Field(default=3, ge=1)
 
     ollama_base_url: str = "http://localhost:11434"
 

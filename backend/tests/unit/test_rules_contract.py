@@ -1,4 +1,3 @@
-# ruff: noqa: RUF001
 """Contract rules: golden sidecars (ru/kk/mixed/rotated) and inline edge cases."""
 
 from __future__ import annotations
