@@ -49,3 +49,4 @@ LangChain tools + tool-calling eval; LangGraph review with interrupt/checkpoint;
 - iter15: combined commit 5b7f527 (BoQ+validation+findings, LangGraph review, security hardening 21/23). Verified 609u+103i (research excluded), mypy 134 files.
 - NEXT (for Codex lane): web client must send `Authorization: Bearer $NEXT_PUBLIC_API_TOKEN` when configured (backend QURYLYS_API_TOKEN); Validation UI on findings API; Review session UI on /reviews API.
 - NEXT (backend): migration 0005 from .orchestrator/SECURITY_DB_FOLLOWUP.md + RESEARCH_DB_FOLLOWUP.md after research-fix agent finishes.
+- iter16 (after 2nd limit reset): Codex goal loop did 5 iterations (validation UI, auth, BoQ rows, review UI, cancel) → committed eef8b7d (vitest 329). Codex reproduced 3 HIGH concurrency bugs → fix agent dispatched. API restarted (reviews routes live). Research-fix agent resumed.
