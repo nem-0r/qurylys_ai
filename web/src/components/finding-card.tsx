@@ -10,6 +10,7 @@ import { formatDecimal } from "@/lib/decimal";
 import { findingSources, findingTransitions } from "@/lib/validation";
 import { ApiProblem } from "./api-problem";
 import { ErrorState, Loading } from "./feedback";
+import { FINDING_TONES } from "@/lib/status";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "./ui/dialog";
@@ -22,7 +23,7 @@ export function FindingSummary({ finding }: { finding: Pick<Finding, "evidence" 
       <Badge tone={finding.severity === "error" ? "danger" : finding.severity === "warning" ? "warning" : "info"}>
         {t.validation.severity[finding.severity as keyof typeof t.validation.severity] ?? finding.severity}
       </Badge>
-      <span className="small muted">{t.validation.statuses[finding.status] ?? finding.status}</span>
+      <Badge tone={FINDING_TONES[finding.status]}>{t.validation.statuses[finding.status] ?? finding.status}</Badge>
     </div>
     <p>{finding.explanation}</p>
     <dl>
@@ -76,7 +77,7 @@ function FindingReview({ id, projectId, close }: { id: string; projectId: string
   const target = options.includes(status) ? status : options[0];
   return <>
     <p>{finding.explanation}</p>
-    <p className="small muted">{t.validation.statuses[finding.status]} · v{finding.version}</p>
+    <p className="small muted"><Badge tone={FINDING_TONES[finding.status]}>{t.validation.statuses[finding.status]}</Badge> · v{finding.version}</p>
     <form className="finding-review" onSubmit={(event) => {
       event.preventDefault();
       if (target && !query.isFetching && !mutation.isPending) mutation.mutate({ version: finding.version, target });

@@ -25,11 +25,11 @@ import {
   errorText,
   EXPERIMENT_BADGES,
   isLive,
-  outcomeCounts,
   RUN_BADGES,
 } from "@/lib/research";
 import { ResearchAnalysisPanel } from "./research-analysis";
-import { Badge } from "./ui/badge";
+import { Badge, CallBadge } from "./ui/badge";
+import { ResearchStatusSummary } from "./research-status-summary";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent } from "./ui/dialog";
 import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
@@ -405,7 +405,7 @@ export function RunsPanel({ experiment }: { experiment: Experiment }) {
           >
             <code>{run.id}</code>
             <Badge tone="info">{run.kind}</Badge>
-            <Badge tone={RUN_BADGES[state]?.tone}>
+            <Badge tone={RUN_BADGES[state]?.tone} live={state === "in_progress"}>
               {t.runStates[state] ?? state}
             </Badge>
             {runs.isError && <span className="error">{t.ui.staleList}</span>}
@@ -512,7 +512,6 @@ export function RunDetail({
   if (!query.data.config_id) return <p role="alert" className="error">{t.ui.missingConfig}</p>;
   if (query.data.config_id !== configId) return <p role="alert" className="error">{t.ui.wrongConfig}{" "}<code>{query.data.config_id}</code>{t.ui.wrongConfigHelp}</p>;
   const p = query.data,
-    counts = outcomeCounts(p),
     badge = RUN_BADGES[p.status];
   const actions: RunAction[] =
     p.status === "planned"
@@ -535,7 +534,7 @@ export function RunDetail({
           <code>{id}</code>
         </h3>
         <Badge tone="info">{p.kind}</Badge>
-        <Badge tone={badge?.tone}>{t.runStates[p.status] ?? p.status}</Badge>
+        <Badge tone={badge?.tone} live={p.status === "in_progress"}>{t.runStates[p.status] ?? p.status}</Badge>
       </div>
       <Facts values={{ "Config ID": p.config_id, "Dataset ID": p.dataset_id }} />
       <div className="research-controls">
@@ -554,14 +553,7 @@ export function RunDetail({
         <Button variant="ghost" onClick={() => query.refetch()}>{t.ui.refresh}</Button>
       </div>
       {p.failure_reason && <p className="error">{p.failure_reason}</p>}
-      <div className="research-counts" aria-live="polite">
-        {Object.entries(counts).map(([name, count]) => (
-          <div key={name}>
-            <span>{name}</span>
-            <strong>{count}</strong>
-          </div>
-        ))}
-      </div>
+      <ResearchStatusSummary progress={p} />
       <p>
         Terminal: {p.by_status.terminal} / {p.planned_calls} · Cost USD
         (ledger): <code>{p.cost_usd}</code>
@@ -725,7 +717,7 @@ function CallsInspector({
               "schema_error",
               "infra_failure",
             ].map((o) => (
-              <option key={o}>{o}</option>
+              <option key={o} value={o}>{({ pending: t.ui.callPending, started: t.ui.callStarted, ok: t.ui.callOk, model_failure: t.ui.callModelFailure, invalid_json: t.ui.callInvalidJson, schema_error: t.ui.callSchemaError, infra_failure: t.ui.callInfraFailure } as Record<string, string>)[o]}</option>
             ))}
           </select>
         </label>
@@ -779,8 +771,8 @@ function CallsInspector({
                 <td>{call.sample_ref}</td>
                 <td>{call.condition}</td>
                 <td>{call.repetition_index}</td>
-                <td>{call.status}</td>
-                <td>{call.outcome ?? "—"}</td>
+                <td><CallBadge value={call.status} /></td>
+                <td><CallBadge value={call.outcome} /></td>
                 <td>{call.attempts}</td>
               </tr>
             ))}
@@ -821,6 +813,7 @@ export function CallDetails({ call }: { call: ResearchCall }) {
   const { t } = useI18n();
   return (
     <div className="research-call-drawer">
+      <div className="badge-row"><CallBadge value={call.status} /><CallBadge value={call.outcome} /></div>
       <Facts
         values={{
           ID: call.id,

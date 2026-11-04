@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, FileText } from "lucide-react";
 import { api } from "@/lib/api/client";
 import type { DocumentRecord } from "@/lib/api/types";
+import { ProjectStatusSummary } from "./project-status-summary";
 import { JobProgress } from "./job-progress";
 import { Empty, ErrorState, Loading } from "./feedback";
 function DocumentRow({ document }: { document: DocumentRecord }) {
@@ -75,6 +76,7 @@ export function DocumentsList({ projectId }: { projectId: string }) {
         <h2>{t.common.documents}</h2>
         <span className="count">{query.data?.length.toLocaleString(formatLocale) ?? "—"}</span>
       </div>
+      {query.data && !query.isError && <ProjectStatusSummary documents={query.data} />}
       {query.isPending ? (
         <Loading />
       ) : query.isError ? (

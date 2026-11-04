@@ -20,6 +20,10 @@ vi.mock("../src/components/providers", () => ({ useWorkspace: () => ({
 }) }));
 vi.mock("../src/components/use-document-source", () => ({ useDocumentSource: () => ({ source: undefined, retry: vi.fn() }) }));
 vi.mock("../src/components/pdf-viewer", () => ({ PdfViewer: () => null }));
+import { ProjectStatusSummary } from "../src/components/project-status-summary";
+import { JOB_STATUSES } from "../src/lib/api/types";
+import { JOB_BADGES } from "../src/lib/status";
+import { locatedFieldEvidence } from "../src/lib/evidence";
 import { AnalyzerPage } from "../src/components/analyzer-page";
 
 it("resolves real synthetic documents to their own project despite a different active project", async () => {
@@ -38,6 +42,8 @@ it("resolves real synthetic documents to their own project despite a different a
   const documents = await api.documents(project.id);
   expect(documents.map((document) => document.filename_original).sort()).toEqual(["boq_ru_arith_error.pdf", "contract_ru_boq.pdf"]);
   const cases = [];
+  const summaryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  const summaryCounts = Object.fromEntries(JOB_STATUSES.map((status) => [status, 0]));
   for (const listed of documents) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     try {
@@ -47,6 +53,10 @@ it("resolves real synthetic documents to their own project despite a different a
       expect(document.project_id).toBe(project.id);
       state.requested = document.id;
       const latest = jobs[0];
+      expect(latest, "Synthetic smoke documents must have a real job").toBeTruthy();
+      summaryClient.setQueryData(["jobs", document.id], jobs);
+      summaryClient.setQueryData(["job", latest.id], latest);
+      summaryCounts[latest.status]++;
       client.setQueryData(["document", document.id], document);
       client.setQueryData(["documents", project.id], documents);
       // A cached empty/default project must never hide the deep-linked selector.
@@ -65,11 +75,24 @@ it("resolves real synthetic documents to their own project despite a different a
         expect(html).toContain(dictionaries[locale].analyzer.title);
         expect(html).toContain(dictionaries[locale].analyzer.reprocess);
         expect(html).not.toContain(dictionaries[locale].analyzer.noDocuments);
+        expect(html).toContain(`badge-${JOB_BADGES[latest.status].tone}`);
+        if (fields.length) {
+          const hasLocated = fields.some((field) => locatedFieldEvidence(field));
+          expect(html).toContain(hasLocated ? dictionaries[locale].ui.evidenceLocated : dictionaries[locale].ui.evidenceUnlocated);
+          for (const field of fields) expect(html).toContain(dictionaries[locale].analyzer.methods[field.method as keyof typeof dictionaries.ru.analyzer.methods] ?? field.method);
+        }
         expect(JSON.stringify({ document, fields, pages, boq })).toBe(snapshot);
         cases.push({ locale, document_id: document.id, project_id: document.project_id, active_project_id: other!.id, fields: fields.length, boq_lines: boq.lines.length, job_status: latest?.status });
       }
     } finally { client.clear(); }
   }
+  try {
+    for (const locale of ["ru", "kk"] as const) {
+      const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(QueryClientProvider, { client: summaryClient }, createElement(ProjectStatusSummary, { documents }))));
+      expect(html).toContain(dictionaries[locale].ui.documentStatuses);
+      for (const status of JOB_STATUSES) expect(html).toContain(`${dictionaries[locale].jobs[status]}</span></span><strong class="tabular-nums" data-count="${summaryCounts[status]}">`);
+    }
+  } finally { summaryClient.clear(); }
   await mkdir(new URL("../.smoke/", import.meta.url), { recursive: true });
-  await writeFile(new URL("../.smoke/analyzer-api-smoke.json", import.meta.url), JSON.stringify({ cases, checks: "Read-only real HTTP on 8001 and cached-DTO AnalyzerPage rendering. No uploads, processing, model calls or data edits. Browser interaction, workspace effect and PDF rendering are not verified." }, null, 2));
+  await writeFile(new URL("../.smoke/analyzer-api-smoke.json", import.meta.url), JSON.stringify({ cases, summary_counts: summaryCounts, checks: "Read-only real HTTP on 8001; cached-DTO AnalyzerPage and ProjectStatusSummary rendering, extraction methods and usable-evidence cues. No uploads, processing, model calls or data edits. Browser interaction, workspace effect and PDF rendering are not verified." }, null, 2));
 }, 30_000);

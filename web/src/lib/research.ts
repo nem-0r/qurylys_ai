@@ -22,7 +22,7 @@ export const RUN_BADGES: Record<RunStatus, { label: string; tone: BadgeTone }> =
     incomplete: { label: "Не завершён", tone: "warning" },
     completed: { label: "Завершён", tone: "success" },
     failed: { label: "Ошибка", tone: "danger" },
-    cancelled: { label: "Отменён", tone: "neutral" },
+    cancelled: { label: "Отменён", tone: "muted" },
   };
 export const isLive = (status?: RunStatus) =>
   !!status &&

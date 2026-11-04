@@ -587,3 +587,39 @@ This creates one synthetic bilingual project, reads it back through detail/list
 endpoints, checks its empty documents and verifies real 422 validation at name and
 description limits. No documents, workers, models or external services are used.
 Evidence: `.smoke/projects-api-smoke.json`. This is an HTTP transport check.
+
+## Shared status communication
+
+`StatusBadge`, `StatusPill` and decorative `StatusDot` share six semantic token pairs
+in `globals.css`: success, info, warning, danger, neutral and muted/cancelled.
+Every badge includes a distinct glyph and a visible RU/KK label. Processing glyphs
+and summary dots animate gently; the global reduced-motion override disables both.
+Method pills identify rule/OCR/LLM/VLM without implying correctness. Human decisions
+remain separate from automatic validation, and a rejected value is not labelled as
+an extraction miss. Source cues and source navigation use the same geometry check;
+a located source means coordinates exist, not that the extracted value is correct.
+
+Project summaries count the latest job for each listed document, reusing the row
+query caches and live updates. Pending/failed reads have an explicit unknown bucket;
+they never become successful jobs or documents with no jobs. Validation summaries
+use the API's full-run `counts.by_status`, rather than the currently loaded findings.
+Research summaries use disjoint execution/outcome buckets, including terminal calls
+without a recorded outcome. “Response matches schema” is not an accuracy measure.
+
+```sh
+npm run check:contrast
+WEB_STATUS_EVIDENCE=true npm test -- src/components/status-design.test.ts src/components/status-evidence.test.ts
+```
+
+The contrast script checks 34 text/background pairs in each theme. The opt-in
+preview writes 20 jsdom DOM snapshots of the real components to
+`.smoke/status-design/`: workspace, analyzer field cards, validation, research and
+feedback × RU/KK × light/dark, with a `manifest.json`. These are explicitly synthetic
+fixtures and HTML/DOM evidence, not browser screenshots or pixel/layout verification.
+Use browser screenshots, narrow-screen and keyboard QA when browser access is available.
+The mounted status tests verify live cache updates, unknown/error buckets, geometry,
+labels, glyphs and locale changes without introducing another job poll.
+
+The read-only `smoke:analyzer` command above also renders the new project summary
+from real job DTOs, checks its counts and verifies field method/source cues. It uses
+only the identified existing synthetic smoke project and does not upload or run models.

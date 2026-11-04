@@ -87,7 +87,7 @@ export function ToolTimeline({ trace }: { trace: ToolTraceEntry[] }) {
                       ? "success"
                       : entry.status === "error" || entry.status === "rejected"
                         ? "danger"
-                        : "warning"
+                        : "neutral"
                   }
                 >
                   {t.assistant.statuses[entry.status]} ({entry.status})

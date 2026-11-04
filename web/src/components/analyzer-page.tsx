@@ -9,6 +9,7 @@ import { useJob } from "@/lib/api/polling";
 import { ApiProblem } from "./api-problem";
 import { JobControls } from "./job-progress";
 import { api } from "@/lib/api/client";
+import { locatedFieldEvidence } from "@/lib/evidence";
 import { cacheJob, isActiveJob } from "@/lib/jobs";
 import type { PdfEvidence } from "@/lib/bbox";
 import {
@@ -78,9 +79,10 @@ export function AnalyzerDocument({
     pageWidth: e.page_width,
     pageHeight: e.page_height,
   });
+  const initialEvidence = initial && locatedFieldEvidence(initial);
   const evidence = currentSelection ? currentSelection.evidence :
     citationEvidence(source, pages.data) ??
-    (initial?.evidence[0] ? toPdf(initial.evidence[0]) : undefined);
+    (initialEvidence ? toPdf(initialEvidence) : undefined);
   if (document.isPending) return <Loading />;
   if (document.isError)
     return <ErrorState retry={document.refetch} error={document.error} />;
@@ -162,11 +164,12 @@ export function AnalyzerDocument({
                 documentId={id}
                 active={(currentSelection?.id ?? fieldId) === field.id}
                 onSource={() => {
-                  if (field.evidence[0])
+                  const location = locatedFieldEvidence(field);
+                  if (location)
                     setSelected((previous) => ({
                       id: field.id,
-                      evidence: toPdf(field.evidence[0]),
-                      page: field.evidence[0].page_no,
+                      evidence: toPdf(location),
+                      page: location.page_no,
                       snapshot,
                       revision: (previous?.revision ?? 0) + 1,
                     }));

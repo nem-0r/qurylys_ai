@@ -1,6 +1,7 @@
 import type { JobStatus } from "./api/types";
 import { ru } from "./i18n";
-export type BadgeTone = "neutral" | "info" | "success" | "warning" | "danger";
+export const STATUS_TONES = ["success", "info", "warning", "danger", "neutral", "muted"] as const;
+export type BadgeTone = (typeof STATUS_TONES)[number];
 export const JOB_BADGES: Record<JobStatus, { label: string; tone: BadgeTone }> =
   {
     PENDING: { label: ru.jobs.PENDING, tone: "neutral" },
@@ -12,6 +13,16 @@ export const JOB_BADGES: Record<JobStatus, { label: string; tone: BadgeTone }> =
       tone: "warning",
     },
     FAILED: { label: ru.jobs.FAILED, tone: "danger" },
-    CANCELLED: { label: ru.jobs.CANCELLED, tone: "neutral" },
+    CANCELLED: { label: ru.jobs.CANCELLED, tone: "muted" },
     RETRYING: { label: ru.jobs.RETRYING, tone: "warning" },
   };
+
+export const FINDING_TONES = {
+  open: "warning", confirmed: "warning", dismissed: "muted", resolved_by_correction: "success",
+} as const;
+export const VALIDATION_TONES = { ok: "success", warning: "warning", error: "danger", unchecked: "neutral" } as const;
+export const VALIDATION_RUN_TONES: Record<string, BadgeTone> = { running: "info", completed: "success", failed: "danger" };
+export const CALL_TONES: Record<string, BadgeTone> = {
+  pending: "neutral", started: "info", terminal: "neutral", ok: "success",
+  invalid_json: "danger", schema_error: "danger", infra_failure: "danger", model_failure: "danger",
+};

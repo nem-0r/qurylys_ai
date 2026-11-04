@@ -14,6 +14,7 @@ import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
 import { FieldValueInputs, correctionValue } from "./field-value-inputs";
 import { FindingSummary } from "./finding-card";
 import { useWorkspace } from "./providers";
+import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 
 const sessionHref = (project: string, id?: string) => `/reviews?${new URLSearchParams({ project, ...(id ? { session: id } : {}) })}`;
@@ -40,7 +41,7 @@ export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
   const publicReport = report ? { ...report, model_assisted_suggestions: report.model_assisted_suggestions.map((suggestion) => ({ ...suggestion, ...(suggestion.text !== undefined ? { text: publicAnswer(suggestion.text) } : {}) })) } : null;
   return <>
     <div className="review-session-status" role="status">
-      <h3>{text.statuses[session.status]}</h3>
+      <h3><Badge tone={session.status === "completed" ? "success" : session.status === "stalled" ? "danger" : "warning"}>{text.statuses[session.status]}</Badge></h3>
       <dl className="review-progress">
         <div><dt>{text.decisionsMade}</dt><dd>{session.progress.decisions_made}</dd></div>
         <div><dt>{text.decisionsApplied}</dt><dd>{session.progress.decisions_applied}</dd></div>

@@ -4,6 +4,7 @@ import type { BoqLine, BoqLinesResponse, DocumentPage } from "@/lib/api/types";
 import { boqCellLabel, boqFlagLabel, boqSources, type BoqSource } from "@/lib/boq";
 import { formatDecimal } from "@/lib/decimal";
 import { Empty } from "./feedback";
+import { MethodBadge } from "./ui/badge";
 import { Button } from "./ui/button";
 
 export function BoqLineCard({ line, pages, active, onSource }: {
@@ -19,7 +20,7 @@ export function BoqLineCard({ line, pages, active, onSource }: {
     <article className={`field-card boq-line${active ? " field-active" : ""}`}>
       <div className="field-heading">
         <h3>{t.boq.row} {line.row_index + 1} · {kind ?? `${t.boq.kinds.unknown}: ${line.row_kind}`}</h3>
-        <span className="method">{t.analyzer.methods[line.method as keyof typeof t.analyzer.methods] ?? line.method}</span>
+        <MethodBadge method={line.method} />
       </div>
       {line.item_code !== null && <p className="boq-code">{t.boq.position}: {line.item_code}</p>}
       <p className="boq-description">{line.description ?? t.boq.missing}</p>

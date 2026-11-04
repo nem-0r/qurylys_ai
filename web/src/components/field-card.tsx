@@ -8,7 +8,9 @@ import { displayFieldValue } from "@/lib/field-values";
 import { FieldValueInputs, correctionValue } from "./field-value-inputs";
 import { ApiProblem } from "./api-problem";
 import { FieldReviewHistory } from "./field-review-history";
-import { Badge } from "./ui/badge";
+import { Badge, EvidenceBadge, MethodBadge } from "./ui/badge";
+import { locatedFieldEvidence } from "@/lib/evidence";
+import { VALIDATION_TONES } from "@/lib/status";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent } from "./ui/dialog";
 interface FieldCardProps {
@@ -52,7 +54,8 @@ function FieldCardContent({
     conflict || edit.review_seq !== field.review_seq ||
     edit.current_value !== field.current_value || edit.value_type !== field.value_type
   );
-  const approved = field.reviews.at(-1)?.action === "approve";
+  const latestReview = field.reviews.at(-1);
+  const approved = latestReview?.action === "approve";
   function send(input: ReviewInput) {
     // DOM events can repeat before React renders mutation.isPending.
     if (sending.current || (input.action === "approve" && approved)) return;
@@ -69,6 +72,7 @@ function FieldCardContent({
       </span>
     );
   };
+  const located = locatedFieldEvidence(field);
   const evidenceTexts = [
     ...new Set(
       field.evidence.map((e) => e.text_span).filter((text) => text?.trim()),
@@ -82,13 +86,7 @@ function FieldCardContent({
       <div className="field-heading">
         <h3>{label}</h3>
         <Badge
-          tone={
-            field.validation_status === "error"
-              ? "danger"
-              : field.validation_status === "ok"
-                ? "success"
-                : "warning"
-          }
+          tone={VALIDATION_TONES[field.validation_status]}
         >
           {
             {
@@ -119,11 +117,15 @@ function FieldCardContent({
             field.value_type as keyof typeof t.analyzer.types
           ] ?? field.value_type}
         </span>
-        <span>
-          {t.analyzer.methods[
-            field.method as keyof typeof t.analyzer.methods
-          ] ?? field.method}
-        </span>
+        <MethodBadge method={field.method} />
+      </div>
+      <div className="field-statuses">
+        <EvidenceBadge field={field} />
+        {field.current_value === null && field.normalized_value === null && field.review_seq === 0 && <Badge>{t.ui.notFound}</Badge>}
+        {field.review_seq === 0 && <Badge>{t.ui.reviewPending}</Badge>}
+        {latestReview && <Badge tone={latestReview?.action === "approve" ? "success" : latestReview?.action === "correct" ? "info" : "danger"}>
+          {latestReview?.action === "approve" ? t.analyzer.approved : latestReview?.action === "correct" ? t.analyzer.corrected : t.ui.rejected}
+        </Badge>}
       </div>
       {field.reviews.length > 0 && (
         <p className="small muted">
@@ -134,10 +136,10 @@ function FieldCardContent({
         <Button
           variant="ghost"
           size="sm"
-          disabled={!field.evidence.length}
+          disabled={!located}
           onClick={onSource}
         >
-          {field.evidence.length ? t.analyzer.source : t.analyzer.noSource}
+          {located ? t.analyzer.source : t.analyzer.noSource}
         </Button>
         <div>
           <Button

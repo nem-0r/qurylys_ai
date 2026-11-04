@@ -9,6 +9,9 @@ import { useWorkspace } from "./providers";
 import { ApiProblem } from "./api-problem";
 import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
 import { FindingCard } from "./finding-card";
+import { FINDING_TONES, VALIDATION_RUN_TONES } from "@/lib/status";
+import { Badge } from "./ui/badge";
+import { StatusSummary } from "./ui/status-summary";
 import { Button } from "./ui/button";
 
 export function ValidationResults({ data }: { data: FindingsPage }) {
@@ -18,7 +21,7 @@ export function ValidationResults({ data }: { data: FindingsPage }) {
   const categories = [...FINDING_CATEGORIES, ...new Set(data.items.map((f) => f.category).filter((c) => !FINDING_CATEGORIES.includes(c as FindingCategory)))];
   return <>
     <section className="panel validation-run" aria-label={t.validation.run}>
-      <h2>{t.validation.run}: {t.validation.runStatuses[run.status as keyof typeof t.validation.runStatuses] ?? run.status}</h2>
+      <h2>{t.validation.run}: <Badge tone={VALIDATION_RUN_TONES[run.status]} live={run.status === "running"}>{t.validation.runStatuses[run.status as keyof typeof t.validation.runStatuses] ?? run.status}</Badge></h2>
       <dl>
         <div><dt>ID</dt><dd><code>{run.id}</code></dd></div>
         <div><dt>{t.validation.runRules}</dt><dd>{run.rules_version}</dd></div>
@@ -29,6 +32,7 @@ export function ValidationResults({ data }: { data: FindingsPage }) {
       {run.status === "completed" && !data.items.length && <p>{t.validation.noFindings}</p>}
       <p className="small muted">{t.validation.snapshot}</p>
     </section>
+    <StatusSummary label={t.ui.findingStatuses} items={Object.entries(data.counts.by_status).map(([status, count]) => ({ key: status, label: t.validation.statuses[status as keyof typeof t.validation.statuses] ?? status, count, tone: FINDING_TONES[status as keyof typeof FINDING_TONES] ?? "neutral" }))} />
     <div className="findings-groups">
       {categories.map((category) => {
         const findings = data.items.filter((f) => f.category === category);

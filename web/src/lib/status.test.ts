@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { JOB_STATUSES } from "./api/types";
-import { JOB_BADGES } from "./status";
+import { JOB_BADGES, STATUS_TONES } from "./status";
 describe("job status badges", () => {
   it("covers the eight API states exactly", () =>
     expect(Object.keys(JOB_BADGES).sort()).toEqual([...JOB_STATUSES].sort()));
@@ -8,7 +8,7 @@ describe("job status badges", () => {
     "%s has a readable label and semantic tone",
     (status) => {
       expect(JOB_BADGES[status].label.length).toBeGreaterThan(3);
-      expect(["neutral", "info", "success", "warning", "danger"]).toContain(
+      expect(STATUS_TONES).toContain(
         JOB_BADGES[status].tone,
       );
     },
