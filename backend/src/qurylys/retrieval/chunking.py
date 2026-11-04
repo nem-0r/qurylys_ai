@@ -41,6 +41,7 @@ class Chunk(BaseModel):
     language: str = "und"  # ru | kk | und
     project_id: str | None = None
     index_version: str = INDEX_VERSION
+    extraction_run_id: str | None = None  # project_docs: the run whose text was indexed
 
     @model_validator(mode="after")
     def _project_boundary(self) -> Self:
@@ -197,6 +198,7 @@ def chunk_plain_pages(
     max_chars: int = DEFAULT_MAX_CHARS,
     overlap: int = DEFAULT_OVERLAP,
     index_version: str = INDEX_VERSION,
+    extraction_run_id: str | None = None,
 ) -> list[Chunk]:
     """Fallback: per-page sliding window (no structure assumed; page_no preserved)."""
     chunks: list[Chunk] = []
@@ -213,6 +215,7 @@ def chunk_plain_pages(
                     language=language or detect_language(piece),
                     project_id=project_id,
                     index_version=index_version,
+                    extraction_run_id=extraction_run_id,
                 )
             )
     return chunks

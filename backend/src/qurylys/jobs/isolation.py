@@ -178,9 +178,16 @@ def _target_inspect(path: str, methods: tuple[str, ...] = ("rule",)) -> Any:
     return inspect_pdf(path)
 
 
+def _target_page_texts(path: str, methods: tuple[str, ...] = ("rule",)) -> Any:
+    from qurylys.retrieval.page_text import pdf_page_texts
+
+    return pdf_page_texts(path, ocr="ocr" in methods)
+
+
 TARGETS: dict[str, Callable[[str, tuple[str, ...]], Any]] = {
     "pipeline": _target_pipeline,
     "inspect": _target_inspect,
+    "page_texts": _target_page_texts,
 }
 
 

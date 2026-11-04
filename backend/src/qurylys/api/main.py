@@ -1,5 +1,6 @@
 """FastAPI application entrypoint."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -19,10 +20,42 @@ from qurylys.core.config import get_settings
 from qurylys.db.session import engine
 
 
+def _warm_enabled() -> bool:
+    """Warm E5 only when chat is configured (otherwise the model is never needed here)."""
+    from qurylys.agents.model import ChatSettings
+    from qurylys.retrieval.indexing import get_index_settings
+
+    return get_index_settings().warm_embedder and ChatSettings().model_config_or_none() is not None
+
+
+def _prepare_retrieval() -> None:
+    """Background: make sure the project_docs collection exists, then load E5 (if enabled).
+    Never raises: readiness reports the embedder state instead."""
+    import structlog
+
+    from qurylys.api.v1.chat import _embedder
+    from qurylys.retrieval.indexing import ensure_project_docs_collection, get_index
+
+    log = structlog.get_logger()
+    try:
+        ensure_project_docs_collection(get_index())
+    except Exception as exc:  # Qdrant down at boot: the index task ensures it again
+        log.warning("retrieval.ensure_collection_failed", error=type(exc).__name__)
+    if _warm_enabled():
+        try:
+            _embedder().load()
+        except Exception as exc:
+            log.error("retrieval.embedder_warmup_failed", error=type(exc).__name__)
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
     warn_if_unauthenticated(get_settings())
-    yield
+    task = asyncio.create_task(asyncio.to_thread(_prepare_retrieval))  # does not delay startup
+    try:
+        yield
+    finally:
+        task.cancel()
 
 
 app = FastAPI(title="Qurylys AI", version=__version__, lifespan=_lifespan)
@@ -58,6 +91,22 @@ def health() -> dict[str, str]:
     return {"status": "ok", "version": __version__}
 
 
+@app.get("/health/retrieval", tags=["system"])
+def retrieval_health() -> dict[str, object]:
+    """Embedder state (unloaded | loading | ready | failed) and the pinned model revision."""
+    from qurylys.api.v1.chat import _embedder
+    from qurylys.retrieval.indexing import current_index_version
+
+    emb = _embedder()
+    return {
+        "embedder": emb.state,
+        "model": emb.model_id,
+        "revision": emb.revision,
+        "index_version": current_index_version(),
+        "warmup_enabled": _warm_enabled(),
+    }
+
+
 def _redis_ok() -> bool:
     try:
         client = redis.Redis.from_url(
@@ -82,6 +131,11 @@ def readiness() -> JSONResponse:
     except SQLAlchemyError:
         checks["database"] = "unavailable"
     checks["redis"] = "ok" if _redis_ok() else "unavailable"
+    if _warm_enabled():  # chat configured: not ready while E5 is loading or failed to load
+        from qurylys.api.v1.chat import _embedder
+
+        if _embedder().state in ("loading", "failed"):
+            checks["embedder"] = _embedder().state
     ready = all(v == "ok" for v in checks.values())
     return JSONResponse(
         {"status": "ok" if ready else "degraded", **checks}, status_code=200 if ready else 503

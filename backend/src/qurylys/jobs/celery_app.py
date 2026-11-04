@@ -41,6 +41,11 @@ celery_app.conf.update(
             "schedule": float(get_settings().sweeper_interval_s),
             "options": {"expires": float(get_settings().sweeper_interval_s)},
         },
+        "sweep-unindexed-documents": {
+            "task": "qurylys.sweep_unindexed_documents",
+            "schedule": 300.0,
+            "options": {"expires": 300.0},
+        },
         "purge-idempotency-records": {
             "task": "qurylys.purge_idempotency_records",
             "schedule": 3600.0,

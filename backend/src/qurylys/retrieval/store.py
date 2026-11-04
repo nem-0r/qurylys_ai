@@ -99,6 +99,7 @@ class VectorIndex(Protocol):
         languages: Sequence[str] | None = None,
         query_text: str | None = None,
         mode: Mode | None = None,
+        index_version: str | None = None,
     ) -> list[SearchHit]: ...
 
 
@@ -133,7 +134,7 @@ class QdrantIndex:
             # IDF is applied by the server at query time (collection-wide statistics).
             sparse_vectors_config={SPARSE: models.SparseVectorParams(modifier=models.Modifier.IDF)},
         )
-        for field in ("project_id", "doc_id", "language", "index_version"):
+        for field in ("project_id", "doc_id", "language", "index_version", "extraction_run_id"):
             self._client.create_payload_index(
                 name, field_name=field, field_schema=models.PayloadSchemaType.KEYWORD
             )
@@ -176,8 +177,64 @@ class QdrantIndex:
             wait=True,
         )
 
-    def count(self, corpus: Corpus) -> int:
-        return self._client.count(collection_name(corpus, self._prefix), exact=True).count
+    def delete_stale_for_document(
+        self,
+        corpus: Corpus,
+        doc_id: str,
+        *,
+        keep_run_id: str,
+        keep_version: str,
+        project_id: str | None = None,
+    ) -> None:
+        """Delete the document's points that are not (keep_run_id, keep_version): replace-after-
+        upsert, so the document never disappears from search while it is re-indexed."""
+        base = build_filter(corpus, project_id=project_id, doc_ids=[doc_id])
+        assert base is not None
+        flt = models.Filter(
+            must=base.must,
+            must_not=[
+                models.Filter(
+                    must=[
+                        models.FieldCondition(
+                            key="extraction_run_id", match=models.MatchValue(value=keep_run_id)
+                        ),
+                        models.FieldCondition(
+                            key="index_version", match=models.MatchValue(value=keep_version)
+                        ),
+                    ]
+                )
+            ],
+        )
+        self._client.delete(
+            collection_name(corpus, self._prefix),
+            points_selector=models.FilterSelector(filter=flt),
+            wait=True,
+        )
+
+    def delete_other_versions(self, corpus: Corpus, keep_version: str) -> None:
+        """GC: drop every point of ``corpus`` whose index_version is not ``keep_version``."""
+        flt = models.Filter(
+            must_not=[
+                models.FieldCondition(
+                    key="index_version", match=models.MatchValue(value=keep_version)
+                )
+            ]
+        )
+        self._client.delete(
+            collection_name(corpus, self._prefix),
+            points_selector=models.FilterSelector(filter=flt),
+            wait=True,
+        )
+
+    def count(self, corpus: Corpus, *, doc_id: str | None = None) -> int:
+        flt = None
+        if doc_id is not None:
+            flt = models.Filter(
+                must=[models.FieldCondition(key="doc_id", match=models.MatchValue(value=doc_id))]
+            )
+        return self._client.count(
+            collection_name(corpus, self._prefix), count_filter=flt, exact=True
+        ).count
 
     @staticmethod
     def _sparse(enc: tuple[list[int], list[float]]) -> models.SparseVector:
@@ -194,6 +251,7 @@ class QdrantIndex:
         languages: Sequence[str] | None = None,
         query_text: str | None = None,
         mode: Mode | None = None,
+        index_version: str | None = None,
     ) -> list[SearchHit]:
         """dense | sparse (BM25) | hybrid (RRF of both). The same filter, built once by
         ``build_filter`` (project boundary mandatory for project_docs), is applied to every
@@ -201,7 +259,13 @@ class QdrantIndex:
         if mode is None:
             # default mode; a caller that passes only a vector keeps working (dense)
             mode = DEFAULT_MODE if query_text else "dense"
-        flt = build_filter(corpus, project_id=project_id, doc_ids=doc_ids, languages=languages)
+        flt = build_filter(
+            corpus,
+            project_id=project_id,
+            doc_ids=doc_ids,
+            languages=languages,
+            index_version=index_version,
+        )
         name = collection_name(corpus, self._prefix)
         if mode != "dense" and not query_text:
             raise ValueError(f"mode={mode!r} needs query_text")

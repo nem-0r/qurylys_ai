@@ -24,6 +24,7 @@ from qurylys.db.models import (
 from qurylys.documents import review as review_service
 from qurylys.retrieval.chunking import Corpus
 from qurylys.retrieval.embedder import Embedder
+from qurylys.retrieval.indexing import current_index_version
 from qurylys.retrieval.store import QdrantIndex, SearchHit
 
 
@@ -169,7 +170,12 @@ class SqlAgentData:
             if corpus is Corpus.PROJECT_DOCS:
                 # build_filter makes project_id mandatory; the filter is server-side only.
                 hits = self._index.search(
-                    corpus, vector, limit=k, project_id=str(self._project_id), query_text=query
+                    corpus,
+                    vector,
+                    limit=k,
+                    project_id=str(self._project_id),
+                    query_text=query,
+                    index_version=current_index_version(),
                 )
                 # defense in depth: drop anything that is not ours
                 return [h for h in hits if h.project_id == str(self._project_id)]

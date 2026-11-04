@@ -31,6 +31,9 @@ if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
 
 E5_MODEL_ID = "intfloat/multilingual-e5-small"
+# Pinned Hugging Face commit of E5_MODEL_ID (== the cached snapshot). A moved ``main`` must never
+# silently change vectors under an existing index: bump together with the index version.
+E5_REVISION = "614241f622f53c4eeff9890bdc4f31cfecc418b3"
 E5_DIM = 384
 
 
@@ -56,12 +59,16 @@ class E5Embedder:
         self,
         model_id: str = E5_MODEL_ID,
         *,
+        revision: str | None = E5_REVISION,
         device: str | None = None,
         batch_size: int = 8,
         max_seq_length: int = 512,
         on_ledger: LedgerHook | None = None,
     ) -> None:
         self._model_id = model_id
+        self._revision = revision
+        self._state = "unloaded"  # unloaded | loading | ready | failed
+        self.last_error: str | None = None
         self._device_pref = device
         self._batch_size = batch_size
         self._max_seq_length = max_seq_length
@@ -78,25 +85,45 @@ class E5Embedder:
         return E5_DIM
 
     @property
+    def revision(self) -> str | None:
+        return self._revision
+
+    @property
     def is_loaded(self) -> bool:
         return self._model is not None
+
+    @property
+    def state(self) -> str:
+        """unloaded | loading | ready | failed (for readiness reporting)."""
+        return self._state
 
     def load(self) -> None:
         if self._model is not None:
             return
-        import torch
-        from sentence_transformers import SentenceTransformer
+        self._state = "loading"
+        try:
+            import torch
+            from sentence_transformers import SentenceTransformer
 
-        self.device = self._device_pref or ("mps" if torch.backends.mps.is_available() else "cpu")
-        model = SentenceTransformer(self._model_id, device=self.device)
-        model.max_seq_length = self._max_seq_length
+            self.device = self._device_pref or (
+                "mps" if torch.backends.mps.is_available() else "cpu"
+            )
+            model = SentenceTransformer(self._model_id, device=self.device, revision=self._revision)
+            model.max_seq_length = self._max_seq_length
+        except Exception as exc:
+            self._state = "failed"
+            self.last_error = type(exc).__name__
+            raise
         self._model = model
+        self._state = "ready"
+        self.last_error = None
 
     def unload(self) -> None:
         """Drop the model and release accelerator memory."""
         import gc
 
         self._model = None
+        self._state = "unloaded"
         gc.collect()
         try:
             import torch

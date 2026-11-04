@@ -13,3 +13,9 @@ def enqueue_process_document(job_id: uuid.UUID) -> None:
 
     # task_id = job_id makes duplicate enqueues visible in the broker.
     process_document.apply_async(args=[str(job_id)], task_id=str(job_id))
+
+
+def enqueue_index_document(document_id: uuid.UUID, run_id: uuid.UUID) -> None:
+    from qurylys.jobs.tasks import index_document_task
+
+    index_document_task.apply_async(args=[str(document_id), str(run_id)])

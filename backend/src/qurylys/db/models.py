@@ -33,6 +33,7 @@ from qurylys.db.session import Base
 DOC_TYPES = ("contract", "boq", "other", "unknown")
 LANGUAGES = ("ru", "kk", "mixed", "unknown")
 DOC_STATUSES = ("UPLOADED", "PROCESSED", "PROCESSING_FAILED")
+INDEX_STATUSES = ("not_indexed", "pending", "indexed", "failed")
 JOB_STATUSES = (
     "PENDING",
     "QUEUED",
@@ -81,6 +82,7 @@ class Document(Base):
         CheckConstraint(_in("doc_type", DOC_TYPES), name="doc_type"),
         CheckConstraint(_in("language", LANGUAGES), name="language"),
         CheckConstraint(_in("status", DOC_STATUSES), name="status"),
+        CheckConstraint(_in("index_status", INDEX_STATUSES), name="index_status"),
         Index("ix_document_project_id_created_at", "project_id", "created_at"),
     )
 
@@ -97,6 +99,15 @@ class Document(Base):
     page_count: Mapped[int | None] = mapped_column(Integer)  # real page count of the file
     processed_page_count: Mapped[int | None] = mapped_column(Integer)  # pages actually processed
     status: Mapped[str] = mapped_column(Text, default="UPLOADED", server_default="UPLOADED")
+    # Vector-index state (retrieval/indexing.py): the project_docs points of this document.
+    index_status: Mapped[str] = mapped_column(
+        Text, default="not_indexed", server_default="not_indexed"
+    )
+    index_version: Mapped[str | None] = mapped_column(Text)
+    indexed_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)  # extraction_run indexed
+    indexed_chunk_count: Mapped[int | None] = mapped_column(Integer)
+    indexed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    index_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
