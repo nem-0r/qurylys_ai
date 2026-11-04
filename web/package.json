@@ -17,7 +17,8 @@
     "smoke:auth": "vitest run --config vitest.auth-smoke.config.mts",
     "smoke:boq": "vitest run --config vitest.boq-smoke.config.mts",
     "smoke:reviews": "vitest run --config vitest.reviews-smoke.config.mts",
-    "smoke:jobs": "vitest run --config vitest.jobs-smoke.config.mts"
+    "smoke:jobs": "vitest run --config vitest.jobs-smoke.config.mts",
+    "smoke:research": "vitest run --config vitest.research-smoke.config.mts"
   },
   "dependencies": {
     "@tanstack/react-query": "5.105.3",

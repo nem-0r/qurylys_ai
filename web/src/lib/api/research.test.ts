@@ -8,6 +8,25 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 describe("research wire contract", () => {
+  it("loads server runs and persisted analysis through authenticated GETs, retaining CSV decimals/seeds", async () => {
+    vi.stubEnv("NEXT_PUBLIC_API_TOKEN", "test-research-token");
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json([{ id: "run", config_id: "config/a" }]))
+      .mockResolvedValueOnce(Response.json({ run_id: "run", contrasts: [{ estimate_pp: "-0.123456789012", bootstrap_seed: "1152921504606846975", p_holm: "" }] }));
+    vi.stubGlobal("fetch", fetch);
+    const { researchApi } = await import("./research");
+    expect(await researchApi.runs("config/a")).toEqual([{ id: "run", config_id: "config/a" }]);
+    expect((await researchApi.analysis("run/a")).contrasts[0]).toEqual({ estimate_pp: "-0.123456789012", bootstrap_seed: "1152921504606846975", p_holm: "" });
+    expect(fetch.mock.calls.map((c) => c[0])).toEqual(["http://localhost:8001/api/v1/research/experiments/config%2Fa/runs", "http://localhost:8001/api/v1/research/runs/run%2Fa/analysis"]);
+    for (const [, init] of fetch.mock.calls) {
+      expect(init.method).toBeUndefined(); expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-research-token");
+    }
+  });
+  it.each([404, 409, 500])("preserves analysis HTTP %s problems without substituting demo metrics", async (status) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ status, title: "Analysis unavailable", type: "urn:qurylys:analysis-export-unavailable" }, { status })));
+    const { researchApi } = await import("./research");
+    await expect(researchApi.analysis("run")).rejects.toMatchObject({ status, problem: { type: "urn:qurylys:analysis-export-unavailable" } });
+  });
   it("uses only port 8001 by default and follows experiment cursors", async () => {
     vi.stubEnv("NEXT_PUBLIC_API_URL", "");
     const fetch = vi
@@ -170,6 +189,9 @@ describe("research mock wire parity", () => {
     expect(config.status).toBe("draft");
     expect(config).not.toHaveProperty("results");
     const run = await researchApi.createRun(config.id, { kind: "pilot" });
+    expect(await researchApi.runs(config.id)).toEqual([run]);
+    expect(await researchApi.progress(run.id)).toMatchObject({ config_id: config.id, dataset_id: run.dataset_id });
+    await expect(researchApi.analysis(run.id)).rejects.toMatchObject({ status: 404, problem: { type: "urn:qurylys:analysis-not-found" } });
     expect((await researchApi.progress(run.id)).by_status).toEqual({
       pending: 18,
       started: 0,

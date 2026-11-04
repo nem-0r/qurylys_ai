@@ -5,6 +5,7 @@ import type {
   ExperimentCreate,
   FreezeInput,
   ResearchCall,
+  ResearchAnalysis,
   ResearchRun,
   RunAction,
   RunCreate,
@@ -240,6 +241,8 @@ export const researchMock = {
     }
     return {
       run_id: id,
+      config_id: row.config_id,
+      dataset_id: row.dataset_id,
       kind: row.kind,
       status: row.status,
       failure_reason: row.failure_reason,
@@ -252,6 +255,15 @@ export const researchMock = {
       by_outcome: { ok: calls.filter((c) => c.outcome === "ok").length },
       cost_usd: "0",
     };
+  },
+  async runs(id: string): Promise<ResearchRun[]> {
+    config(id);
+    return copy([...runs.values()].filter((row) => row.config_id === id));
+  },
+  async analysis(id: string): Promise<ResearchAnalysis> {
+    run(id);
+    // Demo execution supplies no gold labels or measured analysis.
+    throw new ApiError(404, { status: 404, type: "urn:qurylys:analysis-not-found", title: "No analysis for this run" });
   },
   async calls(id: string, options: CallsOptions) {
     run(id);

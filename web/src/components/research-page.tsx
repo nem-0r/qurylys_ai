@@ -1,14 +1,13 @@
 "use client";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import {
   useInfiniteQuery,
   useMutation,
-  useQueries,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { LockKeyhole } from "lucide-react";
-import { API_URL, USE_MOCKS } from "@/lib/api/client";
+import { USE_MOCKS } from "@/lib/api/client";
 import { researchApi } from "@/lib/api/research";
 import {
   CONDITIONS,
@@ -19,7 +18,6 @@ import {
   type ResearchRun,
   type RunAction,
   type RunKind,
-  type RunProgress,
 } from "@/lib/api/research-types";
 import {
   completionMatrix,
@@ -29,57 +27,11 @@ import {
   outcomeCounts,
   RUN_BADGES,
 } from "@/lib/research";
+import { ResearchAnalysisPanel } from "./research-analysis";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent } from "./ui/dialog";
 import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
-const storageKey = `qurylys-research-runs:${USE_MOCKS ? "mock" : API_URL}`;
-const listeners = new Set<() => void>();
-const subscribe = (fn: () => void) => {
-  listeners.add(fn);
-  window.addEventListener("storage", fn);
-  return () => {
-    listeners.delete(fn);
-    window.removeEventListener("storage", fn);
-  };
-};
-function snapshot() {
-  try {
-    return localStorage.getItem(storageKey) || "[]";
-  } catch {
-    return "[]";
-  }
-}
-function remember(run: ResearchRun) {
-  try {
-    const old = JSON.parse(snapshot()) as ResearchRun[];
-    localStorage.setItem(
-      storageKey,
-      JSON.stringify([run, ...old.filter((r) => r.id !== run.id)]),
-    );
-    listeners.forEach((fn) => fn());
-  } catch {
-    /* The newly created run still opens if storage is unavailable. */
-  }
-}
-function useRuns() {
-  const raw = useSyncExternalStore(subscribe, snapshot, () => "[]");
-  return useMemo(() => {
-    try {
-      const rows: unknown = JSON.parse(raw);
-      return Array.isArray(rows)
-        ? rows.filter(
-            (r): r is ResearchRun =>
-              !!r &&
-              typeof r.id === "string" &&
-              typeof r.config_id === "string",
-          )
-        : [];
-    } catch {
-      return [];
-    }
-  }, [raw]);
-}
 function Json({ value }: { value: unknown }) {
   return <pre className="research-json">{JSON.stringify(value, null, 2)}</pre>;
 }
@@ -291,17 +243,6 @@ function ExperimentDetail({ id }: { id: string }) {
       </section>
       <FreezeForm experiment={e} open={freeze} close={() => setFreeze(false)} />
       <RunsPanel experiment={e} />
-      <section className="panel">
-        <div className="panel-toolbar">
-          <h2>Результаты анализа</h2>
-        </div>
-        <Empty title="Анализ ещё не выполнен">
-          <p className="muted">
-            API пока не предоставляет экспорты анализа. Завершённые вызовы и
-            outcome=ok не являются показателями точности.
-          </p>
-        </Empty>
-      </section>
     </>
   );
 }
@@ -373,64 +314,58 @@ function FreezeForm({
     </Dialog>
   );
 }
-function RunsPanel({ experiment }: { experiment: Experiment }) {
-  const remembered = useRuns().filter((r) => r.config_id === experiment.id);
+export function RunsPanel({ experiment }: { experiment: Experiment }) {
+  const runs = useQuery({
+    queryKey: ["research-runs", experiment.id],
+    queryFn: () => researchApi.runs(experiment.id),
+    refetchInterval: (query) => query.state.data?.some((run) => isLive(run.status)) ? 2500 : false,
+  });
+  const serverRuns = runs.data ?? [];
   const [opened, setOpened] = useState("");
-  const [newRun, setNewRun] = useState<ResearchRun | null>(null);
   const [dataset, setDataset] = useState("");
   const [confirmation, setConfirmation] = useState<RunKind | null>(null);
   const client = useQueryClient();
-  const queries = useQueries({
-    queries: remembered.map((run) => ({
-      queryKey: ["research-progress", run.id],
-      queryFn: () => researchApi.progress(run.id),
-      refetchInterval: (query: { state: { data?: RunProgress } }) =>
-        isLive(query.state.data?.status) ? 2500 : false,
-    })),
-  });
-  const pilotDone = queries.some(
-    (q) => q.data?.kind === "pilot" && q.data.status === "completed",
-  );
-  const finalExists = remembered.some(
-    (r, i) =>
-      r.kind === "final" &&
-      (queries[i]?.data?.status ?? r.status) !== "cancelled",
-  );
+  const pilotDone = !runs.isError && serverRuns.some((run) => run.kind === "pilot" && run.status === "completed");
+  const finalExists = serverRuns.some((run) => run.kind === "final" && run.status !== "cancelled");
   const mutation = useMutation({
     mutationFn: (kind: RunKind) =>
       researchApi.createRun(experiment.id, {
         kind,
         ...(dataset.trim() ? { dataset_id: dataset.trim() } : {}),
       }),
-    onSuccess: (row) => {
-      remember(row);
-      setNewRun(row);
+    retry: false,
+    onSuccess: async (row) => {
+      await client.cancelQueries({ queryKey: ["research-runs", experiment.id] });
+      client.setQueryData<ResearchRun[]>(["research-runs", experiment.id], (old = []) => [...old.filter((run) => run.id !== row.id), row]);
       setOpened(row.id);
       setConfirmation(null);
+      await runs.refetch();
     },
   });
   const [finalRefusal, setFinalRefusal] = useState("");
   const finalReason =
     finalRefusal ||
-    (experiment.status !== "frozen"
+    (runs.isPending || runs.isError
+      ? "Сначала загрузите актуальный список прогонов."
+      : experiment.status !== "frozen"
       ? "Нужна зафиксированная конфигурация."
       : !experiment.freeze_manifest?.dataset
         ? "Конфигурация должна быть зафиксирована с frozen dataset."
         : finalExists
           ? "Final run уже существует."
           : !pilotDone
-            ? "Нужен завершённый pilot в цепочке конфигураций. Для pilot из CLI проверьте требования через API."
+            ? "Нужен завершённый pilot в цепочке конфигураций. Для pilot в родительской конфигурации проверьте требования через API."
             : "");
-  const runId = opened || newRun?.id || remembered[0]?.id || "";
+  const runId = opened || serverRuns.at(-1)?.id || "";
   return (
     <section className="panel">
       <div className="panel-toolbar">
         <h2>Прогоны</h2>
+        <Button variant="ghost" disabled={runs.isFetching} onClick={() => runs.refetch()}>Обновить прогоны</Button>
       </div>
       <p className="dataset-note">
-        API не предоставляет список прогонов. Здесь сохранены ID, созданные в
-        этом браузере. Прогон из CLI можно открыть по ID; его связь с
-        конфигурацией API не возвращает.
+        Прогоны текущей конфигурации загружаются с сервера, включая созданные через CLI.
+        Создание плана не запускает вызовы модели. Для запуска требуется отдельное подтверждение.
       </p>
       <div className="research-controls">
         <label>
@@ -479,8 +414,11 @@ function RunsPanel({ experiment }: { experiment: Experiment }) {
           Проверить требования final через API
         </Button>
       )}
-      {remembered.map((run, i) => {
-        const state = queries[i].data?.status ?? run.status;
+      {runs.isPending && <Loading />}
+      {runs.isError && <ErrorState error={runs.error} retry={runs.refetch} />}
+      {!runs.isPending && !runs.isError && !serverRuns.length && <p>У этой конфигурации пока нет прогонов.</p>}
+      {serverRuns.map((run) => {
+        const state = run.status;
         return (
           <button
             className={`experiment-option ${runId === run.id ? "selected" : ""}`}
@@ -492,9 +430,7 @@ function RunsPanel({ experiment }: { experiment: Experiment }) {
             <Badge tone={RUN_BADGES[state]?.tone}>
               {RUN_BADGES[state]?.label ?? state}
             </Badge>
-            {queries[i].isError && (
-              <span className="error">Ошибка обновления</span>
-            )}
+            {runs.isError && <span className="error">Список не обновлён</span>}
           </button>
         );
       })}
@@ -516,12 +452,13 @@ function RunsPanel({ experiment }: { experiment: Experiment }) {
           key={runId}
           id={runId}
           repetitions={experiment.repetitions}
-          remembered={
-            remembered.some((r) => r.id === runId) || newRun?.id === runId
-          }
-          onChange={() =>
-            client.invalidateQueries({ queryKey: ["research-progress"] })
-          }
+          configId={experiment.id}
+          onChange={async () => {
+            await Promise.all([
+              client.invalidateQueries({ queryKey: ["research-progress"] }),
+              client.invalidateQueries({ queryKey: ["research-runs", experiment.id] }),
+            ]);
+          }}
         />
       ) : (
         <Empty title="Откройте или создайте прогон" />
@@ -562,15 +499,15 @@ function RunsPanel({ experiment }: { experiment: Experiment }) {
     </section>
   );
 }
-function RunDetail({
+export function RunDetail({
   id,
   repetitions,
-  remembered,
+  configId,
   onChange,
 }: {
   id: string;
   repetitions: number;
-  remembered: boolean;
+  configId: string;
   onChange: () => Promise<unknown>;
 }) {
   const query = useQuery({
@@ -584,28 +521,23 @@ function RunDetail({
     if (currentStatus && !isLive(currentStatus)) {
       void queryClient.invalidateQueries({ queryKey: ["research-calls", id] });
       void queryClient.invalidateQueries({ queryKey: ["research-matrix", id] });
+      void queryClient.invalidateQueries({ queryKey: ["research-analysis", id] });
     }
   }, [currentStatus, id, queryClient]);
   const [confirmation, setConfirmation] = useState<RunAction | null>(null);
   const mutation = useMutation({
     mutationFn: (action: RunAction) => researchApi.control(id, action),
+    retry: false,
     onSuccess: async () => {
       setConfirmation(null);
       await onChange();
     },
+    onError: onChange,
   });
   if (query.isPending) return <Loading />;
-  if (!query.data)
-    return (
-      <>
-        <ErrorState error={query.error} retry={query.refetch} />
-        <CallsInspector
-          id={id}
-          repetitions={remembered ? repetitions : null}
-          live={false}
-        />
-      </>
-    );
+  if (query.isError) return <ErrorState error={query.error} retry={query.refetch} />;
+  if (!query.data.config_id) return <p role="alert" className="error">API не вернул ID конфигурации прогона. Обновите backend на порту 8001, затем повторите загрузку.</p>;
+  if (query.data.config_id !== configId) return <p role="alert" className="error">Прогон относится к другой конфигурации: <code>{query.data.config_id}</code>. Выберите соответствующий эксперимент. Действия и результаты этого прогона здесь недоступны.</p>;
   const p = query.data,
     counts = outcomeCounts(p),
     badge = RUN_BADGES[p.status];
@@ -632,15 +564,7 @@ function RunDetail({
         <Badge tone="info">{p.kind}</Badge>
         <Badge tone={badge?.tone}>{badge?.label ?? p.status}</Badge>
       </div>
-      {!remembered && (
-        <p className="dataset-note">
-          Прогон открыт по ID. Конфигурация и число повторений не подтверждены
-          API; столбцы матрицы определяются по вызовам.
-        </p>
-      )}
-      {query.isError && (
-        <ErrorState error={query.error} retry={query.refetch} />
-      )}
+      <Facts values={{ "Config ID": p.config_id, "Dataset ID": p.dataset_id }} />
       <div className="research-controls">
         {actions.map((action) => (
           <Button
@@ -681,9 +605,10 @@ function RunDetail({
         model_failure = invalid_json + schema_error. Terminal включает все
         исходы; это завершённость исполнения, не точность.
       </p>
+      <ResearchAnalysisPanel key={id} runId={id} />
       <CallsInspector
         id={id}
-        repetitions={remembered ? repetitions : null}
+        repetitions={repetitions}
         live={isLive(p.status)}
       />
       <Dialog
@@ -813,7 +738,7 @@ function CallsInspector({
       <h3>Инспектор вызовов</h3>
       <p className="small muted">
         Фильтры применяются к загруженным страницам: {calls.length} вызовов. API
-        поддерживает cursor, но не фильтры condition/outcome.
+        также поддерживает серверные фильтры; эта таблица фильтрует уже загруженные страницы. Матрица выше всегда охватывает весь план.
       </p>
       <div className="research-controls">
         <label>
@@ -937,7 +862,7 @@ function CallsInspector({
     </div>
   );
 }
-function CallDetails({ call }: { call: ResearchCall }) {
+export function CallDetails({ call }: { call: ResearchCall }) {
   return (
     <div className="research-call-drawer">
       <Facts
@@ -959,17 +884,15 @@ function CallDetails({ call }: { call: ResearchCall }) {
           "Finish reason": call.finish_reason,
           Attempts: call.attempts,
           Error: call.error,
-          "Rendered prompt SHA-256": "API не возвращает",
-          "Latency ms": "API не возвращает",
-          "Input tokens": "API не возвращает",
-          "Output tokens": "API не возвращает",
-          "Cost USD": "API не возвращает",
+          "Rendered prompt SHA-256": call.rendered_prompt_sha256,
+          "Latency ms": call.latency_ms,
+          "Input tokens": call.input_tokens,
+          "Output tokens": call.output_tokens,
+          "Cost USD": call.cost_usd,
         }}
       />
       <p className="dataset-note">
-        Rendered prompt SHA-256, latency, input/output tokens и cost этого
-        вызова не возвращаются текущим API. Стоимость прогона доступна выше из
-        ledger.
+        Токены и стоимость суммируются по всем попыткам в ledger; latency относится к последней записанной попытке. «—» означает отсутствие данных. В mock-режиме эти измерения не создаются.
       </p>
       <h3>Raw output</h3>
       <pre className="research-json">

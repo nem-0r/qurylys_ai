@@ -6,6 +6,7 @@ import type {
   ExperimentCreate,
   FreezeInput,
   ResearchCall,
+  ResearchAnalysis,
   ResearchRun,
   RunAction,
   RunCreate,
@@ -72,6 +73,14 @@ export const researchApi = {
     USE_MOCKS
       ? (await mock()).createRun(id, input)
       : researchRequest(`/experiments/${key(id)}/runs`, input),
+  runs: async (id: string): Promise<ResearchRun[]> =>
+    USE_MOCKS
+      ? (await mock()).runs(id)
+      : researchRequest(`/experiments/${key(id)}/runs`),
+  analysis: async (id: string): Promise<ResearchAnalysis> =>
+    USE_MOCKS
+      ? (await mock()).analysis(id)
+      : researchRequest(`/runs/${key(id)}/analysis`),
   progress: async (id: string): Promise<RunProgress> =>
     USE_MOCKS
       ? (await mock()).progress(id)

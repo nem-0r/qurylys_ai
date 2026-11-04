@@ -15,6 +15,8 @@ import {
 } from "./api/research-types";
 const progress: RunProgress = {
   run_id: "run",
+  config_id: "config",
+  dataset_id: "dataset",
   kind: "pilot",
   status: "incomplete",
   failure_reason: "budget",

@@ -176,13 +176,28 @@ Run the preview with `npm run dev -- --port 3101` (or `npm run start -- --port 3
 
 - Experiment creation accepts the exact `ExperimentCreate` JSON contract, including reviewed prompt templates and output schemas. The server derives seeds; 60-bit JSON integers are preserved as strings where JavaScript would round them.
 - Freeze asks for normalization/scoring hashes and an optional frozen final/synthetic dataset UUID. The manifest is read-only and contains model parameters, artifact hashes and seeds.
-- There is no run-list endpoint. Runs created here are remembered in this browser; CLI runs can be opened by ID. The progress response omits config/dataset IDs, so attached runs do not imply a verified completed pilot for the selected experiment.
-- Final stays disabled when local prerequisites are unmet. For a pilot in the derivation chain or created via CLI, the explicit API-check action opens a confirmation: a successful check **creates** the final plan. Server refusal details are shown verbatim. Start is a separate confirmed action.
-- The matrix scans every cursor page without raw output. The inspector independently paginates with `include_raw=true`; condition/outcome filters apply to loaded pages because the API does not expose these filters.
-- Call prompt hash, latency, tokens and per-call cost are DB fields omitted by `CallOut`. They are labelled unavailable, rather than inferred. Raw output is rendered as escaped React text in a monospace drawer.
-- No analysis/export endpoints are mounted. The results section displays “Анализ ещё не выполнен” and never derives accuracy from `outcome=ok`.
+- Runs come from `GET /research/experiments/{id}/runs`, including CLI-created runs, with refresh/polling. A fresh browser needs no local run registry. Progress returns config/dataset IDs; a manually opened run from another config is blocked before rendering controls, calls or analysis.
+- Final stays disabled when server-list prerequisites are unmet or the list is unavailable. For a pilot in the derivation chain, the explicit API-check action opens a confirmation: a successful check **creates** the final plan. Server refusal details are shown verbatim. Start is a separate confirmed action.
+- The matrix scans every cursor page without raw output. The inspector independently paginates with `include_raw=true`; its condition/outcome filters apply to loaded pages (the backend also supports server filters).
+- Call details display the returned prompt SHA-256, ledger token/cost totals over all attempts, and last recorded latency. Decimal costs remain strings; zero is distinct from missing. Unavailable measurements are shown as a dash, including mock fixtures. Raw output is rendered as escaped React text in a monospace drawer.
+- `GET /research/runs/{id}/analysis` loads persisted, server-verified exports only. Results separate contract/BoQ strata and ALL/EXCL_INFRA, offer field/family selectors, retain exact CSV strings and blank cells, and include provenance plus the full escaped JSON snapshot. Pilot results stay explicitly non-confirmatory. The UI never pools strata, computes inference, or derives accuracy from `outcome=ok`. Only `404 analysis-not-found` is treated as no saved analysis; export-integrity errors, stale routes, authentication and network failures remain errors with retry.
 
-Validation and live limitations are recorded in [RESEARCH-SMOKE.md](./RESEARCH-SMOKE.md).
+Explicit synthetic integration check (requires the current API and PostgreSQL):
+
+```sh
+NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:research
+```
+
+This creates a fresh synthetic pilot dataset/config/run, executes only that run inline with
+production `DefaultMock` (empty answers), scores it and persists a non-confirmatory analysis.
+It checks real HTTP discovery/progress/results/ledger/CORS and compares every served analysis
+row with the actual CSV exports under `web/.smoke/`. It performs no freeze, hosted calls,
+model downloads or backend source edits. Results are software plumbing evidence, not model
+accuracy or Celery/browser validation. Evidence: `.smoke/research-api-smoke.json`.
+Mock mode exposes its in-memory run list but returns no invented analysis.
+
+Earlier research verification remains recorded in [RESEARCH-SMOKE.md](./RESEARCH-SMOKE.md);
+its historical missing-endpoint and proxy limitations have been superseded by the current API.
 
 
 ## AI Assistant

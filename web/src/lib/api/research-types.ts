@@ -90,6 +90,8 @@ export interface ResearchRun {
 }
 export interface RunProgress {
   run_id: string;
+  config_id: string;
+  dataset_id: string;
   kind: RunKind;
   status: RunStatus;
   failure_reason: string | null;
@@ -110,6 +112,11 @@ export interface ResearchCall {
   failure_kind: string | null;
   finish_reason: string | null;
   error: string | null;
+  rendered_prompt_sha256?: string;
+  latency_ms?: number | null;
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  cost_usd?: string | null;
   raw_text: string | null;
 }
 export interface CallsOptions {
@@ -119,3 +126,47 @@ export interface CallsOptions {
   include_raw?: boolean;
 }
 export type RunAction = "start" | "pause" | "resume" | "cancel";
+
+/** Persisted CSV cells are strings, including missing values (""). Never round them. */
+export interface ConditionAccuracy {
+  analysis_variant: string;
+  doc_type: string;
+  condition: string;
+  field_name: string;
+  n_docs: string;
+  accuracy: string;
+  ci_low: string;
+  ci_high: string;
+}
+export interface AnalysisContrast {
+  analysis_variant: string;
+  doc_type: string;
+  contrast_id: string;
+  family: string;
+  field_name: string;
+  estimate_pp: string;
+  ci_low_pp: string;
+  ci_high_pp: string;
+  B: string;
+  bootstrap_seed: string;
+  p_boot: string;
+  p_holm: string;
+  decision: string;
+  n_docs: string;
+  n_neg: string;
+  n_zero: string;
+  n_pos: string;
+}
+export interface ResearchAnalysis {
+  run_id: string;
+  analysis_run_ids: string[];
+  is_pilot: boolean;
+  label: string;
+  scoring_version: string;
+  analysis_plan_sha256: string;
+  code_commit: string | null;
+  created_at: string;
+  variants: string[];
+  condition_accuracy: ConditionAccuracy[];
+  contrasts: AnalysisContrast[];
+}
