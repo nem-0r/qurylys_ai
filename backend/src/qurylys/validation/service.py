@@ -83,7 +83,7 @@ def _decimal(v: str | None) -> Decimal | None:
     return d if d.is_finite() else None
 
 
-def _load_contract(session: Session, doc: Document) -> ContractDoc:
+def _load_contract(session: Session, doc: Document, *, supplementary: bool = False) -> ContractDoc:
     run_id = current_run_id(session, doc.id)
     if run_id is None:
         return ContractDoc(doc.id, doc.filename_original)
@@ -141,6 +141,7 @@ def _load_contract(session: Session, doc: Document) -> ContractDoc:
         field_ids=ids,
         evidence=evidence,
         llm_unlocated=tuple(sorted(unlocated)),
+        supplementary=supplementary,
     )
 
 
@@ -187,12 +188,20 @@ def load_inputs(session: Session, project_id: uuid.UUID) -> tuple[list[BoqDoc], 
     docs = list(
         session.scalars(
             select(Document)
-            .where(Document.project_id == project_id, Document.doc_type.in_(("boq", "contract")))
+            .where(Document.project_id == project_id)
             .order_by(Document.created_at, Document.id)
         )
     )
     boqs = [_load_boq(session, d) for d in docs if d.doc_type == "boq"]
     contracts = [_load_contract(session, d) for d in docs if d.doc_type == "contract"]
+    # Documents uploaded without a type ("unknown") may still carry model-extracted fields whose
+    # source was not found: those need the review warning too, but nothing else.
+    for d in docs:
+        if d.doc_type in ("boq", "contract"):
+            continue
+        extra = _load_contract(session, d, supplementary=True)
+        if extra.llm_unlocated:
+            contracts.append(extra)
     return boqs, contracts
 
 

@@ -284,6 +284,9 @@ def run_isolated(
         except BaseException:
             _kill(proc)
             raise
+        # The leader is gone (cleanly or not) but its children (tesseract, ...) may live on
+        # without any wall-clock supervisor: take the whole process group down with it.
+        _kill_group(proc.pid)
         if rc != 0:
             tail = _tail(err_path)
             log.warning("isolation.child_failed", target=target, rc=rc, stderr_tail=tail)
@@ -316,6 +319,11 @@ def _unwrap(payload: dict[str, Any]) -> Any:
         cls = TransientPipelineError if err.get("transient") else PermanentPipelineError
         raise cls(str(err.get("category", "pipeline_failed")), str(err.get("message", "")))
     raise RuntimeError(f"child_exception:{err.get('type', 'unknown')}")
+
+
+def _kill_group(pgid: int) -> None:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(pgid, signal.SIGKILL)
 
 
 def _kill(proc: subprocess.Popen[bytes]) -> None:
@@ -363,7 +371,9 @@ class _Worker:
         cancel_check: Callable[[], bool] | None,
     ) -> dict[str, Any]:
         assert self.proc.stdin is not None and self.proc.stdout is not None
-        request = json.dumps({"path": path, "cpu_s": cpu_s}) + "\n"
+        # wall_s lets the worker bound a task by itself (kernel alarm) if this process dies
+        wall_s = max(1, int(deadline - time.monotonic()) + 1)
+        request = json.dumps({"path": path, "cpu_s": cpu_s, "wall_s": wall_s}) + "\n"
         try:
             self.proc.stdin.write(request.encode())
             self.proc.stdin.flush()
@@ -401,23 +411,93 @@ class _Worker:
 _pool_lock = threading.Lock()
 _idle: list[_Worker] = []
 _pool_pid = os.getpid()
+_reaper: threading.Timer | None = None
+
+
+def _fork_before() -> None:
+    # Never let a fork snapshot the lock while another thread holds it: the child would inherit
+    # a locked lock with no owner. Taking it here waits for the holder to finish.
+    _pool_lock.acquire()
+
+
+def _fork_after_parent() -> None:
+    _pool_lock.release()
+
+
+def _fork_after_child() -> None:
+    global _reaper, _pool_pid
+    # We are the only thread and (via _fork_before) the logical owner of the lock.
+    _idle.clear()  # the parent's workers and pipes are not ours (never killed from here)
+    _reaper = None  # timer threads do not survive a fork
+    _pool_pid = os.getpid()
+    _pool_lock.release()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(
+        before=_fork_before,
+        after_in_parent=_fork_after_parent,
+        after_in_child=_fork_after_child,
+    )
+
+
+def _pop_expired_locked(now: float) -> list[_Worker]:
+    expired = [w for w in _idle if not w.alive() or now - w.idle_since >= IDLE_TTL_S]
+    if expired:
+        _idle[:] = [w for w in _idle if w not in expired]
+    return expired
+
+
+def _reap_expired() -> None:
+    """Kill idle workers past their TTL (all of them, not just the one on top of the stack)."""
+    with _pool_lock:
+        stale = _pop_expired_locked(time.monotonic())
+    for w in stale:
+        w.kill()
+
+
+def _schedule_reaper_locked() -> None:
+    """Make sure a timer will look at the idle list once the oldest worker's TTL is over."""
+    global _reaper
+    if _reaper is not None:
+        _reaper.cancel()  # re-armed below for the (possibly earlier) new earliest expiry
+        _reaper = None
+    if not _idle:
+        return
+    now = time.monotonic()
+    delay = max(0.05, min(IDLE_TTL_S - (now - w.idle_since) for w in _idle) + 0.05)
+    timer = threading.Timer(delay, _reaper_tick)
+    timer.daemon = True
+    _reaper = timer
+    timer.start()
+
+
+def _reaper_tick() -> None:
+    global _reaper
+    with _pool_lock:
+        _reaper = None
+        stale = _pop_expired_locked(time.monotonic())
+        _schedule_reaper_locked()
+    for w in stale:
+        w.kill()
 
 
 def _acquire_worker(memory_mb: int) -> _Worker:
     global _pool_pid
     now = time.monotonic()
-    stale: list[_Worker] = []
     with _pool_lock:
-        if _pool_pid != os.getpid():  # forked (prefork worker): never share the parent's pipes
+        if _pool_pid != os.getpid():  # defensive: forked without the at-fork hooks
             _idle.clear()
             _pool_pid = os.getpid()
+        stale = _pop_expired_locked(now)
         chosen: _Worker | None = None
         while _idle:
             w = _idle.pop()
-            if w.alive() and w.memory_mb == memory_mb and now - w.idle_since < IDLE_TTL_S:
+            if w.memory_mb == memory_mb:
                 chosen = w
                 break
             stale.append(w)
+    # Everything slow (kill, spawn) happens with the lock released.
     for w in stale:
         w.kill()
     return chosen if chosen is not None else _Worker(memory_mb)
@@ -430,6 +510,7 @@ def _release_worker(w: _Worker) -> None:
         with _pool_lock:
             if len(_idle) < MAX_IDLE_WORKERS:
                 _idle.append(w)
+                _schedule_reaper_locked()
                 return
     w.kill()
 

@@ -249,6 +249,22 @@ def apply_llm_stage(
     if res.called and cfg is not None:
         version = f"{version}+{LLM_PROMPT_VERSION}:{cfg.provider}/{cfg.model_id}"
         methods = (*methods, "llm")
+    audit: dict[str, Any] | None = None
+    if res.called and cfg is not None:
+        audit = {
+            "provider": cfg.provider,
+            "model_id": cfg.model_id,
+            "model_version": cfg.model_version,
+            "prompt_version": res.prompt_version,
+            "params": cfg.model_dump(mode="json"),
+            "raw_output": {
+                "raw_text": res.raw_text,
+                "finish_reason": res.finish_reason,
+                "truncated_input": res.truncated,
+                "error": res.error,
+                "rejected": dict(res.rejected),
+            },
+        }
     return replace(
         output,
         fields=fields,
@@ -256,6 +272,7 @@ def apply_llm_stage(
         stage_timings=timings,
         pipeline_version=version,
         methods=methods,
+        llm_audit=audit,
     )
 
 

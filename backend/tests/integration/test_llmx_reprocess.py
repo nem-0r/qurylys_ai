@@ -140,6 +140,11 @@ def test_reprocess_with_llm_fills_only_the_unparsable_field(
         run = s.scalars(select(ExtractionRun).order_by(ExtractionRun.created_at.desc())).first()
         assert run is not None
         assert "llm" in run.methods and "llmx-v1:mock/mock-model" in run.pipeline_version
+        # round-2 #12: invocation metadata and the raw model response are kept for audit
+        assert run.provider == "mock" and run.model_id == "mock-model"
+        assert run.prompt_version == "llmx-v1" and run.params is not None
+        assert run.raw_output is not None
+        assert "HALLUCINATED-1" in run.raw_output["raw_text"]
         rows = s.scalars(
             select(LlmCallLedger).order_by(LlmCallLedger.created_at.desc()).limit(1)
         ).all()

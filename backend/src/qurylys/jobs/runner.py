@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from qurylys.extraction.rules.boq import BoqLineRecord
 
@@ -82,6 +82,9 @@ class PipelineOutput:
     page_count: int | None = None
     # BoQ table rows (docs/DATA_MODEL.md boq_line); empty for documents without a BoQ table.
     boq_lines: tuple[BoqLineRecord, ...] = ()
+    # LLM fallback audit record (provider, model, params, prompt version, bounded raw response);
+    # persisted as extraction_run.provider/model_id/.../raw_output. None when no call was made.
+    llm_audit: dict[str, Any] | None = None
 
 
 class PipelineRunner(Protocol):

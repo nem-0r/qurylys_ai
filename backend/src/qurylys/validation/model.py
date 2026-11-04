@@ -61,6 +61,9 @@ class ContractDoc:
     # (field_name, current value) of model-extracted fields whose source was not found in the
     # document and that no human has reviewed yet.
     llm_unlocated: tuple[tuple[str, str | None], ...] = ()
+    # A document of unknown/other type that only carries model-extracted fields to be reviewed:
+    # it gets per-field findings but never takes part in the contract<->BoQ comparison.
+    supplementary: bool = False
 
 
 @dataclass(frozen=True)

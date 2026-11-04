@@ -10,6 +10,7 @@ from qurylys.extraction.llm.prompt import PROMPT_VERSION, build_request
 from qurylys.extraction.rules.text import PageText
 from qurylys.inference.base import LlmCallError, LlmProvider, ModelConfig
 
+RAW_TEXT_LIMIT = 8000  # chars of the raw model response kept for audit
 RULE_ID = f"llm.extract.{PROMPT_VERSION}"
 STAGE = "llm"
 
@@ -41,6 +42,8 @@ class LlmStageResult:
     called: bool = False
     truncated: bool = False
     model_config_: ModelConfig | None = None
+    raw_text: str | None = None  # model response, bounded to RAW_TEXT_LIMIT
+    finish_reason: str | None = None
     prompt_version: str = PROMPT_VERSION
 
 
@@ -66,6 +69,8 @@ def run_llm_stage(
     except Exception as exc:  # provider bug: reported, the rule results are kept
         res.error = f"{type(exc).__name__}: {exc}"
         return res
+    res.raw_text = resp.raw_text[:RAW_TEXT_LIMIT]
+    res.finish_reason = resp.finish_reason
     if resp.parsed is None:
         res.error = f"invalid_json: {resp.parse_error or 'no JSON object'}"
         return res

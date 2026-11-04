@@ -7,6 +7,7 @@ import re
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any
@@ -67,17 +68,40 @@ class AgentRunner:
         self._timeout = total_timeout_s
         self._trace = trace
 
-    def run(self, message: str, *, conversation_id: str | None = None) -> ChatAnswer:
+    def run(
+        self,
+        message: str,
+        *,
+        conversation_id: str | None = None,
+        on_finished: Callable[[], None] | None = None,
+    ) -> ChatAnswer:
         """Hard deadline (#18): the loop runs in a worker thread and the caller waits at most
         `total_timeout_s`. On expiry the loop is flagged cancelled (it stops before its next
         model/tool call; an in-flight HTTP call is bounded by the client timeout, which is
-        capped to the same total) and a partial, clearly marked answer is returned."""
+        capped to the same total) and a partial, clearly marked answer is returned.
+
+        `on_finished` runs when the loop thread has REALLY ended (also after a deadline already
+        answered the client): the caller releases the concurrency slot / request-scoped
+        resources there, so an abandoned computation keeps owning them until it is gone."""
         conv = conversation_id or str(uuid.uuid4())
         trace: list[ToolTraceEntry] = []
         usage = Usage()
         cancelled = threading.Event()
         pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="chat-turn")
-        future = pool.submit(self._run_loop, message, conv, trace, usage, cancelled)
+
+        def work() -> ChatAnswer:
+            try:
+                return self._run_loop(message, conv, trace, usage, cancelled)
+            finally:
+                if on_finished is not None:
+                    on_finished()
+
+        try:
+            future = pool.submit(work)
+        except BaseException:
+            if on_finished is not None:
+                on_finished()
+            raise
         try:
             return future.result(timeout=self._timeout)
         except FutureTimeout:

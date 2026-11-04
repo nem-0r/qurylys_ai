@@ -20,7 +20,7 @@ from qurylys.agents.schemas import ChatAnswer
 from qurylys.agents.tools import ToolRuntime
 from qurylys.agents.trace import CompositeTraceSink, InMemoryTraceSink, JsonlTraceSink, TraceSink
 from qurylys.api.errors import ApiProblem
-from qurylys.api.limits import heavy_slot
+from qurylys.api.limits import acquire_heavy_slot
 from qurylys.api.v1.projects import get_project_or_404
 from qurylys.core.config import Settings, get_settings
 from qurylys.db.session import SessionLocal, get_db
@@ -119,7 +119,9 @@ def chat(
         chat_model = factory(config, settings, ledger, str(project_id), project.allow_hosted_llm)
     except (LlmCallError, ValueError) as e:
         raise ApiProblem(503, "model-not-configured", "Chat model unavailable", str(e)) from e
-    data = SqlAgentData(db, project_id, index=index, embedder=embedder)
+    # Own session: an abandoned (timed-out) turn keeps running after the request's `db` is closed.
+    agent_db = Session(bind=db.get_bind())
+    data = SqlAgentData(agent_db, project_id, index=index, embedder=embedder)
     runner = AgentRunner(
         chat_model,
         ToolRuntime(data),
@@ -128,9 +130,22 @@ def chat(
         total_timeout_s=cs.total_timeout_s,
         trace=trace,
     )
+    # The slot belongs to the computation, not to the request: after a deadline the client gets
+    # its partial answer but the slot is freed only when the worker thread really ends.
     try:
-        with heavy_slot("chat", settings.max_concurrent_chats):
-            return runner.run(body.message, conversation_id=body.conversation_id)
+        release_slot = acquire_heavy_slot("chat", settings.max_concurrent_chats)
+    except BaseException:
+        agent_db.close()
+        raise
+
+    def finished() -> None:
+        try:
+            agent_db.close()
+        finally:
+            release_slot()
+
+    try:
+        return runner.run(body.message, conversation_id=body.conversation_id, on_finished=finished)
     except AgentFailure as f:
         extra = {
             "tool_trace": [t.model_dump(mode="json") for t in f.tool_trace],

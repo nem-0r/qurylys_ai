@@ -18,13 +18,17 @@ from typing import Any
 
 from qurylys.extraction.rules.contract import (
     _CURRENCIES,
+    _WORD_TAIL,
     DURATION_RE,
     FLAGS,
     ORG,
     TOKEN_RE,
 )
 from qurylys.extraction.rules.normalize import (
+    AMOUNT_MULTIPLIERS,
     DATE_RE,
+    UNSUPPORTED_MULTIPLIERS,
+    apply_multiplier,
     date_from_match,
     format_decimal,
     parse_amount,
@@ -112,6 +116,11 @@ def _parse_date(value: str) -> tuple[Parsed, date]:
     return Parsed(value.strip(), d.isoformat()), d
 
 
+# extracted_field.normalized_decimal is NUMERIC(20, 4): reject the field, never the whole result.
+_DB_SCALE = 4
+_DB_LIMIT = Decimal(10) ** (20 - _DB_SCALE)
+
+
 def _parse_decimal(value: str) -> tuple[Parsed, Decimal]:
     v = value.strip()
     if not re.fullmatch(r"\d+(?:\.\d+)?", v):
@@ -122,6 +131,10 @@ def _parse_decimal(value: str) -> tuple[Parsed, Decimal]:
         raise InvalidValue("not_plain_decimal") from None
     if d <= 0:
         raise InvalidValue("non_positive_amount")
+    if d != d.quantize(Decimal(1).scaleb(-_DB_SCALE)):
+        raise InvalidValue("amount_scale_exceeded")
+    if d >= _DB_LIMIT:
+        raise InvalidValue("amount_out_of_range")
     return Parsed(v, format_decimal(d)), d
 
 
@@ -204,8 +217,24 @@ def _locate_date(pages: Sequence[PageText], d: date) -> Span | None:
 def _locate_amount(pages: Sequence[PageText], d: Decimal) -> Span | None:
     for page in pages:
         for m in TOKEN_RE.finditer(page.text):
-            if parse_amount(m.group(0)) == d:
-                return Span(page, m.start(), m.end())
+            value = parse_amount(m.group(0))
+            if value is None:
+                continue
+            end = m.end()
+            wm = _WORD_TAIL.match(page.text, end)
+            if wm:
+                word = wm.group("w").lower()
+                if word in UNSUPPORTED_MULTIPLIERS:
+                    continue
+                if word in AMOUNT_MULTIPLIERS:
+                    # same reading as the rule extractor: a magnitude word scales the number,
+                    # so the bare mantissa is never evidence for the unscaled value
+                    scaled = apply_multiplier(value, word)
+                    if scaled is None:
+                        continue
+                    value, end = scaled, wm.end()
+            if value == d:
+                return Span(page, m.start(), end)
     return None
 
 
@@ -246,7 +275,7 @@ def resolve(field_name: str, value_type: str, value: str, pages: Sequence[PageTe
         span = _locate_date(pages, d)
     elif value_type == "decimal":
         parsed, dec = _parse_decimal(value)
-        span = _locate_amount(pages, dec) or find_verbatim(pages, parsed.raw)
+        span = _locate_amount(pages, dec)  # full numeric token only, no substring fallback
     elif value_type == "currency":
         parsed = _parse_currency(value)
         span = _locate_currency(pages, str(parsed.normalized))

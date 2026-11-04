@@ -750,6 +750,7 @@ def inputs_digest(boqs: Sequence[BoqDoc], contracts: Sequence[ContractDoc]) -> s
                 "currency": c.currency,
                 "deadline": c.deadline,
                 "llm_unlocated": c.llm_unlocated,
+                "supplementary": c.supplementary,
             }
             for c in contracts
         ],
@@ -787,12 +788,13 @@ def evaluate(
         _group(result, "boq", f"boq:{b.document_id}", partial(boq_findings, b, cfg))
     for c in contracts:
         _group(result, "contract", f"contract:{c.document_id}", partial(contract_findings, c, cfg))
-    if contracts and boqs:
-        contract, boq = contracts[-1], boqs[-1]
+    primary = [c for c in contracts if not c.supplementary]
+    if primary and boqs:
+        contract, boq = primary[-1], boqs[-1]
 
         def compare() -> list[FindingDraft]:
             out = compare_findings(contract, boq, cfg)
-            for kind, docs in (("договор", contracts), ("ведомость объёмов", boqs)):
+            for kind, docs in (("договор", primary), ("ведомость объёмов", boqs)):
                 if len(docs) > 1:
                     out.append(
                         FindingDraft(

@@ -60,7 +60,11 @@ def build_schema(fields: Sequence[str]) -> dict[str, Any]:
 
 def _clean(text: str) -> str:
     """Remove anything that could imitate our delimiters from the untrusted text."""
-    return text.replace(_DELIM_OPEN, "").replace(_DELIM_CLOSE, "")
+    # Stripping can splice the surrounding halves into a new delimiter ("DOCUME" + "DOCUMENT>>>"
+    # + "NT>>>"), so repeat until none is left (each pass shortens the text: it terminates).
+    while _DELIM_OPEN in text or _DELIM_CLOSE in text:
+        text = text.replace(_DELIM_OPEN, "").replace(_DELIM_CLOSE, "")
+    return text
 
 
 def document_text(pages: Sequence[PageText], max_chars: int) -> tuple[str, bool]:

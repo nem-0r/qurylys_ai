@@ -133,6 +133,14 @@ def _persist_results(
         methods=list(output.methods),
         status=status,
     )
+    if output.llm_audit:
+        audit = output.llm_audit
+        run.provider = audit.get("provider")
+        run.model_id = audit.get("model_id")
+        run.model_version = audit.get("model_version")
+        run.prompt_version = audit.get("prompt_version")
+        run.params = audit.get("params")
+        run.raw_output = audit.get("raw_output")
     session.add(run)
     session.flush()  # unique(job_attempt_id) fires here on a duplicate run
 
