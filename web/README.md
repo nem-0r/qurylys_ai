@@ -415,3 +415,22 @@ contract/BoQ selectors and document identity. It does not upload, enqueue work,
 write database data, call models or verify browser effects/PDF rendering. Evidence:
 `.smoke/analyzer-api-smoke.json`. The ordinary unit suite covers pending/error/empty-ID
 states, stale lists, ordinary navigation and citation geometry.
+
+## PDF navigation and render lifecycle
+
+Manual paging and keyboard focus survive query refreshes and RU/KK switches, even
+when equivalent evidence arrives as a new object. Deliberately selecting a source
+again returns to it; both contract fields and BoQ source buttons carry a selection
+revision. Source values still determine navigation for new citation geometry.
+
+The canvas stays hidden and the stage remains busy until the current original,
+page, zoom and container-size render finishes. Cancelled results cannot mark a
+newer render complete. A new original owns fresh viewer state; retries discard the
+failed load. This prevents a previous page's pixels being shown with a new label
+or evidence overlay.
+
+`npm test -- src/components/pdf-viewer.test.ts` mounts React in jsdom and exercises
+navigation, focus, RU/KK changes, intentional source reselection, delayed/cancelled
+loads and renders, original changes and retry. PDF.js/canvas/ResizeObserver are
+stubbed: this verifies React effects and DOM state, not real PDF pixels, worker
+execution, resize measurement or a full browser/keyboard accessibility audit.

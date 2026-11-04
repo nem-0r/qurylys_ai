@@ -68,6 +68,7 @@ export function AnalyzerDocument({
     evidence?: PdfEvidence;
     page: number;
     snapshot: string;
+    revision: number;
   }>();
   const currentSelection = selected?.snapshot === snapshot ? selected : undefined;
   const initial = fields.data?.find((f) => f.id === fieldId);
@@ -129,6 +130,7 @@ export function AnalyzerDocument({
             fileUrl={original.source.url}
             evidence={evidence}
             sourcePage={currentSelection?.page ?? source.page}
+            selectionKey={currentSelection?.revision}
             pages={pages.data}
           />
         ) : <Loading />}
@@ -136,7 +138,7 @@ export function AnalyzerDocument({
           {showBoq && <>
             <div className="fields-title"><h2>{t.boq.title}</h2><span className="count">{boq.data?.lines.length.toLocaleString(formatLocale) ?? "—"}</span></div>
             {boq.isPending ? <Loading /> : boq.isError ? <ErrorState retry={boq.refetch} error={boq.error} /> :
-              <BoqLines data={boq.data} pages={pages.data} activeId={currentSelection?.id} onSource={(lineId, location) => setSelected({ id: lineId, evidence: location.evidence, page: location.page, snapshot })} />}
+              <BoqLines data={boq.data} pages={pages.data} activeId={currentSelection?.id} onSource={(lineId, location) => setSelected((previous) => ({ id: lineId, evidence: location.evidence, page: location.page, snapshot, revision: (previous?.revision ?? 0) + 1 }))} />}
           </>}
           {!showBoq && boq.isError && <ErrorState retry={boq.refetch} error={boq.error} />}
           {(!showBoq || fields.isError || !!fields.data?.length) && <>
@@ -161,12 +163,13 @@ export function AnalyzerDocument({
                 active={(currentSelection?.id ?? fieldId) === field.id}
                 onSource={() => {
                   if (field.evidence[0])
-                    setSelected({
+                    setSelected((previous) => ({
                       id: field.id,
                       evidence: toPdf(field.evidence[0]),
                       page: field.evidence[0].page_no,
                       snapshot,
-                    });
+                      revision: (previous?.revision ?? 0) + 1,
+                    }));
                 }}
               />
             ))
