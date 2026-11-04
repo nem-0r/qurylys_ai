@@ -386,3 +386,28 @@ The separate `scripts/review-defects.py` is an explicit regression check of a sy
 smoke project only. It sends the checkpoint sequence and requires 409 for both competing
 field reviews and superseded findings, with unchanged effective values/history. It uses
 the production ASGI app, writes `.smoke/review-regression.json`, and is not part of `npm test`.
+
+## Analyzer links between projects
+
+`/analyzer?document=…` resolves the document detail first and uses its `project_id`
+for the document selector and active workspace. A page reload, a citation or a duplicate
+upload link can therefore open a document from a different project. Pending/failed
+detail lookups never display another project's selector. The requested document stays
+selectable if the cached project list predates its upload; list failures offer retry
+without hiding a valid document. Existing page/bbox/field citation parameters are retained.
+
+Read-only HTTP/component check against an existing synthetic review-smoke project:
+
+```sh
+NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
+  WEB_ANALYZER_SMOKE_PROJECT=<synthetic-review-smoke-project-id> npm run smoke:analyzer
+```
+
+Use a project created by `smoke:reviews`; its ID is recorded in
+`.smoke/review-api-smoke.json`. The check requires the exact synthetic project name,
+description and fixture filenames, and another existing project. It reads the real
+API DTOs, renders AnalyzerPage with a different active project, and checks both
+contract/BoQ selectors and document identity. It does not upload, enqueue work,
+write database data, call models or verify browser effects/PDF rendering. Evidence:
+`.smoke/analyzer-api-smoke.json`. The ordinary unit suite covers pending/error/empty-ID
+states, stale lists, ordinary navigation and citation geometry.

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { useJob } from "@/lib/api/polling";
@@ -181,12 +181,34 @@ export function AnalyzerPage() {
   const router = useRouter();
   const workspace = useWorkspace();
   const [choice, setChoice] = useState("");
-  const documents = useQuery({
-    queryKey: ["documents", workspace.projectId],
-    queryFn: () => api.documents(workspace.projectId),
-    enabled: !!workspace.projectId,
+  const requested = params.get("document") || null;
+  // Resolve deep links before choosing a project. The active workspace may still
+  // be the default project after reload or a different project from a prior page.
+  const requestedDocument = useQuery({
+    queryKey: ["document", requested],
+    queryFn: () => api.document(requested!),
+    enabled: !!requested,
   });
-  const requested = params.get("document");
+  const target = requested && requestedDocument.isSuccess ? requestedDocument.data : undefined;
+  const projectId = requested ? target?.project_id : workspace.projectId;
+  const setProjectId = workspace.setProjectId;
+  const requestedProjectId = target?.project_id;
+  useEffect(() => {
+    if (requestedProjectId) setProjectId(requestedProjectId);
+    // Bind only to the resolved link. Including the active workspace would undo
+    // a manual project switch while its router navigation is still pending.
+  }, [requestedProjectId, setProjectId]);
+  const documents = useQuery({
+    queryKey: ["documents", projectId],
+    queryFn: () => api.documents(projectId!),
+    enabled: !!projectId,
+  });
+  // A just-uploaded document can predate the cached project listing. Its detail
+  // response remains authoritative and must have a matching select option.
+  const listedDocuments = documents.data ?? [];
+  const options = target && !listedDocuments.some((d) => d.id === target.id)
+    ? [target, ...listedDocuments]
+    : listedDocuments;
   const selected =
     requested ??
     (documents.data?.some((d) => d.id === choice)
@@ -198,7 +220,7 @@ export function AnalyzerPage() {
         title={ru.analyzer.title}
         description={ru.analyzer.subtitle}
         action={
-          documents.data?.length ? (
+          options.length ? (
             <label className="inline-label">
               {ru.analyzer.select}
               <select
@@ -211,7 +233,7 @@ export function AnalyzerPage() {
                     );
                 }}
               >
-                {documents.data.map((d) => (
+                {options.map((d) => (
                   <option key={d.id} value={d.id}>
                     {d.filename_original}
                   </option>
@@ -225,15 +247,22 @@ export function AnalyzerPage() {
         <ErrorState retry={workspace.refetch} />
       ) : workspace.isPending ? (
         <Loading />
-      ) : !workspace.projectId ? (
+      ) : requested && requestedDocument.isError ? (
+        <ErrorState retry={requestedDocument.refetch} error={requestedDocument.error} />
+      ) : requested && requestedDocument.isPending ? (
+        <Loading />
+      ) : !projectId ? (
         <Empty title={ru.common.noProject} />
       ) : selected ? (
-        <AnalyzerDocument
-          key={`${selected}-${params.get("page")}-${params.get("bbox")}-${params.get("field")}`}
-          id={selected}
-          fieldId={params.get("field")}
-          source={citationLocation(params)}
-        />
+        <>
+          {documents.isError && <ErrorState retry={documents.refetch} error={documents.error} />}
+          <AnalyzerDocument
+            key={`${selected}-${params.get("page")}-${params.get("bbox")}-${params.get("field")}`}
+            id={selected}
+            fieldId={params.get("field")}
+            source={citationLocation(params)}
+          />
+        </>
       ) : documents.isError ? (
         <ErrorState retry={documents.refetch} error={documents.error} />
       ) : documents.isPending ? (
@@ -241,7 +270,7 @@ export function AnalyzerPage() {
       ) : (
         <Empty title={ru.analyzer.noDocuments}>
           <Button asChild variant="outline">
-            <Link href={`/projects/${workspace.projectId}`}>
+            <Link href={`/projects/${projectId}`}>
               {ru.projects.upload}
             </Link>
           </Button>
