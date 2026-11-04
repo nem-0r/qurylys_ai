@@ -16,7 +16,9 @@ NET=(-c sandbox_workspace_write.network_access=true -m "$CODEX_MODEL" -c model_r
 # Stall watchdog: kill the run if the log has not grown for CODEX_STALL_S seconds (default 1200).
 STALL="${CODEX_STALL_S:-1200}"
 run_with_watchdog() {
-  "$@" >> "$LOG" 2>&1 &
+  # $1 = stdin file (async jobs get /dev/null as stdin otherwise), rest = command
+  local in="$1"; shift
+  "$@" < "$in" >> "$LOG" 2>&1 &
   local pid=$! last size idle=0
   last=$(wc -c < "$LOG")
   while kill -0 "$pid" 2>/dev/null; do
@@ -30,7 +32,7 @@ run_with_watchdog() {
   done
   wait "$pid"
 }
-run_with_watchdog codex exec -C "$REPO" -s "$SANDBOX" "${NET[@]}" --skip-git-repo-check - < "$TASK_FILE"
+run_with_watchdog "$TASK_FILE" codex exec -C "$REPO" -s "$SANDBOX" "${NET[@]}" --skip-git-repo-check -
 rc=$?
 while [ $rc -ne 0 ] && tail -n 40 "$LOG" | grep -Eqi "$LIMIT_RE"; do
   if [ "$(date +%s)" -ge "$deadline" ]; then
