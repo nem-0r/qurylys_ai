@@ -165,46 +165,59 @@ class ToolRuntime:
         specs = [
             ToolSpec(
                 "search_documents",
-                "Semantic search over the CURRENT project's indexed documents. "
+                "Free-text semantic search over the CURRENT project's documents (contract clauses, "
+                "payment terms, penalties, warranty; условия, штраф, гарантия, оплата; шарттар, "
+                "айыппұл, кепілдік). Use when no document id/field is given. "
                 "Returns snippets with refs (S1...) for citation.",
                 SearchArgs,
                 self._search_documents,
             ),
             ToolSpec(
                 "search_norms",
-                "Search building norms (СН/СП РК) with clause citations.",
+                "Search Kazakhstan building norms (СН/СП РК; нормы, нормалар, талаптар) "
+                "e.g. trench width, pipe depth. Query in RU or KZ. Returns clauses with refs "
+                "(S1...) and clause_id. Never answer norm questions from memory.",
                 SearchArgs,
                 self._search_norms,
             ),
             ToolSpec(
                 "get_document_metadata",
-                "Metadata of one project document (type, language, pages, status).",
+                "Metadata of ONE document by document_id: type, language, page count, status "
+                "(тип, язык, страниц, статус; түрі, тілі, бет саны). Not for field values.",
                 DocumentIdArgs,
                 self._get_document_metadata,
             ),
             ToolSpec(
                 "get_extracted_fields",
-                "Extracted fields of a document: current value, review status, evidence refs.",
+                "PRIMARY tool for document facts by document_id: contract date, amount, parties, "
+                "number, deadline (дата, сумма, стороны, срок; шарт күні, сома, құн, мерзім). "
+                "Returns each field's current value, review status and evidence refs. "
+                "Call it before answering any question about values in a document.",
                 DocumentIdArgs,
                 self._get_extracted_fields,
             ),
             ToolSpec(
                 "retrieve_source_evidence",
-                "Source evidence (page, bbox, text span) for one extracted field.",
+                "Where a value comes from: page, bbox, text span for ONE extracted field "
+                "(field_name as returned by get_extracted_fields, e.g. contract_date, "
+                "contract_amount; где указано, на какой странице; дереккөз, қай бетте). "
+                "Needs document_id and field_name.",
                 EvidenceArgs,
                 self._retrieve_source_evidence,
             ),
             ToolSpec(
                 "calculate_boq_line",
-                "Deterministic Decimal arithmetic for a BoQ line: quantity*unit_price, "
-                "compared with the stated line_total. Use it for ANY arithmetic. "
-                "Pass numbers as strings.",
+                "Deterministic Decimal arithmetic for a BoQ/estimate line: quantity*unit_price, "
+                "compared with the stated line_total (смета, проверка строки; смета жолы, "
+                "саны, бағасы, жалпы сома). Use it for ANY arithmetic, never compute yourself. "
+                "Pass numbers as strings, e.g. '2000.50'.",
                 BoqLineArgs,
                 self._calculate_boq_line,
             ),
             ToolSpec(
                 "list_findings",
-                "List validation findings of the current project.",
+                "List validation findings/remarks of the current project (замечания, нарушения; "
+                "валидация ескертулері).",
                 NoArgs,
                 self._list_findings,
             ),

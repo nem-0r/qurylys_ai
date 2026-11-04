@@ -76,9 +76,9 @@ def test_answer_without_refs_gets_warning_and_no_citations() -> None:
 
 
 def test_think_blocks_are_stripped() -> None:
-    runner, *_ = make([ai("<think>секретные рассуждения</think>не найдено в документах")])
+    runner, *_ = make([ai("<think>секретные рассуждения</think>Юридических выводов не делаю.")])
     res = runner.run("?")
-    assert res.answer == "не найдено в документах"
+    assert res.answer == "Юридических выводов не делаю."
     assert "секретные" not in res.model_dump_json()
 
 

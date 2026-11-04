@@ -14,6 +14,12 @@ from typing import Any
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
 
+from qurylys.agents.answer_checks import (
+    RETRY_NUDGE,
+    needs_tool_retry,
+    normalize_citations,
+    unsupported_fallback,
+)
 from qurylys.agents.grounding import looks_like_injection, ungrounded_numbers
 from qurylys.agents.guard import GuardedChat, message_text
 from qurylys.agents.prompts import SYSTEM_PROMPT
@@ -140,13 +146,14 @@ class AgentRunner:
         invalid_calls = 0
         executed = 0
         stop_reason: str | None = None
+        nudged = False
 
         def fail(kind: str, msg: str) -> AgentFailure:
             return AgentFailure(
                 kind, msg, tool_trace=trace, usage=usage, model=self._chat.config.model_id
             )
 
-        for _ in range(self._max_iter):
+        for it in range(self._max_iter):
             if cancelled.is_set() or time.monotonic() - started > self._timeout:
                 stop_reason = "timeout"
                 break
@@ -179,6 +186,18 @@ class AgentRunner:
                 )
             if not calls:
                 final_text = message_text(ai.content)
+                # grounding gate: one forced retry when the turn ended without any tool call
+                # (bounded: needs a spare iteration, so max_iterations/deadline stay intact)
+                if (
+                    not nudged
+                    and it < self._max_iter - 1
+                    and needs_tool_retry(_THINK.sub("", final_text).strip(), executed)
+                ):
+                    nudged = True
+                    warnings.append("grounding_retry")
+                    final_text = None
+                    messages.append(HumanMessage(RETRY_NUDGE))
+                    continue
                 break
 
             for c in calls:
@@ -254,6 +273,11 @@ class AgentRunner:
         if not answer:
             answer = "не найдено в документах"
             warnings.append("empty_answer")
+        if needs_tool_retry(answer, executed):  # still no tool evidence: no unsupported claim
+            answer = unsupported_fallback(answer)
+            warnings.append("no_tool_evidence")
+        answer, cite_warnings = normalize_citations(answer, citations)
+        warnings.extend(w for w in cite_warnings if w not in warnings)
         used = {int(n) for n in _REF.findall(answer)}
         known = {int(r[1:]): r for r in citations}
         unknown = sorted(used - known.keys())

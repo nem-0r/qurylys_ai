@@ -85,7 +85,7 @@ def test_hosted_without_price_is_refused() -> None:
 
 
 def test_hosted_call_is_ledgered_with_cost() -> None:
-    chat, model, ledger = hosted([ai("не найдено в документах", tokens=(1000, 500))])
+    chat, model, ledger = hosted([ai("Юридических выводов не делаю.", tokens=(1000, 500))])
     res = run(chat)
     assert model.invocations == 1
     e = ledger.entries[-1]

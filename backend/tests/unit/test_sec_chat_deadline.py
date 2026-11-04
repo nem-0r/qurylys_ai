@@ -67,8 +67,8 @@ def test_cancelled_run_does_not_start_another_model_call() -> None:
 
 
 def test_normal_run_unaffected_and_exceptions_propagate() -> None:
-    res = runner_with(ScriptedChatModel.from_script([ai("ok")]), total_timeout_s=5).run("q")
-    assert res.answer == "ok" and res.warnings == []
+    res = runner_with(ScriptedChatModel.from_script([ai("Уточните, пожалуйста, номер документа?")]), total_timeout_s=5).run("q")
+    assert res.answer == "Уточните, пожалуйста, номер документа?" and res.warnings == []
     from qurylys.agents.runner import AgentFailure
     from qurylys.inference.base import LlmCallError
 

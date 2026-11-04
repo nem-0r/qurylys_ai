@@ -28,7 +28,7 @@ def test_r18_on_finished_fires_only_when_stuck_computation_ends() -> None:
 
 def test_r18_on_finished_fires_before_run_returns_on_normal_and_failed_turns() -> None:
     done: list[int] = []
-    runner_with(ScriptedChatModel.from_script([ai("ok")]), total_timeout_s=5).run(
+    runner_with(ScriptedChatModel.from_script([ai("Уточните, пожалуйста, номер документа?")]), total_timeout_s=5).run(
         "q", on_finished=lambda: done.append(1)
     )
     assert done == [1]
