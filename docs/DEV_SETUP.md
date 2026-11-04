@@ -139,3 +139,18 @@ make research-help    # qurylys-research: import-dataset, validate, freeze, run,
 - Jobs stay `QUEUED`: the worker is not running (`make worker`) or Redis is down.
 - Integration tests fail to connect: run `make up`; the Postgres user must be allowed to
   `CREATE DATABASE` (the default `qurylys` superuser is).
+
+
+## Local LLM (Ollama)
+
+```bash
+brew install ollama
+OLLAMA_CONTEXT_LENGTH=8192 OLLAMA_MAX_LOADED_MODELS=1 OLLAMA_NUM_PARALLEL=1 \
+OLLAMA_FLASH_ATTENTION=1 OLLAMA_KV_CACHE_TYPE=q8_0 ollama serve
+ollama pull qwen3:4b-instruct-2507-q4_K_M   # NOT `qwen3:4b` (thinking variant, see D31)
+```
+
+`OLLAMA_CONTEXT_LENGTH` is the only way to set the context window for the OpenAI-compatible
+`/v1` route (it ignores per-request `num_ctx`); without it Ollama defaults to 4096 and silently
+truncates long prompts. backend/.env: `QURYLYS_CHAT_PROVIDER=ollama`,
+`QURYLYS_CHAT_MODEL_ID=qwen3:4b-instruct-2507-q4_K_M`, same for `QURYLYS_EXTRACTION_LLM_*`.
