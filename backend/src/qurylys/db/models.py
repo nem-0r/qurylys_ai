@@ -94,7 +94,8 @@ class Document(Base):
     doc_type: Mapped[str] = mapped_column(Text, default="unknown", server_default="unknown")
     doc_type_method: Mapped[str | None] = mapped_column(Text)
     language: Mapped[str] = mapped_column(Text, default="unknown", server_default="unknown")
-    page_count: Mapped[int | None] = mapped_column(Integer)
+    page_count: Mapped[int | None] = mapped_column(Integer)  # real page count of the file
+    processed_page_count: Mapped[int | None] = mapped_column(Integer)  # pages actually processed
     status: Mapped[str] = mapped_column(Text, default="UPLOADED", server_default="UPLOADED")
     created_at: Mapped[datetime] = _ts()
     updated_at: Mapped[datetime] = mapped_column(
@@ -222,7 +223,10 @@ class JobStage(Base):
 
 class IdempotencyRecord(Base):
     __tablename__ = "idempotency_record"
-    __table_args__ = (UniqueConstraint("scope", "key", name="uq_idempotency_record_scope_key"),)
+    __table_args__ = (
+        UniqueConstraint("scope", "key", name="uq_idempotency_record_scope_key"),
+        Index("ix_idempotency_record_created_at", "created_at"),
+    )
 
     id: Mapped[uuid.UUID] = _pk()
     key: Mapped[str] = mapped_column(Text)

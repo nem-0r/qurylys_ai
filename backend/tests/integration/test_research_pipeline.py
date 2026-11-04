@@ -157,6 +157,8 @@ def ok_response(cost: str | None = None, *, req: StructuredRequest | None = None
 @pytest.fixture
 def sf(engine: Engine) -> Iterator[sessionmaker[Session]]:
     with engine.begin() as conn:
+        # throwaway DB: bypass the research TRUNCATE guards (superuser only)
+        conn.execute(text("SET LOCAL session_replication_role = replica"))
         conn.execute(text(f"TRUNCATE {RESEARCH_TABLES} CASCADE"))
     yield sessionmaker(bind=engine, expire_on_commit=False)
 

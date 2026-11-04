@@ -379,6 +379,11 @@ class ModelCall(Base):
         ),
         CheckConstraint("status <> 'terminal' OR outcome IS NOT NULL", name="terminal_outcome"),
         Index("ix_model_call_run_status", "experiment_run_id", "status"),
+        Index(
+            "ix_model_call_claim_token",
+            "claim_token",
+            postgresql_where=text("status = 'started'"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = _pk()
@@ -399,6 +404,31 @@ class ModelCall(Base):
     error: Mapped[str | None] = mapped_column(Text)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Fencing token of the current claim (fresh uuid per pending -> started transition).
+    claim_token: Mapped[uuid.UUID | None] = mapped_column(Uuid)
+
+
+class LlmBudgetReservation(Base):
+    """Cross-process hosted-budget reservation (API + workers). Written by BudgetGuard through
+    DbLedgerWriter.reserve() under a transaction-scoped advisory lock; open = released_at IS NULL
+    and expires_at > now() (expired rows are ignored: crash safety)."""
+
+    __tablename__ = "llm_budget_reservation"
+    __table_args__ = (
+        CheckConstraint("estimate_usd >= 0", name="estimate_nonneg"),
+        Index(
+            "ix_llm_budget_reservation_open",
+            "expires_at",
+            postgresql_where=text("released_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _pk()
+    purpose: Mapped[str] = mapped_column(Text)
+    estimate_usd: Mapped[Decimal] = mapped_column(Numeric(14, 6))
+    created_at: Mapped[datetime] = _ts()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class LlmCallLedger(Base):

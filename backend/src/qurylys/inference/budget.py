@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 from decimal import Decimal
+from typing import Any, Protocol, runtime_checkable
 
 from qurylys.core.config import ModelPrice
 from qurylys.inference.base import (
@@ -34,11 +35,20 @@ class InMemoryLedger:
             return sum((e.cost_usd or Decimal(0) for e in self.entries if e.is_hosted), Decimal(0))
 
 
-# Process-wide reservation registry: every BudgetGuard in this process (research runner, chat
-# turns that build a guard per request, CLI) shares one lock and one in-flight total, so two
-# guards can never both spend the same remaining budget. Spend itself comes from the ledger (DB).
-# Limitation: separate OS processes (API + worker) still race between "read spend" and "ledger
-# row written"; closing that needs a DB-side reservation row (docs/SECURITY_HARDENING.md).
+@runtime_checkable
+class ReservingLedger(Protocol):
+    """A ledger that can hold budget reservations durably and across processes
+    (DbLedgerWriter: llm_budget_reservation + advisory lock)."""
+
+    def reserve(self, purpose: str, estimate_usd: Decimal, budget_usd: Decimal) -> Any: ...
+
+    def release(self, reservation_id: Any) -> None: ...
+
+
+# Process-wide reservation registry for ledgers WITHOUT durable reservations (InMemoryLedger in
+# unit tests): every BudgetGuard in this process shares one lock and one in-flight total, so two
+# guards can never both spend the same remaining budget. With a ReservingLedger (the DB ledger)
+# reservations are rows, so API and worker processes cannot jointly overspend either.
 _RESERVATION_LOCK = threading.Lock()
 _reserved_in_flight = Decimal(0)
 
@@ -106,20 +116,28 @@ class BudgetGuard:
     ) -> LlmResponse:
         global _reserved_in_flight
         reserved = Decimal(0)
+        reservation_id: Any = None
         if self.is_hosted:
             try:
                 if not self._enabled:
                     raise BudgetExceededError("hosted LLM calls are disabled (opt-in)")
                 estimate = self.estimate_cost_usd(request)
-                with _RESERVATION_LOCK:
-                    spent = self._ledger.hosted_spend_usd()
-                    if spent + _reserved_in_flight + estimate > self._budget:
-                        raise BudgetExceededError(
-                            f"hosted budget exceeded: spent {spent} + reserved "
-                            f"{_reserved_in_flight} + estimate {estimate} > cap {self._budget} USD"
-                        )
-                    _reserved_in_flight += estimate
+                if isinstance(self._ledger, ReservingLedger):
+                    reservation_id = self._ledger.reserve(
+                        self._purpose.value, estimate, self._budget
+                    )
                     reserved = estimate
+                else:
+                    with _RESERVATION_LOCK:
+                        spent = self._ledger.hosted_spend_usd()
+                        if spent + _reserved_in_flight + estimate > self._budget:
+                            raise BudgetExceededError(
+                                f"hosted budget exceeded: spent {spent} + reserved "
+                                f"{_reserved_in_flight} + estimate {estimate} > cap "
+                                f"{self._budget} USD"
+                            )
+                        _reserved_in_flight += estimate
+                        reserved = estimate
             except BudgetExceededError as e:
                 self._ledger.record(
                     self._entry(
@@ -165,6 +183,10 @@ class BudgetGuard:
             )
             return resp
         finally:
-            if reserved:
+            if reservation_id is not None:
+                # After the ledger row above: the brief double count is conservative.
+                assert isinstance(self._ledger, ReservingLedger)
+                self._ledger.release(reservation_id)
+            elif reserved:
                 with _RESERVATION_LOCK:
                     _reserved_in_flight -= reserved

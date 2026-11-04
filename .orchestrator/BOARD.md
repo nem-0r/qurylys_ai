@@ -50,3 +50,4 @@ LangChain tools + tool-calling eval; LangGraph review with interrupt/checkpoint;
 - NEXT (for Codex lane): web client must send `Authorization: Bearer $NEXT_PUBLIC_API_TOKEN` when configured (backend QURYLYS_API_TOKEN); Validation UI on findings API; Review session UI on /reviews API.
 - NEXT (backend): migration 0005 from .orchestrator/SECURITY_DB_FOLLOWUP.md + RESEARCH_DB_FOLLOWUP.md after research-fix agent finishes.
 - iter16 (after 2nd limit reset): Codex goal loop did 5 iterations (validation UI, auth, BoQ rows, review UI, cancel) → committed eef8b7d (vitest 329). Codex reproduced 3 HIGH concurrency bugs → fix agent dispatched. API restarted (reviews routes live). Research-fix agent resumed.
+- NEXT (Codex lane): review resume for 'correct' must send expected_field_seq (from interrupt payload field_seqs) — backend now 422/409 otherwise.

@@ -3,7 +3,7 @@
 Guarantees
 - Every planned call is a pre-inserted `model_call` row (unique per run/variant/repetition).
 - A call is claimed by a conditional UPDATE pending -> started that stamps a fresh
-  `started_at` (clock_timestamp). That timestamp is the claim's **fencing token**: every
+  `claim_token` (uuid, gen_random_uuid). That token is the claim's **fencing token**: every
   later attempt bump, terminal write and release of the claim matches on it, so a stale
   worker whose call was recovered and re-claimed can never finish or release the new claim.
 - Attempts are persisted (attempts + 1) *before* the provider request. The retry budget is
@@ -23,9 +23,9 @@ Guarantees
 import json
 import logging
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
@@ -108,7 +108,7 @@ class RunSummary:
 class _Claim:
     call_id: Any
     run_id: Any
-    token: datetime  # started_at of this claim = fencing token
+    token: uuid.UUID  # model_call.claim_token of this claim = fencing token
     attempts: int  # durable attempt count at claim time (orphaned attempts included)
     request: StructuredRequest
     doc_type: str
@@ -122,13 +122,17 @@ def _claim(
         got = s.execute(
             update(ModelCall)
             .where(ModelCall.id == call_id, ModelCall.status == "pending")
-            .values(status="started", started_at=func.clock_timestamp())
+            .values(
+                status="started",
+                started_at=func.clock_timestamp(),
+                claim_token=func.gen_random_uuid(),
+            )
             .returning(
                 ModelCall.experiment_run_id,
                 ModelCall.rendered_prompt_text,
                 ModelCall.model_seed_used,
                 ModelCall.sample_variant_id,
-                ModelCall.started_at,
+                ModelCall.claim_token,
                 ModelCall.attempts,
             )
         ).first()
@@ -153,7 +157,7 @@ def _fenced(claim: _Claim) -> Any:
     return (
         (ModelCall.id == claim.call_id)
         & (ModelCall.status == "started")
-        & (ModelCall.started_at == claim.token)
+        & (ModelCall.claim_token == claim.token)
     )
 
 
