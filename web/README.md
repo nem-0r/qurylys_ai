@@ -434,3 +434,26 @@ navigation, focus, RU/KK changes, intentional source reselection, delayed/cancel
 loads and renders, original changes and retry. PDF.js/canvas/ResizeObserver are
 stubbed: this verifies React effects and DOM state, not real PDF pixels, worker
 execution, resize measurement or a full browser/keyboard accessibility audit.
+
+## PDF upload lifecycle
+
+One file selection owns one upload action. The project and document type are
+captured before reading the PDF header; the picker, drop target and type selector
+stay disabled through local validation, the request and cache refresh. A synchronous
+guard also ignores repeated picker/drop events before React renders the busy state.
+Empty files, non-PDF extensions/signatures and files over 25 MiB never reach the API.
+Local read failures display a RU/KK message and allow selecting the file again.
+The backend still validates the complete PDF and detects duplicates.
+
+Navigating to another project resets the form and receipt. It discards a file still
+being read locally. An already sent request can finish in its original project and
+refreshes that project's documents; its receipt cannot appear in the new workspace.
+Uploads are never automatically retried. A server duplicate response retains its
+link to the existing document, and the user can explicitly choose another file.
+
+`npm test -- src/components/upload-dropzone.test.ts` mounts React in jsdom and
+exercises deferred header reads and requests, rapid picker/drop events, navigation,
+locale changes, read errors, size/signature checks and server errors. Transport and
+job display are stubbed in this suite; `npm run smoke:auth` separately verifies a
+real synthetic PDF upload and byte-identical original download on port 8001. These
+checks do not establish native file-dialog, browser drag/drop or worker behavior.

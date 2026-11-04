@@ -108,6 +108,7 @@ export const ru = {
     contract: "Договор",
     boq: "Смета",
     uploadError: "Выберите PDF размером до 25 МБ.",
+    uploadReadError: "Не удалось прочитать файл. Выберите его повторно.",
     uploaded: "Файл принят. Ожидает обработки.",
     documentsEmpty: "Загрузите договор или смету в формате PDF.",
     processingNote:
