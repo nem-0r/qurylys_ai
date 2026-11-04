@@ -1,8 +1,9 @@
+import { API_URL } from "./live-transport";
 /** Explicit live smoke: npm run smoke:chat, with the preview running on port 3101. */
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { api, ApiError, API_URL, USE_MOCKS } from "../src/lib/api/client";
+import { api, ApiError, USE_MOCKS } from "../src/lib/api/client";
 import { ChatFailure } from "../src/components/chat-answer";
 import { chatErrorKind } from "../src/lib/chat";
 

@@ -71,7 +71,7 @@ describe("mock workflow", () => {
 });
 
 describe("live transport", () => {
-  it("uses configured URL, encoded IDs, and append-only review endpoint", async () => {
+  it("uses same-origin URL, encoded IDs, and append-only review endpoint", async () => {
     vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false");
     vi.stubEnv("NEXT_PUBLIC_API_URL", "https://api.example.test/");
     const fetch = vi.fn().mockResolvedValue(
@@ -90,7 +90,7 @@ describe("live transport", () => {
     };
     await api.review("doc/a", "field b", input);
     expect(fetch).toHaveBeenCalledWith(
-      "https://api.example.test/api/v1/documents/doc%2Fa/fields/field%20b/reviews",
+      "/api/v1/documents/doc%2Fa/fields/field%20b/reviews",
       expect.objectContaining({ method: "POST", body: JSON.stringify(input) }),
     );
   });

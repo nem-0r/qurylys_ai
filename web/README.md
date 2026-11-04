@@ -18,20 +18,58 @@ npm run dev -- --port 3101
 Open http://localhost:3101. `.env.example` connects to the real backend. To keep synthetic demo data available, set `NEXT_PUBLIC_USE_MOCKS=true`. Live configuration:
 
 ```dotenv
-NEXT_PUBLIC_API_URL=http://localhost:8001
+QURYLYS_API_URL=http://localhost:8001
 NEXT_PUBLIC_USE_MOCKS=false
 # Set only when the backend uses QURYLYS_API_TOKEN:
-NEXT_PUBLIC_API_TOKEN=
+QURYLYS_API_TOKEN=
 ```
 
-Public environment variables are compiled into the browser bundle: rebuild after changing them. Do not put secrets in these variables. Production preview: `npm run build && npm start`. No backend is needed in demo mode. Live request errors remain errors; there is no silent fallback to mocks.
+The browser calls only same-origin `/api/v1/*`. The Next.js route handler at
+`src/app/api/[...path]/route.ts` forwards requests to the server-only
+`QURYLYS_API_URL` (default `http://localhost:8001`) and attaches
+`Authorization: Bearer` from **server-only** `QURYLYS_API_TOKEN`. Set the same token
+on Next.js and the backend when authentication is enabled. Restart Next.js after
+changing server variables; these values are read at request time and need no rebuild.
+Remove the old public token variable from local configuration and rotate a token
+that was previously built into client assets. Never use a `NEXT_PUBLIC_` prefix for secrets.
+Only `NEXT_PUBLIC_USE_MOCKS` is compiled into the client and requires rebuilding.
+Production preview: `npm run build && npm start`. Demo mode needs no backend;
+live errors remain errors, with RU/KK configuration guidance on 401.
 
-For a token-protected local API, set `NEXT_PUBLIC_API_TOKEN` to the backend's
-`QURYLYS_API_TOKEN`. This is intentionally a public browser credential, visible in the
-bundle and browser requests; it is suitable only for this trusted local single-user
-workspace. It does not provide multi-user access control or make a public deployment safe.
-Restart development or rebuild production after changing it. Missing/incorrect tokens
-remain 401 errors with a Russian configuration hint; they never fall back to demo data.
+The proxy streams request and response bodies without parsing PDFs or multipart
+uploads, passes Range/If-Range and conditional headers, and preserves upstream
+status, Location, ETag, X-Request-ID, Accept-Ranges and problem bodies. It never
+follows upstream redirects. Hop-by-hop, cookie and cross-origin CORS headers are
+removed; responses and upstream requests use `no-store`. Browser cross-origin
+requests are rejected using Origin/Fetch Metadata, including simple multipart POSTs.
+Missing browser metadata permits local CLI tests, not remote authentication.
+The upstream must be an origin, without embedded credentials, path, query or fragment.
+
+This remains a **local single-user workspace**: the BFF uses one shared server
+identity, with no user login/session. Keep Next.js and the backend on loopback
+(e.g. `npm run dev -- --hostname 127.0.0.1 --port 3101`); a public deployment requires
+separate user authentication. The proxy itself does not establish that boundary.
+
+```sh
+npm test -- src/app/api src/lib/api/auth.test.ts
+# Start Next with QURYLYS_API_URL=http://localhost:8001 and your server token first:
+WEB_SMOKE_URL=http://127.0.0.1:3101 npm run smoke:bff
+```
+
+`smoke:bff` exercises actual Next HTTP delivery to the local backend: create one
+synthetic project, upload only `public/demo-contract.pdf`, replay the same
+idempotency key, compare original bytes, request a 32-byte PDF range, read research,
+and check CSRF rejection and a real 422 problem. It makes no explicit model request
+or external service call and does not assert worker/model results. Ordinary upload
+still enqueues the configured worker. Evidence: `.smoke/bff-api-smoke.json`.
+Unit tests separately verify authenticated upstream headers, chunk streaming,
+redirects, conditional/bodyless responses, cancellation and failure handling.
+
+Existing `smoke:projects`, `smoke:auth`, `smoke:analyzer` and other Vitest live scripts
+are **standalone backend transport/component checks**, not Next/browser evidence.
+Their Node-only `scripts/live-transport.ts` adapter resolves the client's relative
+API paths against `QURYLYS_API_URL` and adds `QURYLYS_API_TOKEN` outside browser code.
+Their direct backend CORS checks remain useful separately; the browser uses the BFF.
 
 ## Implemented workflows
 
@@ -120,7 +158,7 @@ Uploads send multipart `file` and `doc_type`, with a UUID `Idempotency-Key` for 
 
 RFC 9457 errors retain title, detail, validation errors, request ID and duplicate document ID. Duplicate uploads link to the existing document; 413 and 415/422 show upload guidance. Reviews send `expected_seq`, optional `reason_code` and comment; conflicts refetch fields before the user retries. Current and candidate values come from the backend; null values display **Не найдено**. Decimal strings use NBSP thousands separators and comma decimals without passing through JS floating point.
 
-Research is wired to the mounted research routes. All browser API requests, including Research and Chat, go directly to `NEXT_PUBLIC_API_URL` (default `http://localhost:8001`) with backend CORS. There are no Next.js API rewrites. The backend allows `http://localhost:3101`, `http://localhost:3100` and `http://localhost:3000`. Other feature availability depends on the mounted backend routes.
+Research is wired to the mounted research routes through the same-origin Next.js BFF, like Chat and document requests. Backend CORS is not required for browser access through Next. Other feature availability depends on the mounted backend routes.
 
 ## Structure
 
@@ -176,7 +214,7 @@ Production dependency audit: zero vulnerabilities. Full development audit curren
 
 ## Research Lab
 
-Run the preview with `npm run dev -- --port 3101` (or `npm run start -- --port 3101` after build). Use `NEXT_PUBLIC_API_URL=http://localhost:8001` and `NEXT_PUBLIC_USE_MOCKS=false`; rebuild after changing public environment variables.
+Run the preview with `npm run dev -- --port 3101` (or `npm run start -- --port 3101` after build). Use `QURYLYS_API_URL=http://localhost:8001` and `NEXT_PUBLIC_USE_MOCKS=false`; restart Next after changing server variables; rebuild after changing mock mode.
 
 - Experiment creation accepts the exact `ExperimentCreate` JSON contract, including reviewed prompt templates and output schemas. The server derives seeds; 60-bit JSON integers are preserved as strings where JavaScript would round them.
 - Freeze asks for normalization/scoring hashes and an optional frozen final/synthetic dataset UUID. The manifest is read-only and contains model parameters, artifact hashes and seeds.
@@ -189,7 +227,7 @@ Run the preview with `npm run dev -- --port 3101` (or `npm run start -- --port 3
 Explicit synthetic integration check (requires the current API and PostgreSQL):
 
 ```sh
-NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:research
+QURYLYS_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:research
 ```
 
 This creates a fresh synthetic pilot dataset/config/run, executes only that run inline with
@@ -206,8 +244,8 @@ its historical missing-endpoint and proxy limitations have been superseded by th
 
 ## AI Assistant
 
-Preview: `NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run dev -- --port 3101`.
-For production, build with those same public variables, then `npm run start -- --port 3101`.
+Preview: `QURYLYS_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run dev -- --port 3101`.
+For production, build with `NEXT_PUBLIC_USE_MOCKS=false`, then set server variables when starting Next with `npm run start -- --port 3101`.
 
 `api.chat` sends `{message, conversation_id}` to `POST /api/v1/projects/{id}/chat`.
 The TanStack mutation does not retry automatically. Enter sends, Shift+Enter inserts a newline,
@@ -257,7 +295,7 @@ taken in the current session; prior snapshots are preserved.
 Explicit integration check (creates a synthetic-only project in the local database):
 
 ```sh
-NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:validation
+QURYLYS_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:validation
 ```
 
 This normally requires the Celery worker. If it is unavailable, the optional
@@ -280,7 +318,7 @@ reported in `.orchestrator/codex_reports/` at the repository root.
 ## BoQ Analyzer smoke
 
 ```sh
-NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
+QURYLYS_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
   WEB_BOQ_SMOKE_INLINE=true npm run smoke:boq
 ```
 
@@ -297,7 +335,7 @@ unverified when Chrome computer access is denied.
 ## Document job cancellation smoke
 
 ```sh
-NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
+QURYLYS_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
   WEB_JOBS_SMOKE_INLINE=true npm run smoke:jobs
 ```
 
@@ -317,8 +355,8 @@ not verify Celery delivery or browser interaction. Evidence is saved to
 ## Authentication/original smoke
 
 ```sh
-NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
-  NEXT_PUBLIC_API_TOKEN=synthetic-auth-smoke-token npm run smoke:auth
+QURYLYS_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
+  npm run smoke:auth
 ```
 
 Use the matching local token if the running server requires one. This check creates a
@@ -374,7 +412,7 @@ success versus refresh errors, reconciliation and RU/KK changes. API calls and
 router navigation are stubbed; browser focus, keyboard and layout need separate QA.
 
 ```sh
-NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:review-start
+QURYLYS_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:review-start
 ```
 
 This focused HTTP check creates two empty synthetic projects, starts isolated
@@ -394,7 +432,7 @@ finding and session actions; no processing, model result or prior review is inve
 The demo finding has no linked field, so its available actions are confirm/dismiss.
 
 ```sh
-NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
+QURYLYS_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
   WEB_REVIEW_SMOKE_INLINE=true npm run smoke:reviews
 ```
 
@@ -434,7 +472,7 @@ without hiding a valid document. Existing page/bbox/field citation parameters ar
 Read-only HTTP/component check against an existing synthetic review-smoke project:
 
 ```sh
-NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
+QURYLYS_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
   WEB_ANALYZER_SMOKE_PROJECT=<synthetic-review-smoke-project-id> npm run smoke:analyzer
 ```
 
@@ -511,7 +549,7 @@ rapid events, delayed requests/cache refreshes, navigation and both locales.
 Its API is stubbed, so it does not establish real browser focus/layout behavior.
 
 ```sh
-NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:field-reviews
+QURYLYS_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:field-reviews
 ```
 
 This explicit smoke creates one synthetic project, uploads only the local demo PDF,
@@ -547,7 +585,7 @@ in the mounted suite; native browser layout, keyboard and PDF behavior require
 separate browser QA.
 
 ```sh
-NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:field-history
+QURYLYS_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:field-history
 ```
 
 This explicit smoke creates one synthetic project, uploads `public/demo-contract.pdf`
@@ -580,7 +618,7 @@ errors, navigation, input validation and both locales with a stubbed API. Native
 browser focus, layout and keyboard behavior require separate browser verification.
 
 ```sh
-NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:projects
+QURYLYS_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:projects
 ```
 
 This creates one synthetic bilingual project, reads it back through detail/list
@@ -655,7 +693,7 @@ RU/KK notices explain uncertain outcomes separately from definite API rejections
 
 ```sh
 npm test -- src/components/validation-actions.test.ts
-NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
+QURYLYS_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
   WEB_VALIDATION_ACTIONS_SMOKE_PROJECT=<existing-validation-smoke-project-id> \
   npm run smoke:validation-actions
 ```

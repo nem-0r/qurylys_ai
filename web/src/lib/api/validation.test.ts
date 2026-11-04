@@ -28,8 +28,8 @@ describe("validation live transport", () => {
     expect(result.items).toHaveLength(51);
     expect(result.counts.total).toBe(51);
     expect(result.next_cursor).toBeNull();
-    expect(fetch.mock.calls[0][0]).toBe("http://localhost:8001/api/v1/projects/p%2Fa/findings?limit=50");
-    const next = new URL(fetch.mock.calls[1][0]);
+    expect(fetch.mock.calls[0][0]).toBe("/api/v1/projects/p%2Fa/findings?limit=50");
+    const next = new URL(fetch.mock.calls[1][0], "http://web.test");
     expect(next.searchParams.get("cursor")).toBe("a+/=");
     expect(next.searchParams.get("run_id")).toBe("run-a");
   });
@@ -58,12 +58,12 @@ describe("validation live transport", () => {
     vi.stubGlobal("fetch", fetch);
     const { api } = await live();
     expect((await api.validate("p/a")).id).toBe(run.id);
-    expect(fetch.mock.calls[0]).toEqual(["http://localhost:8001/api/v1/projects/p%2Fa/validate", expect.objectContaining({ method: "POST" })]);
+    expect(fetch.mock.calls[0]).toEqual(["/api/v1/projects/p%2Fa/validate", expect.objectContaining({ method: "POST" })]);
     expect((await api.finding("f/a")).events).toEqual([]);
-    expect(fetch.mock.calls[1][0]).toBe("http://localhost:8001/api/v1/findings/f%2Fa");
+    expect(fetch.mock.calls[1][0]).toBe("/api/v1/findings/f%2Fa");
     const input = { status: "dismissed" as const, expected_version: 3, comment: "Проверено" };
     await api.updateFinding("f/a", input);
-    expect(fetch.mock.calls[2]).toEqual(["http://localhost:8001/api/v1/findings/f%2Fa", expect.objectContaining({ method: "PATCH", body: JSON.stringify(input) })]);
+    expect(fetch.mock.calls[2]).toEqual(["/api/v1/findings/f%2Fa", expect.objectContaining({ method: "PATCH", body: JSON.stringify(input) })]);
   });
   it("does not retry or substitute mocks on a stale-version response", async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ title: "Finding conflict", detail: "Changed", type: "https://qurylys.local/errors/finding-conflict" }, { status: 409 }));

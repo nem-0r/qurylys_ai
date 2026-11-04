@@ -1,7 +1,8 @@
+import { API_URL } from "./live-transport";
 /** Explicit synthetic-only pagination smoke against the ordinary API/worker. */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { api, API_URL, USE_MOCKS } from "../src/lib/api/client";
+import { api, USE_MOCKS } from "../src/lib/api/client";
 
 it("reads all append-only field decisions beyond both the inline and HTTP page limits", async () => {
   expect(USE_MOCKS).toBe(false); expect(API_URL).toBe("http://localhost:8001");

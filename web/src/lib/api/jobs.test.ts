@@ -3,17 +3,17 @@ beforeEach(() => vi.resetModules());
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("live cancellation transport", () => {
-  it("POSTs to the encoded real job endpoint with shared authentication", async () => {
+  it("POSTs to the encoded real job endpoint with server-side authentication", async () => {
     vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false");
     vi.stubEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001");
-    vi.stubEnv("NEXT_PUBLIC_API_TOKEN", "synthetic-token");
+    vi.stubEnv("QURYLYS_API_TOKEN", "synthetic-token");
     const response = { id: "job/a", status: "PROCESSING", cancel_requested: true };
     const fetch = vi.fn().mockResolvedValue(Response.json(response));
     vi.stubGlobal("fetch", fetch);
     const { api } = await import("./client");
     expect(await api.cancelJob("job/a")).toEqual(response);
-    expect(fetch).toHaveBeenCalledExactlyOnceWith("http://localhost:8001/api/v1/jobs/job%2Fa/cancel", expect.objectContaining({ method: "POST", redirect: "error" }));
-    expect(new Headers(fetch.mock.calls[0][1].headers).get("Authorization")).toBe("Bearer synthetic-token");
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/v1/jobs/job%2Fa/cancel", expect.objectContaining({ method: "POST", redirect: "error" }));
+    expect(new Headers(fetch.mock.calls[0][1].headers).get("Authorization")).toBeNull();
   });
   it("preserves terminal conflicts rather than substituting cancelled data", async () => {
     vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false");

@@ -20,9 +20,7 @@ import type {
 import type { ChatAnswer, ChatRequest, ToolTraceEntry } from "./chat-types";
 import type { ReviewSession, SessionDecisionInput } from "./review-types";
 export const USE_MOCKS = process.env.NEXT_PUBLIC_USE_MOCKS === "true";
-export const API_URL = (
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001"
-).replace(/\/$/, "");
+export const API_URL = "/api/v1";
 export interface Problem {
   type?: string;
   title: string;
@@ -59,19 +57,20 @@ export async function parseProblem(response: Response): Promise<ApiError> {
       typeof body?.title === "string" ? body.title : `API ${response.status}`,
   });
 }
-/** Every live API transport (including binary originals) shares authentication. */
+/** Every browser transport uses the same-origin BFF; credentials stay on the server. */
 export async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
   if (!(init?.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const token = process.env.NEXT_PUBLIC_API_TOKEN;
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(`${API_URL}/api/v1${path}`, {
+  headers.delete("Authorization");
+  const response = await fetch(`${API_URL}${path}`, {
     ...init,
     headers,
-    // Never forward the token through an unexpected redirect.
+    // Surface redirects explicitly instead of leaving the same-origin API.
     redirect: "error",
+    credentials: "same-origin",
+    cache: "no-store",
   });
   if (!response.ok) throw await parseProblem(response);
   return response;

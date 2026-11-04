@@ -1,3 +1,4 @@
+import { API_URL } from "./live-transport";
 /** Real HTTP inspection of fresh, synthetic-only research records. No freeze/hosted calls. */
 import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -7,7 +8,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { expect, it } from "vitest";
-import { API_URL, USE_MOCKS, apiFetch } from "../src/lib/api/client";
+import { USE_MOCKS, apiFetch } from "../src/lib/api/client";
 import { researchApi } from "../src/lib/api/research";
 import { ResearchAnalysisResults, analysisMissing } from "../src/components/research-analysis";
 import { CallDetails, RunsPanel } from "../src/components/research-page";

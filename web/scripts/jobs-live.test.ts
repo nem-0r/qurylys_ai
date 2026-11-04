@@ -1,3 +1,4 @@
+import { API_URL } from "./live-transport";
 /** Explicit synthetic-only lifecycle smoke against localhost:8001. */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -7,7 +8,7 @@ import { promisify } from "node:util";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { api, API_URL, USE_MOCKS } from "../src/lib/api/client";
+import { api, USE_MOCKS } from "../src/lib/api/client";
 import { JobStatusPanel } from "../src/components/job-progress";
 import { jobPollInterval } from "../src/lib/api/polling";
 import { ru } from "../src/lib/i18n";

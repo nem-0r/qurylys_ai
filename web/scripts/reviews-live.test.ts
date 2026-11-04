@@ -1,3 +1,4 @@
+import { API_URL } from "./live-transport";
 /** Explicit local synthetic review/checkpoint smoke; no model calls or backend edits. */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
@@ -6,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
-import { api, API_URL, USE_MOCKS } from "../src/lib/api/client";
+import { api, USE_MOCKS } from "../src/lib/api/client";
 import { resumeReviewedSession, sessionDecision } from "../src/lib/reviews";
 import { ReviewSessionSummary } from "../src/components/review-session";
 import { findingSources } from "../src/lib/validation";
@@ -27,7 +28,7 @@ it("starts, restores, rejects stale decisions, corrects a real field and finishe
     // A fresh Python process per request also verifies Postgres checkpoint restoration.
     const originalFetch = globalThis.fetch;
     vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
-      const url = new URL(String(input));
+      const url = new URL(String(input), API_URL);
       if (!url.pathname.includes("/reviews") || init?.method === "OPTIONS") return originalFetch(input, init);
       const backend = fileURLToPath(new URL("../../backend/", import.meta.url));
       const tmp = new URL("../.smoke/tmp/", import.meta.url);
@@ -38,7 +39,7 @@ it("starts, restores, rejects stale decisions, corrects a real field and finishe
         "from qurylys.api.main import app",
         "from qurylys.agents.model import ChatSettings",
         "assert ChatSettings().model_config_or_none() is None, 'Smoke requires no configured chat model'",
-        "token = os.environ.get('NEXT_PUBLIC_API_TOKEN', '')",
+        "token = os.environ.get('QURYLYS_API_TOKEN', '')",
         "headers = {'Authorization': f'Bearer {token}'} if token else {}",
         "headers['Content-Type'] = 'application/json'",
         "with TestClient(app) as client:",

@@ -38,7 +38,7 @@ export const kk: Dictionary = {
   },
   common: {
     loading: "Жүктелуде…", error: "Деректерді алу мүмкін болмады. API байланысын тексеріңіз.",
-    unauthorized: "API кіру токенін талап етеді. Жергілікті конфигурациядағы NEXT_PUBLIC_API_TOKEN сервердің QURYLYS_API_TOKEN мәніне сәйкес болуы керек. Өзгерістен кейін интерфейсті қайта құрастырыңыз.",
+    unauthorized: "API кіру токенін талап етеді. Next.js пен backend серверлеріндегі QURYLYS_API_TOKEN айнымалысын тексеріңіз. Өзгерістен кейін интерфейс серверін қайта іске қосыңыз.",
     retry: "Қайталау", empty: "Әзірге деректер жоқ", cancel: "Бас тарту",
     save: "Сақтау", create: "Құру", open: "Ашу", name: "Атауы",
     description: "Сипаттамасы", language: "Тіл", status: "Күйі", actions: "Әрекеттер",

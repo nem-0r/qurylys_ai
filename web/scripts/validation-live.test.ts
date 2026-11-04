@@ -1,3 +1,4 @@
+import { API_URL } from "./live-transport";
 /** Explicit local smoke. Creates only synthetic data; never calls models. */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
@@ -6,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { api, API_URL, USE_MOCKS } from "../src/lib/api/client";
+import { api, USE_MOCKS } from "../src/lib/api/client";
 import { findingSources } from "../src/lib/validation";
 import { ValidationResults } from "../src/components/validation-page";
 

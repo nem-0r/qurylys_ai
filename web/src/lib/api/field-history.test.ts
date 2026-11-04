@@ -4,17 +4,17 @@ afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("field review history transport", () => {
   it("encodes document/field IDs and opaque cursors, with authentication and cancellation on every page", async () => {
-    vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false"); vi.stubEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001"); vi.stubEnv("NEXT_PUBLIC_API_TOKEN", "synthetic-token");
+    vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false"); vi.stubEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001"); vi.stubEnv("QURYLYS_API_TOKEN", "synthetic-token");
     const first = { items: [{ id: "r2", corrected_value: "9007199254740993.01" }], next_cursor: "a+/=" };
     const fetch = vi.fn().mockResolvedValueOnce(Response.json(first)).mockResolvedValueOnce(Response.json({ items: [{ id: "r1" }], next_cursor: null }));
     vi.stubGlobal("fetch", fetch);
     const { api } = await import("./client"); const controller = new AbortController();
     expect(await api.fieldReviewsPage("doc/a", "field b", null, controller.signal)).toEqual(first);
     expect((await api.fieldReviewsPage("doc/a", "field b", first.next_cursor)).next_cursor).toBeNull();
-    expect(fetch.mock.calls[0][0]).toBe("http://localhost:8001/api/v1/documents/doc%2Fa/fields/field%20b/reviews?limit=50");
-    expect(fetch.mock.calls[1][0]).toBe("http://localhost:8001/api/v1/documents/doc%2Fa/fields/field%20b/reviews?limit=50&cursor=a%2B%2F%3D");
+    expect(fetch.mock.calls[0][0]).toBe("/api/v1/documents/doc%2Fa/fields/field%20b/reviews?limit=50");
+    expect(fetch.mock.calls[1][0]).toBe("/api/v1/documents/doc%2Fa/fields/field%20b/reviews?limit=50&cursor=a%2B%2F%3D");
     expect(fetch.mock.calls[0][1].signal).toBe(controller.signal);
-    for (const [, init] of fetch.mock.calls) { expect(init.headers.get("Authorization")).toBe("Bearer synthetic-token"); expect(init.redirect).toBe("error"); }
+    for (const [, init] of fetch.mock.calls) { expect(init.headers.get("Authorization")).toBeNull(); expect(init.redirect).toBe("error"); }
   });
   it("surfaces history failures instead of substituting demo/empty data", async () => {
     vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false"); vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ title: "History unavailable" }, { status: 503 })));

@@ -1,7 +1,8 @@
+import { API_URL } from "./live-transport";
 /** Real HTTP field-review checks on a new synthetic project; no model calls. */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { api, API_URL, USE_MOCKS } from "../src/lib/api/client";
+import { api, USE_MOCKS } from "../src/lib/api/client";
 
 it("preserves competing corrections, append-only history and corrected values on repeated approval", async () => {
   expect(USE_MOCKS).toBe(false);

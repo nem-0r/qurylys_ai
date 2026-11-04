@@ -1,3 +1,4 @@
+import { API_URL } from "./live-transport";
 /** Explicit local-only synthetic BoQ processing and presentation smoke. No models. */
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
@@ -6,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { api, API_URL, USE_MOCKS } from "../src/lib/api/client";
+import { api, USE_MOCKS } from "../src/lib/api/client";
 import { boqSources } from "../src/lib/boq";
 import { BoqLines } from "../src/components/boq-lines";
 

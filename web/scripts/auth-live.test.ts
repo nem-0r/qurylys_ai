@@ -1,3 +1,4 @@
+import { API_URL } from "./live-transport";
 /** Synthetic-only real HTTP smoke plus isolated production ASGI auth checks. */
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -5,7 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, it } from "vitest";
-import { api, API_URL, USE_MOCKS } from "../src/lib/api/client";
+import { api, USE_MOCKS } from "../src/lib/api/client";
 import { researchApi } from "../src/lib/api/research";
 
 it("uploads and downloads identical synthetic bytes on 8001, checks CORS and protected ASGI routes", async () => {

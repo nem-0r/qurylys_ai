@@ -1,7 +1,8 @@
+import { API_URL } from "./live-transport";
 /** Empty synthetic projects only; no uploads, workers or model analysis. */
 import { mkdir, writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { api, ApiError, API_URL, USE_MOCKS } from "../src/lib/api/client";
+import { api, ApiError, USE_MOCKS } from "../src/lib/api/client";
 
 it("starts isolated synthetic review sessions, restores receipts and rejects decisions on completed sessions over HTTP", async () => {
   expect(USE_MOCKS).toBe(false);

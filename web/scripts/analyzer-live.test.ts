@@ -1,10 +1,11 @@
+import { API_URL } from "./live-transport";
 /** Read-only transport/component smoke over an existing synthetic smoke project. */
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { mkdir, writeFile } from "node:fs/promises";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
-import { api, API_URL, USE_MOCKS } from "../src/lib/api/client";
+import { api, USE_MOCKS } from "../src/lib/api/client";
 import type { Project } from "../src/lib/api/types";
 import { LocalePreview } from "../src/components/i18n-provider";
 import { dictionaries } from "../src/lib/locale-store";

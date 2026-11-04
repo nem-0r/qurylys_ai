@@ -4,7 +4,7 @@ import { resolveObjectURL } from "node:buffer";
 beforeEach(() => {
   vi.resetModules();
   vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false");
-  vi.stubEnv("NEXT_PUBLIC_API_TOKEN", "synthetic-test-token");
+  vi.stubEnv("QURYLYS_API_TOKEN", "synthetic-test-token");
 });
 afterEach(() => {
   vi.unstubAllGlobals();

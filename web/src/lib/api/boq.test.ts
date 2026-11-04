@@ -5,14 +5,14 @@ describe("BoQ transport", () => {
   it("uses the real endpoint with encoded document IDs and authentication, retaining run metadata", async () => {
     vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false");
     vi.stubEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001");
-    vi.stubEnv("NEXT_PUBLIC_API_TOKEN", "test-token");
+    vi.stubEnv("QURYLYS_API_TOKEN", "test-token");
     const response = { extraction_run_id: "run", lines: [{ quantity: "9007199254740993.0100" }] };
     const fetch = vi.fn().mockResolvedValue(Response.json(response));
     vi.stubGlobal("fetch", fetch);
     const { api } = await import("./client");
     expect(await api.boqLines("doc/a")).toEqual(response);
-    expect(fetch.mock.calls[0][0]).toBe("http://localhost:8001/api/v1/documents/doc%2Fa/boq-lines");
-    expect(fetch.mock.calls[0][1].headers.get("Authorization")).toBe("Bearer test-token");
+    expect(fetch.mock.calls[0][0]).toBe("/api/v1/documents/doc%2Fa/boq-lines");
+    expect(fetch.mock.calls[0][1].headers.get("Authorization")).toBeNull();
   });
   it("keeps failures visible rather than replacing them with empty rows", async () => {
     vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false");

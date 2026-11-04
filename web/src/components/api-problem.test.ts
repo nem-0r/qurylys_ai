@@ -9,7 +9,7 @@ it("explains how to resolve missing or mismatched API authentication", () => {
     error: new ApiError(401, { status: 401, title: "Authentication required", detail: "Missing or invalid bearer token" }),
   }));
   expect(html).toContain('role="alert"');
-  expect(html).toContain("NEXT_PUBLIC_API_TOKEN");
   expect(html).toContain("QURYLYS_API_TOKEN");
-  expect(html).toContain("пересоберите");
+  expect(html).toContain("Next.js");
+  expect(html).toContain("перезапустите");
 });

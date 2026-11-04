@@ -8,8 +8,8 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 describe("research wire contract", () => {
-  it("loads server runs and persisted analysis through authenticated GETs, retaining CSV decimals/seeds", async () => {
-    vi.stubEnv("NEXT_PUBLIC_API_TOKEN", "test-research-token");
+  it("loads server runs and persisted analysis through same-origin GETs, retaining CSV decimals/seeds", async () => {
+    vi.stubEnv("QURYLYS_API_TOKEN", "test-research-token");
     const fetch = vi.fn()
       .mockResolvedValueOnce(Response.json([{ id: "run", config_id: "config/a" }]))
       .mockResolvedValueOnce(Response.json({ run_id: "run", contrasts: [{ estimate_pp: "-0.123456789012", bootstrap_seed: "1152921504606846975", p_holm: "" }] }));
@@ -17,9 +17,9 @@ describe("research wire contract", () => {
     const { researchApi } = await import("./research");
     expect(await researchApi.runs("config/a")).toEqual([{ id: "run", config_id: "config/a" }]);
     expect((await researchApi.analysis("run/a")).contrasts[0]).toEqual({ estimate_pp: "-0.123456789012", bootstrap_seed: "1152921504606846975", p_holm: "" });
-    expect(fetch.mock.calls.map((c) => c[0])).toEqual(["http://localhost:8001/api/v1/research/experiments/config%2Fa/runs", "http://localhost:8001/api/v1/research/runs/run%2Fa/analysis"]);
+    expect(fetch.mock.calls.map((c) => c[0])).toEqual(["/api/v1/research/experiments/config%2Fa/runs", "/api/v1/research/runs/run%2Fa/analysis"]);
     for (const [, init] of fetch.mock.calls) {
-      expect(init.method).toBeUndefined(); expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-research-token");
+      expect(init.method).toBeUndefined(); expect(new Headers(init.headers).get("authorization")).toBeNull();
     }
   });
   it.each([404, 409, 500])("preserves analysis HTTP %s problems without substituting demo metrics", async (status) => {
@@ -27,7 +27,7 @@ describe("research wire contract", () => {
     const { researchApi } = await import("./research");
     await expect(researchApi.analysis("run")).rejects.toMatchObject({ status, problem: { type: "urn:qurylys:analysis-export-unavailable" } });
   });
-  it("uses only port 8001 by default and follows experiment cursors", async () => {
+  it("uses the same-origin BFF by default and follows experiment cursors", async () => {
     vi.stubEnv("NEXT_PUBLIC_API_URL", "");
     const fetch = vi
       .fn()
@@ -50,11 +50,11 @@ describe("research wire contract", () => {
       { id: "b", status: "frozen" },
     ]);
     expect(fetch.mock.calls.map((c) => c[0])).toEqual([
-      "http://localhost:8001/api/v1/research/experiments?limit=50",
-      "http://localhost:8001/api/v1/research/experiments?limit=50&cursor=opaque%2B%2F%3D",
+      "/api/v1/research/experiments?limit=50",
+      "/api/v1/research/experiments?limit=50&cursor=opaque%2B%2F%3D",
     ]);
   });
-  it("uses the configured API origin in the browser, like all other APIs", async () => {
+  it("ignores legacy public API origins in the browser", async () => {
     vi.stubGlobal("window", {});
     vi.stubEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001/");
     const fetch = vi.fn().mockResolvedValue(Response.json({ id: "config" }));
@@ -62,7 +62,7 @@ describe("research wire contract", () => {
     const { researchApi } = await import("./research");
     await researchApi.experiment("config");
     expect(fetch.mock.calls[0][0]).toBe(
-      "http://localhost:8001/api/v1/research/experiments/config",
+      "/api/v1/research/experiments/config",
     );
   });
   it("preserves exact seeds and leaves escaped raw output strings intact", async () => {
@@ -92,7 +92,7 @@ describe("research wire contract", () => {
       include_raw: true,
     });
     expect(fetch.mock.calls[0][0]).toBe(
-      "http://localhost:8001/api/v1/research/runs/run%2Fa/calls?limit=50&include_raw=true&cursor=NTk%3D&status=terminal",
+      "/api/v1/research/runs/run%2Fa/calls?limit=50&include_raw=true&cursor=NTk%3D&status=terminal",
     );
   });
   it("loads the complete matrix plan without raw output across all call pages", async () => {
@@ -139,7 +139,7 @@ describe("research wire contract", () => {
     });
     for (const action of ["start", "pause", "resume", "cancel"] as const)
       await researchApi.control("run", action);
-    expect(fetch.mock.calls.map((c) => new URL(c[0]).pathname)).toEqual([
+    expect(fetch.mock.calls.map((c) => new URL(c[0], "http://web.test").pathname)).toEqual([
       "/api/v1/research/experiments",
       "/api/v1/research/experiments/config/freeze",
       "/api/v1/research/experiments/config/runs",

@@ -1,7 +1,8 @@
+import { API_URL } from "./live-transport";
 /** One synthetic project only; no documents, processing, models or hosted services. */
 import { mkdir, writeFile } from "node:fs/promises";
 import { expect, it } from "vitest";
-import { api, ApiError, API_URL, USE_MOCKS } from "../src/lib/api/client";
+import { api, ApiError, USE_MOCKS } from "../src/lib/api/client";
 
 it("creates, reads and lists a synthetic bilingual project on 8001 and checks real input limits", async () => {
   expect(USE_MOCKS).toBe(false);

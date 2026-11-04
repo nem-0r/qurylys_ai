@@ -8,7 +8,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 describe("chat wire contract", () => {
-  it("POSTs the exact request with an encoded project ID and conversation ID to port 8001", async () => {
+  it("POSTs the exact request with an encoded project ID and conversation ID to the same-origin BFF", async () => {
     vi.stubEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001/");
     const answer = {
       conversation_id: "turn-1",
@@ -30,7 +30,7 @@ describe("chat wire contract", () => {
     const input = { message: "Проверьте смету", conversation_id: "turn-1" };
     expect(await api.chat("project/a b", input)).toEqual(answer);
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
-      "http://localhost:8001/api/v1/projects/project%2Fa%20b/chat",
+      "/api/v1/projects/project%2Fa%20b/chat",
       expect.objectContaining({
         method: "POST",
         body: JSON.stringify(input),

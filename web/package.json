@@ -24,7 +24,8 @@
     "smoke:review-start": "vitest run --config vitest.review-start-smoke.config.mts",
     "smoke:jobs": "vitest run --config vitest.jobs-smoke.config.mts",
     "smoke:research": "vitest run --config vitest.research-smoke.config.mts",
-    "smoke:analyzer": "vitest run --config vitest.analyzer-smoke.config.mts"
+    "smoke:analyzer": "vitest run --config vitest.analyzer-smoke.config.mts",
+    "smoke:bff": "node scripts/smoke-bff.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "5.105.3",

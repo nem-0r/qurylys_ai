@@ -45,7 +45,7 @@ describe("review API transport", () => {
   it("starts, restores and resumes via authenticated real endpoints, preserving strings and versions", async () => {
     vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false");
     vi.stubEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001");
-    vi.stubEnv("NEXT_PUBLIC_API_TOKEN", "synthetic-token");
+    vi.stubEnv("QURYLYS_API_TOKEN", "synthetic-token");
     const fetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ session_id: "s", status: "awaiting_review" })));
     vi.stubGlobal("fetch", fetch);
     const { api } = await import("./client");
@@ -53,10 +53,10 @@ describe("review API transport", () => {
     const input = sessionDecision(pendingFixture, "correct", "По оригиналу", { fieldId: "field", value: "9007199254740993.02" });
     await api.resumeReview("s/a", input);
     expect(JSON.parse(fetch.mock.calls[2][1].body).expected_field_seq).toBe(0);
-    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["http://localhost:8001/api/v1/projects/p%2Fa/reviews", "http://localhost:8001/api/v1/reviews/s%2Fa", "http://localhost:8001/api/v1/reviews/s%2Fa/resume"]);
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/v1/projects/p%2Fa/reviews", "/api/v1/reviews/s%2Fa", "/api/v1/reviews/s%2Fa/resume"]);
     expect(fetch.mock.calls[0][1].method).toBe("POST");
     expect(fetch.mock.calls[2][1]).toMatchObject({ method: "POST", body: JSON.stringify(input), redirect: "error" });
-    for (const [, init] of fetch.mock.calls) expect(init.headers.get("Authorization")).toBe("Bearer synthetic-token");
+    for (const [, init] of fetch.mock.calls) expect(init.headers.get("Authorization")).toBeNull();
   });
   it.each([409, 422, 503])("preserves %i errors without automatic resume replay or mock fallback", async (status) => {
     vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false");
