@@ -14,6 +14,22 @@ you can find. Read CLAUDE.md, README.md, docs/DECISIONS.md, .orchestrator/BOARD.
 3. Never commit, never push, never run destructive git commands. Never fabricate metrics/results.
    Never send real documents to external services. Do not download models.
 
+## OWNER PRIORITY (do this first, may take several iterations)
+Visual design pass on status communication, in the calm enterprise style of construction-tech
+products like armeta.ai (general design language only — never copy their assets/colors/text):
+- One semantic status color system as design tokens (light + dark): success/verified, info/processing,
+  warning/requires-review, danger/failed/mismatch, neutral/not-found, muted/cancelled; WCAG AA for text
+  on every background; never rely on color alone (icon + label + shape), colorblind-safe palette.
+- Consistent StatusBadge / StatusDot / StatusPill components used everywhere: job statuses (8),
+  field validation/review states, extraction method (rule/ocr/llm/vlm), finding severity + status,
+  research run/config statuses, model-call outcomes. Live/processing states get a subtle animated
+  indicator (respect prefers-reduced-motion).
+- Status summary strips (counts by status with colored segments) on project workspace, validation,
+  research run progress; evidence-quality cues (located vs unlocated) on field cards.
+- Typography/spacing refinement and polished empty/loading/error states; KZ/RU strings fit.
+- Verify visually: screenshot key screens in light/dark (Playwright or Chrome if available; if browser
+  control is denied, render components with jsdom snapshots + contrast script) and attach evidence paths.
+
 ## Each iteration
 1. Pick the single highest-value unfinished item in your lane (check BOARD.md, README feature table,
    previous reports in .orchestrator/codex_reports/, and actually run the app/tests to find bugs).
