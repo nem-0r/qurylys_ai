@@ -1,13 +1,11 @@
-"""Which jobs run the LLM stage, and with which provider.
+"""Which provider the LLM stage uses.
 
-The job row has no `methods` column, so the API leaves a small marker in the `derived` storage
-area next to the original (one active job per document makes document-keyed state safe). The
-worker finds it from the PDF path alone: <root>/originals/<project>/<document>/original.pdf.
+The requested methods live in `processing_job.methods`; the worker passes them to the runner.
+The project is derived from the PDF path: <root>/originals/<project>/<document>/original.pdf.
 """
 
 from __future__ import annotations
 
-import json
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -26,26 +24,10 @@ from qurylys.inference.base import (
 )
 from qurylys.inference.budget import BudgetGuard
 from qurylys.inference.factory import build_provider
-from qurylys.storage.base import Storage
 
 log = structlog.get_logger()
 
-MARKER_NAME = "extraction_methods.json"
 ProviderFactory = Callable[[Path], "tuple[LlmProvider | None, str | None]"]
-
-
-def marker_key(project_id: uuid.UUID | str, document_id: uuid.UUID | str) -> str:
-    return f"{project_id}/{document_id}/{MARKER_NAME}"
-
-
-def write_requested_methods(
-    storage: Storage,
-    project_id: uuid.UUID | str,
-    document_id: uuid.UUID | str,
-    methods: list[str],
-) -> None:
-    staged = storage.stage([json.dumps({"methods": methods}).encode()], max_bytes=4096)
-    storage.promote(staged, "derived", marker_key(project_id, document_id))
 
 
 def _ids_from_path(pdf_path: Path) -> tuple[Path, str, str] | None:
@@ -53,21 +35,6 @@ def _ids_from_path(pdf_path: Path) -> tuple[Path, str, str] | None:
     if len(p.parents) < 4 or p.parents[2].name != "originals":
         return None
     return p.parents[3], p.parents[1].name, p.parents[0].name  # root, project, document
-
-
-def requested_methods(pdf_path: Path) -> tuple[str, ...]:
-    """Methods requested for this document's current job; ("rule",) when no marker exists."""
-    ids = _ids_from_path(pdf_path)
-    if ids is None:
-        return ("rule",)
-    root, project, document = ids
-    marker = root / "derived" / marker_key(project, document)
-    try:
-        data = json.loads(marker.read_text())
-        methods = [m for m in data["methods"] if m in ("rule", "llm")]
-    except (OSError, ValueError, KeyError, TypeError):
-        return ("rule",)
-    return tuple(methods) or ("rule",)
 
 
 def model_config(settings: Settings) -> ModelConfig:

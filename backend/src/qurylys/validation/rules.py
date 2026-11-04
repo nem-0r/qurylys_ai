@@ -487,6 +487,10 @@ def boq_findings(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
 # --------------------------------------------------------------------------- contract rules
 
 
+LLM_UNLOCATED_RULE = "llm.unlocated.v1"
+LLM_UNLOCATED_RU = "Значение получено моделью, источник в документе не найден — требуется проверка"
+
+
 def contract_findings(doc: ContractDoc, cfg: ValidationConfig) -> list[FindingDraft]:
     out: list[FindingDraft] = []
     if doc.contract_number:
@@ -514,6 +518,21 @@ def contract_findings(doc: ContractDoc, cfg: ValidationConfig) -> list[FindingDr
                     field_ids=(fid,) if fid else (),
                 )
             )
+    for name, value in doc.llm_unlocated:
+        fid = doc.field_ids.get(name)
+        out.append(
+            FindingDraft(
+                LLM_UNLOCATED_RULE,
+                f"llm.unlocated:{doc.document_id}:{name}",
+                "requires_review",
+                "warning",
+                LLM_UNLOCATED_RU,
+                doc.document_id,
+                details={"field": name, "value": value, "flag": "llm_unlocated"},
+                affected_fields=(name,),
+                field_ids=(fid,) if fid else (),
+            )
+        )
     return out
 
 
@@ -730,6 +749,7 @@ def inputs_digest(boqs: Sequence[BoqDoc], contracts: Sequence[ContractDoc]) -> s
                 "total": c.total_amount,
                 "currency": c.currency,
                 "deadline": c.deadline,
+                "llm_unlocated": c.llm_unlocated,
             }
             for c in contracts
         ],

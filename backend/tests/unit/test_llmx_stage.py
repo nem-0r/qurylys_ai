@@ -5,15 +5,9 @@ from __future__ import annotations
 from decimal import Decimal
 from pathlib import Path
 
-import pytest
-
 from qurylys.core.config import Settings
 from qurylys.document_processing import pdf, pipeline
-from qurylys.extraction.llm.resolve import (
-    default_provider_factory,
-    requested_methods,
-    write_requested_methods,
-)
+from qurylys.extraction.llm.resolve import default_provider_factory
 from qurylys.extraction.llm.stage import RULE_ID, run_llm_stage
 from qurylys.extraction.rules.text import PageText
 from qurylys.inference.base import CallPurpose, LlmCallError
@@ -21,7 +15,6 @@ from qurylys.inference.budget import BudgetGuard, InMemoryLedger
 from qurylys.inference.mock import MockLlm
 from qurylys.jobs.pymupdf_runner import PIPELINE_VERSION, apply_llm_stage
 from qurylys.jobs.runner import FieldOutput, PageOutput, PipelineOutput
-from qurylys.storage import LocalStorage
 
 LINES = [
     "Договор подряда № СМР-45/2024 от 15 марта 2024 г.",
@@ -365,23 +358,3 @@ def test_local_ollama_is_default_and_wrapped_in_budget_guard() -> None:
     provider, why = default_provider_factory(Settings(), ledger=ledger)(Path("/x/y.pdf"))
     assert why is None and isinstance(provider, BudgetGuard)
     assert provider.config.provider == "ollama" and not provider.is_hosted
-
-
-def test_methods_marker_roundtrip(tmp_path: Path) -> None:
-    storage = LocalStorage(tmp_path / "storage")
-    pdf_path = storage.local_path("originals", "proj1/doc1/original.pdf")
-    assert requested_methods(pdf_path) == ("rule",)  # no marker
-    write_requested_methods(storage, "proj1", "doc1", ["rule", "llm"])
-    assert requested_methods(pdf_path) == ("rule", "llm")
-    write_requested_methods(storage, "proj1", "doc1", ["rule"])  # overwrite clears
-    assert requested_methods(pdf_path) == ("rule",)
-    assert requested_methods(Path("/tmp/not-in-storage.pdf")) == ("rule",)
-
-
-@pytest.mark.parametrize("bad", ["{", '{"methods": 3}', '{"methods": ["vlm"]}'])
-def test_corrupt_marker_means_rule_only(tmp_path: Path, bad: str) -> None:
-    storage = LocalStorage(tmp_path / "storage")
-    write_requested_methods(storage, "p", "d", ["llm"])
-    marker = tmp_path / "storage" / "derived" / "p" / "d" / "extraction_methods.json"
-    marker.write_text(bad)
-    assert requested_methods(storage.local_path("originals", "p/d/original.pdf")) == ("rule",)

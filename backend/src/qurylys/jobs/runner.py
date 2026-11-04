@@ -4,6 +4,8 @@ The worker depends only on `PipelineRunner`. The real implementation is
 `PymupdfPipelineRunner` (jobs/pymupdf_runner.py); tests inject stubs.
 """
 
+import inspect
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -83,13 +85,26 @@ class PipelineOutput:
 
 
 class PipelineRunner(Protocol):
-    def run(self, pdf_path: Path) -> PipelineOutput: ...
+    def run(self, pdf_path: Path, methods: Sequence[str] | None = None) -> PipelineOutput: ...
+
+
+def run_with_methods(
+    runner: PipelineRunner, pdf_path: Path, methods: Sequence[str]
+) -> PipelineOutput:
+    """Call `runner.run`, passing `methods` when the runner accepts it.
+
+    Stub runners written before the `methods` kwarg existed (`run(self, pdf_path)`) keep working.
+    """
+    params = inspect.signature(runner.run).parameters
+    if "methods" in params or any(p.kind is p.VAR_KEYWORD for p in params.values()):
+        return runner.run(pdf_path, methods=methods)
+    return runner.run(pdf_path)
 
 
 class UnconfiguredRunner:
     """Default until the real pipeline is wired in: fails permanently and loudly."""
 
-    def run(self, pdf_path: Path) -> PipelineOutput:
+    def run(self, pdf_path: Path, methods: Sequence[str] | None = None) -> PipelineOutput:
         raise PermanentPipelineError("runner_not_configured", "no PipelineRunner is configured")
 
 

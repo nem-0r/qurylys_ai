@@ -58,6 +58,9 @@ class ContractDoc:
     deadline: dict[str, Any] | None = None
     field_ids: dict[str, uuid.UUID] = field(default_factory=dict)
     evidence: dict[str, list[Evidence]] = field(default_factory=dict)
+    # (field_name, current value) of model-extracted fields whose source was not found in the
+    # document and that no human has reviewed yet.
+    llm_unlocated: tuple[tuple[str, str | None], ...] = ()
 
 
 @dataclass(frozen=True)

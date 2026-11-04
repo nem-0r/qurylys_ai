@@ -36,6 +36,7 @@ from qurylys.jobs.runner import (
     PipelineOutput,
     PipelineRunner,
     TransientPipelineError,
+    run_with_methods,
 )
 from qurylys.storage import Storage
 
@@ -234,7 +235,11 @@ def _persist_results(
         document.language = output.language
     document.status = "PROCESSED"
     cursor = attempt.started_at
-    for stage, ms in output.stage_timings.items():
+    # A stage that failed before it could be timed (e.g. LLM provider unavailable) still gets a row.
+    timings = {**output.stage_timings}
+    for st in output.stage_errors:
+        timings.setdefault(st, 0)
+    for stage, ms in timings.items():
         if stage not in STAGE_NAMES:
             continue  # unknown stage names stay only in attempt.stage_timings
         error = output.stage_errors.get(stage)
@@ -325,11 +330,12 @@ def run_job(
         assert job.document_id is not None
         document = session.get_one(Document, job.document_id)
         storage_key = document.storage_key
+        methods = tuple(job.methods or ["rule"])
         session.commit()  # end the read transaction while the pipeline runs
 
     try:
         with cancel_scope(_cancel_check(session_factory, job_id)):
-            output = runner.run(storage.local_path("originals", storage_key))
+            output = run_with_methods(runner, storage.local_path("originals", storage_key), methods)
     except PipelineCancelled:
         with session_factory() as session:
             return _finish_cancelled(session, job_id, attempt_id)

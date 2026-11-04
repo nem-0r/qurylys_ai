@@ -128,6 +128,10 @@ class ProcessingJob(Base):
         CheckConstraint(_in("kind", ("process", "reprocess", "index")), name="kind"),
         CheckConstraint(_in("scope", ("document", "project", "experiment_run")), name="scope"),
         CheckConstraint("scope <> 'document' OR document_id IS NOT NULL", name="document_scope"),
+        CheckConstraint(
+            "methods <@ ARRAY['rule', 'llm']::text[] AND cardinality(methods) >= 1",
+            name="methods",
+        ),
         Index(
             "ix_processing_job_active_status",
             "status",
@@ -156,6 +160,10 @@ class ProcessingJob(Base):
     )
     cancel_requested: Mapped[bool] = mapped_column(
         Boolean, default=False, server_default=text("false")
+    )
+    # Extraction methods requested for this job; the worker reads them from here.
+    methods: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), default=lambda: ["rule"], server_default=text("ARRAY['rule']::text[]")
     )
     error_category: Mapped[str | None] = mapped_column(Text)
     error_message: Mapped[str | None] = mapped_column(Text)
@@ -193,6 +201,7 @@ STAGE_NAMES = (
     "ocr",
     "tables",
     "extract",
+    "llm",
     "validate",
     "evidence",
     "persist",

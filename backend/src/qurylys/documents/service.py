@@ -391,7 +391,7 @@ def start_job(
         raise _active_conflict(active)
 
     try:
-        job = ProcessingJob(id=new_id(), document_id=document_id, kind=kind)
+        job = ProcessingJob(id=new_id(), document_id=document_id, kind=kind, methods=list(methods))
         session.add(job)
         session.flush()
         job = state.transition(session, job.id, state.QUEUED)

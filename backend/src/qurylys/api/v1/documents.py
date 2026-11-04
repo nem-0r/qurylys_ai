@@ -2,7 +2,6 @@ import uuid
 from collections.abc import Sequence
 from typing import Annotated, Literal
 
-import structlog
 from fastapi import APIRouter, Depends, File, Form, Header, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -41,7 +40,6 @@ from qurylys.db.models import (
 from qurylys.db.session import get_db
 from qurylys.documents import review as review_service
 from qurylys.documents.service import start_job, upload_document
-from qurylys.extraction.llm.resolve import write_requested_methods
 from qurylys.inference.endpoint import base_url_is_local
 from qurylys.jobs.dispatch import Enqueuer
 from qurylys.storage import Storage
@@ -49,7 +47,6 @@ from qurylys.storage import Storage
 REVIEWS_INLINE_CAP = 20  # newest reviews embedded per field; older ones via the paged endpoint
 
 router = APIRouter(tags=["documents"])
-log = structlog.get_logger()
 Db = Annotated[Session, Depends(get_db)]
 
 
@@ -177,37 +174,15 @@ def _start(
     return JobOut.model_validate(body)
 
 
-def _with_methods_marker(
-    enqueue: Enqueuer, storage: Storage, document: Document, methods: list[str]
-) -> Enqueuer:
-    """Record the requested methods for the worker right before the job is published.
-
-    Runs only when a job was really created (not on 409 / idempotent replay), so it can never
-    change the methods of a job that is already running. One active job per document."""
-    project_id, doc_id = document.project_id, document.id
-
-    def publish(job_id: uuid.UUID) -> None:
-        try:
-            write_requested_methods(storage, project_id, doc_id, methods)
-        except Exception as exc:  # the job still runs, deterministic methods only
-            log.error("job.methods_marker_failed", job_id=str(job_id), error=type(exc).__name__)
-        enqueue(job_id)
-
-    return publish
-
-
 @router.post("/documents/{document_id}/process", status_code=202, response_model=JobOut)
 def process(
     document_id: uuid.UUID,
     response: Response,
     db: Db,
     enqueue: Annotated[Enqueuer, Depends(get_enqueuer)],
-    storage: Annotated[Storage, Depends(get_storage)],
     idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
 ) -> JobOut:
-    document = get_document_or_404(db, document_id)
-    enq = _with_methods_marker(enqueue, storage, document, ["rule"])
-    return _start(db, enq, response, document_id, "process", ["rule"], idempotency_key)
+    return _start(db, enqueue, response, document_id, "process", ["rule"], idempotency_key)
 
 
 class ReprocessBody(BaseModel):
@@ -248,14 +223,12 @@ def reprocess(
     response: Response,
     db: Db,
     enqueue: Annotated[Enqueuer, Depends(get_enqueuer)],
-    storage: Annotated[Storage, Depends(get_storage)],
     body: ReprocessBody | None = None,
     idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
 ) -> JobOut:
     document = get_document_or_404(db, document_id)
     methods = _validated_methods((body or ReprocessBody()).methods, db, document)
-    enq = _with_methods_marker(enqueue, storage, document, methods)
-    return _start(db, enq, response, document_id, "reprocess", methods, idempotency_key)
+    return _start(db, enqueue, response, document_id, "reprocess", methods, idempotency_key)
 
 
 @router.get("/documents/{document_id}/jobs", response_model=list[JobOut])

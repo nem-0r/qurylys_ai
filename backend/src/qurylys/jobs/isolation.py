@@ -26,7 +26,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -146,19 +146,19 @@ def _apply_limits(memory_mb: int, cpu_s: int) -> None:
             continue
 
 
-def _target_pipeline(path: str) -> Any:
+def _target_pipeline(path: str, methods: tuple[str, ...] = ("rule",)) -> Any:
     from qurylys.jobs.pymupdf_runner import PymupdfPipelineRunner
 
-    return PymupdfPipelineRunner().run(Path(path))
+    return PymupdfPipelineRunner().run(Path(path), methods=methods)
 
 
-def _target_inspect(path: str) -> Any:
+def _target_inspect(path: str, methods: tuple[str, ...] = ("rule",)) -> Any:
     from qurylys.documents.inspect import inspect_pdf
 
     return inspect_pdf(path)
 
 
-TARGETS: dict[str, Callable[[str], Any]] = {
+TARGETS: dict[str, Callable[[str, tuple[str, ...]], Any]] = {
     "pipeline": _target_pipeline,
     "inspect": _target_inspect,
 }
@@ -166,10 +166,11 @@ TARGETS: dict[str, Callable[[str], Any]] = {
 
 def _child_main(argv: list[str]) -> int:
     target, path, out_path, mem_mb, cpu_s = argv[0], argv[1], argv[2], int(argv[3]), int(argv[4])
+    methods = tuple(m for m in argv[5].split(",") if m) if len(argv) > 5 else ("rule",)
     _apply_limits(mem_mb, cpu_s)
     payload: dict[str, Any]
     try:
-        payload = {"ok": encode(TARGETS[target](path))}
+        payload = {"ok": encode(TARGETS[target](path, methods))}
     except MemoryError:
         payload = {"err": {"kind": "memory", "message": "memory limit exceeded"}}
     except PipelineError as exc:
@@ -209,6 +210,7 @@ def run_isolated(
     cpu_s: int,
     wall_timeout_s: float,
     cancel_check: Callable[[], bool] | None = None,
+    methods: Sequence[str] = ("rule",),
 ) -> Any:
     """Run TARGETS[target](path) in a child. Returns its decoded result.
 
@@ -230,6 +232,7 @@ def run_isolated(
                     out_path,
                     str(memory_mb),
                     str(cpu_s),
+                    ",".join(methods),
                 ],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
@@ -311,7 +314,7 @@ class SubprocessPipelineRunner:
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings
 
-    def run(self, pdf_path: Path) -> PipelineOutput:
+    def run(self, pdf_path: Path, methods: Sequence[str] | None = None) -> PipelineOutput:
         s = self._settings or get_settings()
         try:
             out = run_isolated(
@@ -321,6 +324,7 @@ class SubprocessPipelineRunner:
                 cpu_s=s.pipeline_cpu_limit_s,
                 wall_timeout_s=s.pipeline_wall_timeout_s,
                 cancel_check=current_cancel_check(),
+                methods=tuple(methods or ("rule",)),
             )
         except IsolationError as exc:
             # Deterministic for a given file: retrying a PDF bomb would only burn the worker.

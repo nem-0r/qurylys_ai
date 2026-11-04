@@ -13,7 +13,6 @@ from qurylys.document_processing import pipeline
 from qurylys.document_processing.tables import extract_tables
 from qurylys.extraction.llm.prompt import PROMPT_VERSION as LLM_PROMPT_VERSION
 from qurylys.extraction.llm.resolve import ProviderFactory, default_provider_factory
-from qurylys.extraction.llm.resolve import requested_methods as requested_methods
 from qurylys.extraction.llm.stage import STAGE as LLM_STAGE
 from qurylys.extraction.llm.stage import LlmField, run_llm_stage
 from qurylys.extraction.models import ExtractedField, FieldStatus
@@ -270,10 +269,10 @@ class PymupdfPipelineRunner:
         self._llm_factory = llm_provider_factory
         self._llm_max_chars = llm_max_chars
 
-    def run(self, pdf_path: Path) -> PipelineOutput:
+    def run(self, pdf_path: Path, methods: Sequence[str] | None = None) -> PipelineOutput:
         result = pipeline.run(pdf_path)
         output = extract_boq(pdf_path, adapt(result))
-        if "llm" not in requested_methods(pdf_path):
+        if "llm" not in (methods or ("rule",)):
             return output
         from qurylys.core.config import get_settings
 

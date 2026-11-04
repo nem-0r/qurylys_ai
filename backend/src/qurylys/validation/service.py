@@ -52,7 +52,13 @@ USER_TRANSITIONS: dict[str, frozenset[str]] = {
     "dismissed": frozenset({"open", "confirmed"}),
     "resolved_by_correction": frozenset({"open"}),
 }
-_GROUP_OF_RULE = {"boq": "boq", "contract": "contract", "compare": "compare", "rule_error": ""}
+_GROUP_OF_RULE = {
+    "boq": "boq",
+    "contract": "contract",
+    "llm": "contract",
+    "compare": "compare",
+    "rule_error": "",
+}
 
 
 # --------------------------------------------------------------------------- loading
@@ -87,11 +93,14 @@ def _load_contract(session: Session, doc: Document) -> ContractDoc:
     values: dict[str, str | None] = {}
     ids: dict[str, uuid.UUID] = {}
     evidence: dict[str, list[dict[str, Any]]] = {}
+    unlocated: list[tuple[str, str | None]] = []
     for f in fields:
         ids[f.field_name] = f.id
-        values[f.field_name] = review_service.effective_value(
-            f, review_service.latest_review(session, doc.id, f.field_name)
-        )
+        latest = review_service.latest_review(session, doc.id, f.field_name)
+        values[f.field_name] = review_service.effective_value(f, latest)
+        # Any human decision on the field (approve / correct / reject) settles the question.
+        if f.method == "llm" and f.evidence_status == "unlocated" and latest is None:
+            unlocated.append((f.field_name, f.normalized_value))
         evidence[f.field_name] = [
             {
                 "document_id": str(doc.id),
@@ -131,6 +140,7 @@ def _load_contract(session: Session, doc: Document) -> ContractDoc:
         deadline=deadline,
         field_ids=ids,
         evidence=evidence,
+        llm_unlocated=tuple(sorted(unlocated)),
     )
 
 
