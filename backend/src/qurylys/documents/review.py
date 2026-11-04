@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from qurylys.api.errors import ApiProblem
+from qurylys.core.errors import ApiProblem
 from qurylys.db.ids import new_id
 from qurylys.db.models import ExtractedField, ExtractionRun, FieldReview
 

@@ -100,5 +100,5 @@ def reconcile() -> list[str]:
 celery_app.conf.beat_schedule["research-reconcile"] = {
     "task": "qurylys.research_reconcile",
     "schedule": RECONCILE_INTERVAL_S,
-    "options": {"expires": RECONCILE_INTERVAL_S},
+    "options": {"expires": RECONCILE_INTERVAL_S, "queue": "control"},  # fast: never behind batches
 }

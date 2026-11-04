@@ -10,27 +10,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from qurylys.core.errors import ApiProblem as ApiProblem  # re-export for the api layer
+
 log = structlog.get_logger()
 
 PROBLEM_BASE = "https://qurylys.local/errors/"
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
-
-
-class ApiProblem(Exception):
-    def __init__(
-        self,
-        status: int,
-        slug: str,
-        title: str,
-        detail: str | None = None,
-        **extra: Any,
-    ) -> None:
-        super().__init__(title)
-        self.status = status
-        self.slug = slug
-        self.title = title
-        self.detail = detail
-        self.extra = extra
 
 
 def problem_response(

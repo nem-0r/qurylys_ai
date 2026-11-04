@@ -14,10 +14,16 @@ from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from qurylys import __version__
 from qurylys.api.auth import ApiTokenMiddleware, warn_if_unauthenticated
 from qurylys.api.errors import ApiProblem, install_error_handlers
+from qurylys.api.metrics import ObservabilityMiddleware
+from qurylys.api.metrics import router as metrics_router
 from qurylys.api.upload_limit import UploadSizeLimitMiddleware
 from qurylys.api.v1 import chat, documents, findings, jobs, projects, research, reviews
+from qurylys.core import heartbeat
 from qurylys.core.config import get_settings
+from qurylys.core.logging import configure_logging
 from qurylys.db.session import engine
+
+configure_logging()  # JSON (prod) / console (dev) for structlog AND uvicorn/celery stdlib records
 
 
 def _warm_enabled() -> bool:
@@ -74,6 +80,9 @@ for _router in (projects.router, documents.router, jobs.router, research.router,
     app.include_router(_router, prefix="/api/v1")
 app.include_router(findings.router, prefix="/api/v1")
 app.include_router(reviews.router, prefix="/api/v1")
+app.include_router(metrics_router)
+# Added last = outermost: request id + log context + access log + HTTP metrics for every response.
+app.add_middleware(ObservabilityMiddleware)
 
 
 @app.exception_handler(OperationalError)
@@ -120,9 +129,25 @@ def _redis_ok() -> bool:
         return False
 
 
+def _worker_liveness() -> dict[str, str]:
+    """Worker/beat heartbeat state: ``workers`` and ``beat`` -> ``ok`` or a problem.
+
+    Never raises: an unreadable Redis is already reported by the ``redis`` check.
+    """
+    try:
+        return heartbeat.evaluate(heartbeat.read_liveness())
+    except Exception:
+        return {"workers": "unknown", "beat": "unknown"}
+
+
 @app.get("/health/ready", tags=["system"], response_model=None)
 def readiness() -> JSONResponse:
-    """Readiness: database and Redis reachable, else HTTP 503 (probes act on the status code)."""
+    """Readiness. Database / Redis / embedder failures are HTTP 503 (probes act on the code).
+
+    Worker and beat liveness (Redis heartbeats) are reported as extra keys; when absent the status
+    is ``degraded`` but the code stays 200 unless ``QURYLYS_HEALTH_REQUIRE_WORKERS`` is true
+    (production), in which case it is 503 too.
+    """
     checks: dict[str, str] = {}
     try:
         with engine.connect() as conn:
@@ -136,10 +161,14 @@ def readiness() -> JSONResponse:
 
         if _embedder().state in ("loading", "failed"):
             checks["embedder"] = _embedder().state
-    ready = all(v == "ok" for v in checks.values())
-    return JSONResponse(
-        {"status": "ok" if ready else "degraded", **checks}, status_code=200 if ready else 503
-    )
+    hard_ok = all(v == "ok" for v in checks.values())
+    soft: dict[str, str] = {}
+    if hard_ok:  # liveness is only informative when the hard dependencies are up
+        soft = _worker_liveness()
+    soft_ok = all(v == "ok" for v in soft.values())
+    ready = hard_ok and (soft_ok or not get_settings().health_require_workers)
+    body = {"status": "ok" if (hard_ok and soft_ok) else "degraded", **checks, **soft}
+    return JSONResponse(body, status_code=200 if ready else 503)
 
 
 __all__ = ["ApiProblem", "app"]

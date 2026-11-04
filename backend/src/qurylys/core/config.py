@@ -95,6 +95,17 @@ class Settings(BaseSettings):
 
     sweeper_interval_s: int = Field(default=60, ge=5)
 
+    # --- observability (docs/OPERATIONS.md) ---
+    # Workers write a Redis heartbeat; /health/ready reports it. Absent workers/beat are
+    # "degraded" (HTTP 200) unless this is true (prod compose), then HTTP 503.
+    health_require_workers: bool = False
+    worker_heartbeat_interval_s: float = Field(default=15.0, gt=0)
+    worker_heartbeat_ttl_s: int = Field(default=60, ge=5)
+    beat_heartbeat_interval_s: float = Field(default=30.0, gt=0)
+    beat_heartbeat_ttl_s: int = Field(default=150, ge=5)
+    metrics_enabled: bool = True
+    metrics_cache_ttl_s: float = Field(default=15.0, ge=0)
+
     def __repr_args__(self):  # type: ignore[no-untyped-def]
         """Mask credentials embedded in URLs so repr()/logging never leaks them."""
         for name, value in super().__repr_args__():

@@ -8,7 +8,7 @@ WEB_PORT  ?= 3000
 UV        := cd backend && uv run
 
 .DEFAULT_GOAL := help
-.PHONY: help up up-rag down api worker beat dev-all web test test-integration lint typecheck \
+.PHONY: help up up-rag down api worker worker-control worker-heavy beat arch-check dev-all web test test-integration lint typecheck \
         migrate synthetic index-norms research-help prod-build prod-up prod-down prod-ps \
         prod-logs prod-migrate backup restore
 
@@ -27,8 +27,19 @@ down: ## Stop local containers (data volumes are kept)
 api: ## FastAPI with reload on $(API_PORT)
 	$(UV) uvicorn qurylys.api.main:app --reload --port $(API_PORT)
 
-worker: ## Celery worker AND beat (-B) for dev: beat drives the stuck-job/index sweepers (recovery)
-	$(UV) celery -A qurylys.jobs.celery_app worker -B --pool=solo --loglevel=info
+# Queues: control (sweepers/reconcilers/purge/heartbeat), pipeline (OCR), index (E5), research (LLM batches).
+# `celery` is the pre-queue legacy default: drained once after upgrading, then harmless.
+ALL_QUEUES   := control,pipeline,index,research,celery
+HEAVY_QUEUES := pipeline,index,research
+
+worker: ## Celery worker for ALL queues AND beat (-B) for dev (solo). Prefer worker-control + worker-heavy so OCR/LLM cannot delay recovery
+	$(UV) celery -A qurylys.jobs.celery_app worker -B -Q $(ALL_QUEUES) --pool=solo --loglevel=info -n all@%h
+
+worker-control: ## Tiny control worker (-B beat included): sweepers, reconcilers, purge, heartbeat only
+	$(UV) celery -A qurylys.jobs.celery_app worker -B -Q control --pool=solo --loglevel=info -n control@%h
+
+worker-heavy: ## Heavy worker: pipeline + index + research queues (pair with worker-control)
+	$(UV) celery -A qurylys.jobs.celery_app worker -Q $(HEAVY_QUEUES),celery --pool=solo --loglevel=info -n heavy@%h
 
 beat: ## Celery beat only (prod-style split; pair with a worker started without -B)
 	$(UV) celery -A qurylys.jobs.celery_app beat --loglevel=info
@@ -37,7 +48,7 @@ dev-all: ## Print the processes a complete dev stack needs (run each in its own 
 	@echo "make up-rag   # postgres, redis, qdrant"
 	@echo "make migrate"
 	@echo "make api      # API on :$(API_PORT)"
-	@echo "make worker   # worker + beat (recovery sweepers included)"
+	@echo "make worker   # worker + beat, all queues (or: make worker-control + make worker-heavy)"
 	@echo "make web      # UI on :$(WEB_PORT)"
 
 web: ## Next.js dev server on $(WEB_PORT) against the API on $(API_PORT)
@@ -54,6 +65,9 @@ lint: ## ruff check + format check, web eslint
 	$(UV) ruff check .
 	$(UV) ruff format --check .
 	cd web && npm run lint
+
+arch-check: ## Enforce module import boundaries (docs/SYSTEM_ARCHITECTURE.md section 3)
+	$(UV) python scripts/check_imports.py
 
 typecheck: ## mypy (backend src) and tsc (web)
 	$(UV) mypy src

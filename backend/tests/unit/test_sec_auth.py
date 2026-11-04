@@ -132,5 +132,6 @@ def test_readiness_200_when_all_ok(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(main, "engine", _Eng())
     monkeypatch.setattr(main, "_redis_ok", lambda: True)
+    monkeypatch.setattr(main, "_worker_liveness", lambda: {"workers": "ok", "beat": "ok"})
     r = TestClient(app).get("/health/ready")
     assert r.status_code == 200 and r.json()["status"] == "ok"

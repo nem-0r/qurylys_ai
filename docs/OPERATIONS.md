@@ -11,7 +11,7 @@ alias dc='docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.
 ```sh
 make prod-ps                          # everything running/healthy?
 curl -fsS localhost:8000/health/ready # (inside: dc exec api ...) database, redis, embedder
-dc logs --since 24h worker | grep -E '"level": "(error|critical)"' | tail
+dc logs --since 24h worker-control worker-pipeline worker-index | grep -E '"level": "(error|critical)"' | tail
 df -h / && docker system df           # disk
 ls -1 backups | tail -3               # last backup exists and is today's
 ```
@@ -20,16 +20,22 @@ ls -1 backups | tail -3               # last backup exists and is today's
 
 ### Worker crash / worker or beat not running
 
-Symptoms: documents stay `QUEUED`/`PROCESSING`; nothing in `dc logs worker`.
+Symptoms: documents stay `QUEUED`/`PROCESSING`; `/health/ready` reports `workers: missing...` or `beat: missing`;
+nothing in `dc logs worker-pipeline`.
 
-1. `dc ps worker beat` - restart if absent: `dc up -d worker beat`.
+Services: `worker-control` (queue `control`: sweepers, reconcilers, purge, heartbeat), `worker-pipeline` (queue
+`pipeline`: OCR/extraction), `worker-index` (queues `index`, `research`), `beat`. A busy pipeline or index worker
+never delays recovery because the sweepers run on `control`. `curl localhost:8000/health/ready` names the missing part
+(`missing_queues:index,research` = `worker-index` is down); `/metrics` shows `qurylys_queue_depth{queue=...}`.
+
+1. `dc ps` - restart what is absent: `dc up -d worker-control worker-pipeline worker-index beat`.
 2. **Beat must be running.** Without it nothing recovers lost jobs. `dc logs --tail 20 beat` should show
    `Scheduler: Sending due task sweep-stuck-jobs` every ~60 s.
 3. Jobs lost with the worker are republished/reclaimed by `qurylys.sweep_stuck_jobs` within
    ~`sweeper_interval_s` (60 s) plus the stuck-job grace; check the task result line:
-   `dc logs worker | grep sweep_stuck_jobs` (`republished`, `reclaimed`, `failed` counts).
-4. Worker killed by the OOM killer (`dmesg | grep -i oom`, `dc inspect worker --format '{{.State.OOMKilled}}'`):
-   a 3 GB PDF child cap exists; lower `QURYLYS_PIPELINE_MEMORY_LIMIT_MB` or raise the worker `mem_limit`.
+   `dc logs worker-control | grep sweeper.run` (`republished`, `reclaimed`, `failed` counts).
+4. Worker killed by the OOM killer (`dmesg | grep -i oom`, `dc inspect worker-pipeline --format '{{.State.OOMKilled}}'`):
+   a 3 GB PDF child cap exists; lower `QURYLYS_PIPELINE_MEMORY_LIMIT_MB` or raise the `worker-pipeline` `mem_limit`.
 5. Redis lost its queue (data loss): jobs are still in Postgres; the sweeper republishes `QUEUED` jobs.
 
 ### Restore the database (and originals)
@@ -46,9 +52,9 @@ dc exec postgres psql -U qurylys -d qurylys_restore -c 'select count(*) from doc
 
 Real recovery on a fresh/broken server:
 
-1. Follow `DEPLOY.md` sections 1-3 on the new server (do not start api/worker/beat yet: `dc up -d postgres redis qdrant`).
+1. Follow `DEPLOY.md` sections 1-3 on the new server (do not start api/workers/beat yet: `dc up -d postgres redis qdrant`).
 2. Copy the backup directory to the server and verify: `cd backups/<ts> && shasum -a 256 -c MANIFEST.sha256`.
-3. `dc stop api worker beat web`; then
+3. `dc stop api worker-control worker-pipeline worker-index beat web`; then
    `CONFIRM=yes TARGET_DB=qurylys QDRANT_SUFFIX= TARGET_STORAGE=/tmp/restored infra/scripts/restore.sh backups/<ts>`.
 4. Put the originals into the volume:
    `docker run --rm -v qurylys-prod_storage:/dst -v /tmp/restored:/src alpine sh -c 'cp -a /src/. /dst/'`.
@@ -64,10 +70,10 @@ if you keep exports on the server). Redis is intentionally excluded (transient q
 
 The index is derived data; Postgres + originals are the source of truth.
 
-1. Document indexes: set `QURYLYS_INDEX_PROJECT_INDEX_VERSION` to a new value (e.g. `pd2`), `dc up -d api worker beat`.
+1. Document indexes: set `QURYLYS_INDEX_PROJECT_INDEX_VERSION` to a new value (e.g. `pd2`), `dc up -d api worker-control worker-pipeline worker-index beat`.
    The beat task `sweep-unindexed-documents` (every 5 min, batch `sweep_batch=50`) re-enqueues every
-   document whose indexed version differs. Watch progress: `dc logs -f worker | grep index.`
-2. Norms corpus: `dc run --rm worker sh -c "python scripts/build_index.py --recreate"`.
+   document whose indexed version differs. Watch progress: `dc logs -f worker-index | grep index.`
+2. Norms corpus: `dc run --rm worker-pipeline sh -c "python scripts/build_index.py --recreate"`.
 3. Known gap (Codex finding #13): if the Qdrant volume is wiped but the DB still says `indexed` at the
    current version, the sweeper does not notice. Bump the version as in step 1 (this forces a rebuild).
 4. Restore from snapshot instead (faster): `infra/scripts/restore.sh` with `QDRANT_SUFFIX=` and `CONFIRM=yes`.
@@ -111,7 +117,7 @@ database they hold locks that block the API.
 * The `migrate` service sets `PGOPTIONS="-c lock_timeout=10s -c statement_timeout=30min"`: a migration that
   cannot get its lock fails fast instead of queueing every request behind it. Re-run in a quiet moment.
 * Procedure for any release with new revisions: announce a maintenance window, `make backup`,
-  `dc stop api worker beat` (queued work waits safely), `make prod-migrate`, `make prod-up`.
+  `dc stop api worker-control worker-pipeline worker-index beat` (queued work waits safely), `make prod-migrate`, `make prod-up`.
 * Review new migrations for: `CREATE INDEX CONCURRENTLY` (needs `autocommit_block()`), `NOT VALID` +
   later `VALIDATE CONSTRAINT`, batched backfills (10k rows per transaction), no table rewrite
   (`ALTER COLUMN TYPE`, adding a column with a volatile default).
@@ -141,59 +147,85 @@ Do not delete derived rows by hand without a backup; the application keeps histo
 
 ### Structured logs
 
-`qurylys.core.logging.configure_logging()` renders structlog **and** stdlib (uvicorn, celery) records as one
-JSON object per line with `timestamp, level, logger, event` plus any bound `request_id`, `job_id`,
-`document_id`, `project_id`, `run_id`, `celery_task_id`. Secret-looking keys are redacted. Env:
-`QURYLYS_LOG_JSON=1` (set in the prod compose), `QURYLYS_LOG_LEVEL`. It is **not yet called** by the app
-(see follow-ups) - until then API/worker logs are plain uvicorn/celery text and the log alerts below use
-the text patterns shown in parentheses.
+`qurylys.core.logging.configure_logging()` is called at API import and by the Celery hooks (`setup_logging`,
+`beat_init`, `worker_process_init`; `worker_hijack_root_logger=False`). structlog **and** stdlib (uvicorn, celery) records
+are one JSON object per line with `timestamp, level, logger, event` plus any bound `request_id`, `job_id`,
+`document_id`, `project_id`, `run_id`, `celery_task_id`, `celery_task`. Secret-looking keys are redacted. Env:
+`QURYLYS_LOG_JSON=1` (set in the prod compose), `QURYLYS_LOG_LEVEL`.
 
-Query examples: `dc logs --since 1h worker | jq -c 'select(.job_id=="<uuid>")'`; follow one request with
-`jq 'select(.request_id=="<id>")'` across `api` and `worker` once the id is propagated into the task payload.
+The id chain: the outermost API middleware accepts or creates `X-Request-ID`, binds it, writes one `http.request` line
+(method, route template, status, duration_ms; `/health*` and `/metrics` only when 5xx), and the Celery
+`before_task_publish` hook copies it into the message headers; the worker rebinds it in `task_prerun`. Task bodies bind
+`job_id/document_id/project_id` (`process_document`) or `document_id/run_id` (`index_document`).
+
+Query examples: `dc logs --since 1h worker-pipeline | jq -c 'select(.job_id=="<uuid>")'`; follow one request across
+services with `dc logs --since 1h api worker-pipeline worker-index | jq -c 'select(.request_id=="<id>")'`.
+
+Key events: `http.request`, `task.finished` (task, state, runtime_s, small result), `task.failed`, `job.finished`
+(outcome), `job.unexpected_error`, `job.persist_failed`, `sweeper.run` (republished, reclaimed, failed),
+`sweeper.index_run` (enqueued), `sweeper.purge_idempotency`, `index.finished`, `index.failed`, `worker.ready` (queues).
+The research reconciler's result list is in its `task.finished` line.
 
 ### Log-based alerts (minimal, no extra infrastructure)
 
-Run from cron every 5 minutes (or feed `dc logs` to Loki/Vector later) and notify by mail/Telegram:
+Run from cron every 5 minutes (or feed `dc logs` to Loki/Vector later) and notify by mail/Telegram. Prefer the metric
+alerts below once Prometheus scrapes `/metrics`.
 
-| Alert | Pattern (current text logs) | Threshold |
+| Alert | Pattern (JSON logs) | Threshold |
 |---|---|---|
-| job failures | `job.unexpected_error`, `job.persist_failed`, `isolation.child_failed` | >= 3 in 15 min, or failed/total > 10 % |
-| sweeper reclaiming work | celery result line of `qurylys.sweep_stuck_jobs` with `'reclaimed': N` / `'republished': N` | N > 0 on 3 consecutive runs = worker is dying/stuck |
-| beat/sweeper silent | **absence** of `sweep_stuck_jobs` result line | none in 5 min |
+| job failures | `event` in `job.unexpected_error`, `job.persist_failed`, `isolation.child_failed` | >= 3 in 15 min, or failed/total > 10 % |
+| sweeper reclaiming work | `event == "sweeper.run"` with `reclaimed > 0` or `republished > 0` | > 0 on 3 consecutive runs = a worker is dying/stuck |
+| beat/sweeper silent | **absence** of `sweeper.run` lines (or `/health/ready` `beat != ok`) | none in 5 min |
 | index problems | `index.failed`, `index.enqueue_failed`, `index.sweep_enqueue_failed` | any |
 | budget refusals | `BudgetExceededError` / `budget` in api+worker error lines | any (cap reached; owner decision) |
 | dependency down | `/health/ready` != 200 (external probe, e.g. UptimeRobot on the domain) | 2 consecutive failures |
 | disk | `df` > 80 %, backup dir has no file < 26 h old | |
 
-### Metrics plan (follow-up app change)
+### Metrics (`GET /metrics`, Prometheus text)
 
-Add a `/metrics` Prometheus endpoint (internal network only, not routed by Caddy) with:
-`qurylys_jobs_total{status}`, `qurylys_job_duration_seconds{stage}`, `qurylys_queue_depth` (Redis `LLEN`),
-`qurylys_oldest_queued_job_age_seconds` (the single most useful alert), `qurylys_sweeper_last_run_timestamp`,
-`qurylys_sweeper_reclaimed_total`, `qurylys_index_pending_documents`, `qurylys_llm_budget_remaining_usd`,
-`qurylys_llm_refusals_total`, `qurylys_http_request_duration_seconds`. Add Prometheus + Grafana (or Grafana
-Cloud agent) as compose services under a `monitoring` profile; alert on queue age > 10 min, no sweeper run in
-5 min, 5xx rate > 2 %.
+Internal only: Caddy does not route it; scrape `api:8000/metrics` from a Prometheus on the compose network
+(`QURYLYS_METRICS_ENABLED=0` disables it). Database-derived families are grouped queries over small or append-only
+tables, cached for `QURYLYS_METRICS_CACHE_TTL_S` (15 s); `qurylys_metrics_source_errors{source}` is 1 when a source failed.
 
-## 4. Follow-ups (app changes owned by other agents)
+| Family | Source | Meaning |
+|---|---|---|
+| `qurylys_http_requests_total{method,route,status}`, `qurylys_http_request_duration_seconds` | API process | by route template (no ids in labels); per API process, resets on restart |
+| `qurylys_jobs{status}` | PostgreSQL | current processing jobs by status |
+| `qurylys_oldest_queued_job_age_seconds` | PostgreSQL | **the key backlog alert** (0 when nothing is `QUEUED`) |
+| `qurylys_documents_by_index_status{status}` | PostgreSQL | not_indexed / pending / indexed / failed |
+| `qurylys_llm_calls_total{purpose,outcome,hosted}`, `qurylys_llm_tokens_total{purpose,direction}`, `qurylys_llm_cost_usd_total{purpose,hosted}`, `qurylys_llm_budget_refusals_total` | `llm_call_ledger` | every provider attempt, any purpose |
+| `qurylys_queue_depth{queue}` | Redis `LLEN` | control / pipeline / index / research, plus legacy `celery` (should be 0) |
+| `qurylys_workers_alive`, `qurylys_worker_heartbeat_age_seconds{host}`, `qurylys_beat_heartbeat_age_seconds` | Redis heartbeats | NaN beat age = never seen |
+| `qurylys_job_runs_total{outcome}`, `qurylys_job_stage_seconds{stage}` (histogram) | workers via Redis | per-run outcome and stage duration |
+| `qurylys_sweeper_jobs_total{action}`, `qurylys_sweeper_index_enqueued_total`, `qurylys_sweeper_last_run_timestamp{sweeper}` | workers via Redis | reclaim / republish / fail counts, last run |
+| `qurylys_celery_task_seconds{task,state}` (histogram), `qurylys_index_runs_total{status}` | workers via Redis | runtime per task |
 
-1. **Call `configure_logging()`** at startup: in `api/main.py` (top-level, before app creation) and in
-   `jobs/celery_app.py` call `from qurylys.core.logging import install_celery_hooks; install_celery_hooks()`
-   and set `worker_hijack_root_logger=False`. Add `beat_init`/`worker_process_init` -> `configure_logging()`.
-2. **Request id**: HTTP middleware that reads/creates `X-Request-ID`, calls `bind_context(request_id=...)`,
-   returns the header, and passes `request_id` in task kwargs so workers rebind it (request -> job -> model).
-3. **Bind job context** in `jobs/tasks.py` (`bind_context(job_id=..., document_id=..., project_id=...)`).
-4. **Sweeper log line**: `sweep_stuck_jobs` should `log.info("sweeper.run", republished=, reclaimed=, failed=)`.
-5. **Worker/beat heartbeat**: sweeper writes `qurylys:heartbeat:beat` (TTL 3 min) to Redis; `/health/ready`
-   reports worker/beat/queue-age so the load balancer/uptime probe sees a dead worker (finding #22). Then add a
-   compose healthcheck for `beat`.
-6. **Prometheus `/metrics`** as above.
-7. **Retention jobs**: archive/delete superseded extraction runs, old checkpoints, reservations, research traces
+Suggested alerts (Prometheus + Grafana as a compose `monitoring` profile is still a follow-up): `qurylys_oldest_queued_job_age_seconds > 600`,
+`time() - qurylys_sweeper_last_run_timestamp{sweeper="jobs"} > 300`, `qurylys_workers_alive == 0`,
+`qurylys_beat_heartbeat_age_seconds > 180`, `sum(rate(qurylys_http_requests_total{status=~"5.."}[5m])) / sum(rate(qurylys_http_requests_total[5m])) > 0.02`,
+`qurylys_queue_depth{queue="control"} > 20`.
+
+### Worker / beat liveness
+
+Each worker process writes `qurylys:heartbeat:worker:<host>` (TTL 60 s, lists its queues) from a daemon thread, so a worker
+busy with a 20 min OCR task still counts as alive. Beat is proven end to end by the `qurylys.heartbeat` task it schedules on
+`control` every 30 s (`qurylys:heartbeat:beat`, TTL 150 s). `/health/ready` returns `workers` and `beat`; absent = status
+`degraded` with HTTP 200, or HTTP 503 when `QURYLYS_HEALTH_REQUIRE_WORKERS=1` (set in the prod compose, so the uptime probe
+sees a dead worker). A container healthcheck on workers is deliberately not used (`celery inspect ping` flaps while a solo
+worker runs a long task).
+
+## 4. Follow-ups (not implemented)
+
+1. **Retention jobs**: archive/delete superseded extraction runs, old checkpoints, reservations, research traces
    beyond N days; orphan/temp file cleanup; global disk-budget admission (finding #21).
-8. **`output: "standalone"`** in `web/next.config.ts` (the Dockerfile injects it at build time if missing).
-9. **Next.js BFF** that proxies `/api/v1/*` server-side with `API_INTERNAL_URL`/`API_TOKEN` (routing mode B).
-10. `web` `e2e` npm script (CI runs it automatically once defined).
-11. Missing Qdrant detection when the volume is lost but DB says indexed (finding #13).
+2. **`output: "standalone"`** in `web/next.config.ts` (the Dockerfile injects it at build time if missing).
+3. **Next.js BFF** that proxies `/api/v1/*` server-side with `API_INTERNAL_URL`/`API_TOKEN` (routing mode B).
+4. `web` `e2e` npm script (CI runs it automatically once defined).
+5. Missing Qdrant detection when the volume is lost but DB says indexed (finding #13) is partly covered by the index
+   sweeper's sampled count check; a full audit command is still open.
+6. Bundled Prometheus + Grafana (`monitoring` profile) and OpenTelemetry traces.
+7. Upgrading from the single-queue release: leftover messages in the legacy `celery` queue are consumed by
+   `worker-pipeline` (it listens on `pipeline,celery`); once `qurylys_queue_depth{queue="celery"}` stays 0, drop `,celery`.
 
 ## 5. Known gaps in CI (finding #26)
 

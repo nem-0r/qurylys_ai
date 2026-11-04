@@ -28,7 +28,7 @@ from sqlalchemy import CursorResult, Engine, func, select, text, update
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, joinedload
 
-from qurylys.api.errors import ApiProblem
+from qurylys.core.errors import ApiProblem
 from qurylys.db.ids import new_id
 from qurylys.db.models import (
     BoqLine,

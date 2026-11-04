@@ -5,10 +5,13 @@ from collections.abc import Callable
 from typing import Any
 
 import structlog
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from qurylys.core import heartbeat, telemetry
 from qurylys.core.config import get_settings
-from qurylys.db.models import ProcessingJob
+from qurylys.core.logging import bind_context
+from qurylys.db.models import Document, JobAttempt, ProcessingJob
 from qurylys.db.session import SessionLocal
 from qurylys.jobs.celery_app import celery_app
 from qurylys.jobs.runner import get_runner
@@ -22,10 +25,45 @@ def _storage() -> LocalStorage:
     return LocalStorage(get_settings().storage_root)
 
 
+def _bind_job_context(job_id: uuid.UUID) -> None:
+    """Bind job_id / document_id / project_id so every later log line of this task carries them."""
+    bind_context(job_id=str(job_id))
+    try:
+        with SessionLocal() as session:
+            job = session.get(ProcessingJob, job_id)
+            if job is None or job.document_id is None:
+                return
+            doc = session.get(Document, job.document_id)
+            bind_context(
+                document_id=str(job.document_id),
+                project_id=str(doc.project_id) if doc is not None else None,
+            )
+    except Exception:  # context is best effort; never fail a job over a log field
+        log.warning("job.context_bind_failed", job_id=str(job_id))
+
+
+def _record_job_metrics(job_id: uuid.UUID, outcome: str) -> None:
+    telemetry.incr("qurylys_job_runs_total", {"outcome": outcome})
+    try:
+        with SessionLocal() as session:
+            timings = session.scalar(
+                select(JobAttempt.stage_timings)
+                .where(JobAttempt.job_id == job_id)
+                .order_by(JobAttempt.attempt_no.desc())
+                .limit(1)
+            )
+        for stage, ms in (timings or {}).items():
+            if isinstance(ms, int | float):
+                telemetry.observe("qurylys_job_stage_seconds", ms / 1000.0, {"stage": str(stage)})
+    except Exception:
+        log.warning("job.metrics_failed", job_id=str(job_id))
+
+
 @celery_app.task(name="qurylys.process_document")  # type: ignore[untyped-decorator]
 def process_document(job_id: str) -> str:
     settings = get_settings()
     job_uuid = uuid.UUID(job_id)
+    _bind_job_context(job_uuid)
     outcome = run_job(
         job_uuid,
         session_factory=SessionLocal,
@@ -33,6 +71,8 @@ def process_document(job_id: str) -> str:
         runner=get_runner(),
         max_attempts=settings.job_max_attempts,
     )
+    _record_job_metrics(job_uuid, outcome.value)
+    log.info("job.finished", job_id=job_id, outcome=outcome.value)
     if (
         outcome is Outcome.RETRYING
     ):  # job is QUEUED again in the DB; put a new message on the broker
@@ -71,6 +111,7 @@ def enqueue_index_after_processing(
 def index_document_task(self: Any, document_id: str, extraction_run_id: str) -> str:
     from qurylys.retrieval.indexing import get_embedder, get_index, index_document
 
+    bind_context(document_id=document_id, run_id=extraction_run_id)
     try:
         result = index_document(
             uuid.UUID(document_id),
@@ -82,6 +123,8 @@ def index_document_task(self: Any, document_id: str, extraction_run_id: str) -> 
         )
     except Exception as exc:  # state is already "failed"; retry transient infra errors
         raise self.retry(exc=exc, countdown=60 * (self.request.retries + 1)) from exc
+    log.info("index.finished", status=result.status)
+    telemetry.incr("qurylys_index_runs_total", {"status": str(result.status)})
     return result.status
 
 
@@ -92,7 +135,11 @@ def sweep_unindexed_task() -> int:
 
     if not get_index_settings().enabled:
         return 0
-    return sweep_unindexed(SessionLocal, enqueue_index_document)
+    enqueued = sweep_unindexed(SessionLocal, enqueue_index_document)
+    log.info("sweeper.index_run", enqueued=enqueued)
+    telemetry.incr("qurylys_sweeper_index_enqueued_total", by=enqueued)
+    telemetry.set_timestamp("qurylys_sweeper_last_run_timestamp", {"sweeper": "index"})
+    return enqueued
 
 
 @celery_app.task(name="qurylys.sweep_stuck_jobs")  # type: ignore[untyped-decorator]
@@ -104,11 +151,17 @@ def sweep_stuck_jobs_task() -> dict[str, int]:
     report = sweep_stuck_jobs(
         SessionLocal, enqueue_process_document, max_attempts=get_settings().job_max_attempts
     )
-    return {
+    counts = {
         "republished": report.republished,
         "reclaimed": report.reclaimed,
         "failed": report.failed,
     }
+    log.info("sweeper.run", **counts)
+    for kind, n in counts.items():
+        if n:
+            telemetry.incr("qurylys_sweeper_jobs_total", {"action": kind}, by=n)
+    telemetry.set_timestamp("qurylys_sweeper_last_run_timestamp", {"sweeper": "jobs"})
+    return counts
 
 
 @celery_app.task(name="qurylys.purge_idempotency_records")  # type: ignore[untyped-decorator]
@@ -116,4 +169,12 @@ def purge_idempotency_records_task() -> int:
     """Hourly beat entry: delete idempotency records past their retention window."""
     from qurylys.db.maintenance import purge_idempotency_records
 
-    return purge_idempotency_records(SessionLocal)
+    purged = purge_idempotency_records(SessionLocal)
+    log.info("sweeper.purge_idempotency", purged=purged)
+    return purged
+
+
+@celery_app.task(name="qurylys.heartbeat")  # type: ignore[untyped-decorator]
+def heartbeat_task() -> bool:
+    """Beat-scheduled on the control queue: proves beat -> broker -> control worker is alive."""
+    return heartbeat.write_beat_heartbeat()

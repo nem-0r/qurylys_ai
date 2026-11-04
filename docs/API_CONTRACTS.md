@@ -15,8 +15,8 @@ Status: v1, synced with the implemented code (2026-11-04). Where this document a
 - Pagination: cursor-based. `?limit=50&cursor=<opaque>` → `{"items": [...], "next_cursor": "…" | null}`. Default limit 50, max 200, newest first. Cursor = urlsafe base64 of `created_at|id`; a malformed cursor is 400 `invalid-cursor`. Exception: `/research/runs/{id}/calls` pages by execution order (`order_position` ascending).
 - Async pattern: long operations return **202 Accepted** with a job resource and `Location: /api/v1/jobs/{job_id}`; clients poll (SSE later).
 - Idempotency: `Idempotency-Key` header (UUID) accepted (max 128 chars) on upload and process/reprocess. Same key + same body → the stored response is replayed; same key + different body → 422 `idempotency-key-mismatch`. Keys are scoped per project (upload) or per `kind:document` (process/reprocess). Research endpoints do not use it.
-- Auth: none in local MVP (CORS allows `QURYLYS_CORS_ORIGINS`, default `http://localhost:3000`; do not expose publicly). All resource queries are project-scoped to allow adding authz without path changes.
-- Request id: `X-Request-ID` accepted/echoed.
+- Auth: optional single-tenant bearer token. `QURYLYS_API_TOKEN` unset = open API (local dev only); set = `Authorization: Bearer <token>` required on every `/api/*` request (401 `unauthorized`), constant-time compare. `/health*`, `/metrics` and the OpenAPI pages are outside `/api` and not token-gated (production: Caddy does not route `/metrics`). One token = access to every project; there is no per-project authorization. CORS allows `QURYLYS_CORS_ORIGINS` (default `http://localhost:3000`). All resource queries are project-scoped so authz can be added without path changes.
+- Request id: `X-Request-ID` is accepted when it matches `[A-Za-z0-9._-]{1,128}` (otherwise a UUID is generated), echoed in the response header and in problem+json bodies (`request_id`), and propagated to the worker logs of any job the request enqueues.
 
 | Status | Use |
 |---|---|
@@ -29,7 +29,7 @@ Status: v1, synced with the implemented code (2026-11-04). Where this document a
 | 413 | upload too large |
 | 415 | not a PDF, or encrypted PDF |
 | 422 | validation error, corrupt PDF, idempotency key mismatch, no-change correction, dataset validation |
-| 429 | hosted LLM budget exhausted (`budget-exceeded`, chat) |
+| 429 | hosted LLM budget exhausted (`budget-exceeded`, chat); also request-concurrency limits on uploads/chat (`QURYLYS_MAX_CONCURRENT_*`) |
 | 503 | storage, database or chat model unavailable / not configured |
 
 ### Error-code table
@@ -47,6 +47,10 @@ Status: v1, synced with the implemented code (2026-11-04). Where this document a
 | 409 | `job-active` | `E_JOB_ACTIVE` | process/reprocess while the document has a PENDING/QUEUED/PROCESSING/RETRYING job; `active_job_id` |
 | 409 | `job-terminal` | `E_TERMINAL` | cancel of a finished job |
 | 409 | `review-conflict` | - | `expected_seq` is stale; `latest_seq` |
+| 409 | `finding-conflict`, `finding-superseded`, `illegal-transition` | - | finding `expected_version` is stale / the finding belongs to an older validation run / the status change is not allowed |
+| 409 | `review-in-progress`, `not-pending`, `not-stalled` | - | review session busy, decision targets a finding that is not pending, session cannot be recovered |
+| 503 | `review-start-failed` | - | review graph failed before its first checkpoint; retry |
+| 422 | `llm-not-allowed` | - | reprocess with `llm` against a hosted provider without `QURYLYS_HOSTED_LLM_ENABLED` and `project.allow_hosted_llm` |
 | 422 | `no-change` | - | correction equals the current value |
 | 422 | `idempotency-key-mismatch` | - | key reused with a different request |
 | 404 | `file-missing` | `E_INTEGRITY` | row exists but the stored original does not |
@@ -108,17 +112,18 @@ Decimal fields are always strings; money is presented with scale 2.
 |---|---|---|
 | POST | `/projects/{id}/documents` | multipart `file`, optional `doc_type` (`contract\|boq\|other`, default stored as `unknown`), optional `Idempotency-Key`. → **202** `{"document_id", "job_id", "job": Job}` with `Location: /api/v1/jobs/{job_id}`. The job is already `QUEUED` in the response. Errors: 409 duplicate, 413, 415, 422, 503 (see error table) |
 | GET | `/projects/{id}/documents` | page of Document |
-| GET | `/documents/{id}` | Document `{id, project_id, filename_original, sha256, size_bytes, doc_type, language, page_count, status (UPLOADED\|PROCESSED\|PROCESSING_FAILED), created_at}` |
+| GET | `/documents/{id}` | Document `{id, project_id, filename_original, sha256, size_bytes, doc_type, language, page_count, status (UPLOADED\|PROCESSED\|PROCESSING_FAILED), index_status (not_indexed\|pending\|indexed\|failed), latest_job {id, kind, status, finished_at}\|null, created_at}` |
 | GET | `/documents/{id}/file` | original PDF, `application/pdf`, `Content-Disposition: inline`, `ETag` = sha256, 304 on `If-None-Match` |
 | GET | `/documents/{id}/pages` | `[{page_no, width, height, rotation, has_text_layer, is_probably_scanned}]` |
 | GET | `/documents/{id}/fields` | `{"extraction_run_id": uuid\|null, "fields": [ExtractedField]}` from the newest job's `current_run_id`; `?run_id=` for an older run of this document (404 otherwise). Reviews belong to `(document, field_name)` so they survive reprocessing |
 | GET | `/documents/{id}/jobs` | list of Job |
 | POST | `/documents/{id}/process` | → 202 Job (`kind: process`); 409 `job-active` if a job is active |
-| POST | `/documents/{id}/reprocess` | `{"methods": ["rule"], "provider": null}` → 202 Job (`kind: reprocess`, new extraction run). Only the deterministic `rule` method exists; `llm`/`vlm` are rejected with 422 until implemented |
+| POST | `/documents/{id}/reprocess` | `{"methods": ["rule"] \| ["rule","llm"], "provider": null}` → 202 Job (`kind: reprocess`, new extraction run). `rule` is required and always runs first; `llm` adds the fallback for fields the rules left `not_found` (local Ollama by default; a hosted provider additionally needs `QURYLYS_HOSTED_LLM_ENABLED` and `project.allow_hosted_llm`, else 422 `llm-not-allowed`). `vlm` does not exist (422) |
+| GET | `/documents/{id}/boq-lines` | `{"extraction_run_id", "lines": [BoqLine]}` for the current run (or `?run_id=`, `?row_kind=`): `row_index`, `row_kind`, `page_no`, `item_code`, `description`, `unit_raw/unit_normalized`, `quantity`, `unit_price`, `line_total` (decimal strings) with their `*_raw` texts, `section`, `method`, `table_mode`, `parse_flags`, `row_bbox`, `cells` (per column text + bbox), `page_width/page_height` |
 | GET | `/jobs/{id}` | Job |
 | POST | `/jobs/{id}/cancel` | 200 Job. PENDING/QUEUED/RETRYING become `CANCELLED` immediately. PROCESSING sets `cancel_requested=true`; the worker stops at the next stage boundary and keeps its results. Terminal job: 409 `job-terminal` |
 
-Reprocess always creates a new job and extraction run; earlier runs, fields and reviews are never modified. Retry policy of a job: see BP-03 (transient errors only, up to `QURYLYS_JOB_MAX_ATTEMPTS`=3 attempts in total, 30 s delay).
+Reprocess always creates a new job and extraction run; earlier runs, fields and reviews are never modified. Retry policy of a job: see BP-03 (transient errors only, up to `QURYLYS_JOB_MAX_ATTEMPTS`=3 attempts in total, 30 s delay). Jobs lost by the broker or abandoned by a dead worker are republished / reclaimed by the beat-scheduled sweeper, so a job can stay `QUEUED` or `PROCESSING` for up to about one lease (35 min) plus the sweep interval in the worst case. After a document is processed it is indexed asynchronously; `Document.index_status` reports it.
 
 ## Review (Implemented)
 
@@ -131,23 +136,34 @@ Reprocess always creates a new job and extraction run; earlier runs, fields and 
 - `approve` of an already approved identical value returns 200 with the existing review (no new row). `reject` sets the resulting value to null.
 - The prediction is never mutated; each review stores `corrected_value` and `resulting_value`.
 
-## Validation and findings (Planned, not mounted)
+## Validation and findings (Implemented)
 
-The `validation` package is empty in the current code. Intended contract:
+Deterministic Decimal rules (BoQ arithmetic, VAT, contract fields, contract-vs-BoQ comparison); no model decides a number. Package completeness is **not** part of v1 (BP-11, later).
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/projects/{id}/validate` | → 202 Job (BoQ arithmetic, contract↔BoQ comparison). Package completeness is **not** part of v1 (BP-11, later) |
-| GET | `/projects/{id}/findings` | `?category=&severity=&review_status=` → page of Finding `{id, category, severity, rule_id, provenance, explanation, expected, actual, affected_field_ids, evidence, review_status}` |
-| PATCH | `/findings/{id}` | `{"review_status": "accepted\|dismissed", "comment": "…"}`. `review_status` enum: `open` (default), `accepted`, `dismissed` |
+| POST | `/projects/{id}/validate` | **Synchronous**, → 201 ValidationRun `{id, project_id, status (running\|completed\|failed), rules_version, counts, error, created_at, finished_at}`; `Location: /api/v1/projects/{id}/findings?run_id=…`. A project-level advisory lock serializes runs; a finding whose operands did not change keeps its previous status (a dismissed finding stays dismissed), a finding that is no longer produced becomes `resolved_by_correction`. Nothing is deleted |
+| GET | `/projects/{id}/findings` | `?category=&severity=&status=&document_id=&run_id=&limit=&cursor=` (default: latest run) → `{"items": [Finding], "next_cursor", "counts": {total, by_category, by_severity, by_status}, "run": ValidationRun\|null}` |
+| GET | `/findings/{id}` | Finding with `events[]` (append-only `finding_event` rows) |
+| PATCH | `/findings/{id}` | `{"status": "open\|confirmed\|dismissed", "expected_version": 1, "comment": "…", "reviewer": "local"}`; stale version → 409 `finding-conflict`, finding of an older run → 409 `finding-superseded`, disallowed move → 409 `illegal-transition` |
 
-## Assistant (Implemented, not yet committed)
+Finding: `{id, validation_run_id, project_id, document_id, category (missing\|arithmetic_mismatch\|unsupported_value\|document_inconsistency\|requires_review\|rule_error), severity (info\|warning\|error), rule_id, subject_key, provenance (rule\|model), explanation, expected, actual, details, affected_fields, affected_lines, affected_field_ids, affected_boq_line_ids, evidence[], status (open\|confirmed\|dismissed\|resolved_by_correction), version, previous_finding_id, created_at, updated_at}`; `expected`/`actual` are strings.
+
+## Review sessions (Implemented, LangGraph, BP-08)
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/projects/{id}/reviews` | → 201 ReviewSession; runs validation, then pauses on the first open finding. `Location: /api/v1/reviews/{session_id}` |
+| GET | `/reviews/{session_id}` | `{"session_id", "project_id", "status": "awaiting_review\|completed\|stalled", "resumable", "pending": {finding, …}\|null, "progress", "history[]", "report"\|null}` |
+| POST | `/reviews/{session_id}/resume` | `{"decision": "confirm\|dismiss\|correct", "finding_id", "expected_version", "comment", "corrected_value", "field_id", "expected_field_seq", "reviewer"}`; `correct` needs `corrected_value` and `expected_field_seq` and appends a field review. 409 `not-pending` / `review-in-progress`; a decision the services refuse is recorded as `rejected` and returned as that problem |
+| POST | `/reviews/{session_id}/recover` | continue a `stalled` session from its checkpoint; 409 `not-stalled` otherwise |
+
+## Assistant (Implemented)
 
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/projects/{id}/chat` | `{"message": "…" (1-4000 chars), "conversation_id": null\|"[A-Za-z0-9._-]{1,64}"}` → 200 `{"conversation_id", "answer", "citations": [{"ref": "S1", "kind": "document\|norm", "document_id", "page_no", "bbox", "clause_id", "title"}], "tool_trace": [{"tool", "args", "status": "ok\|empty\|error\|unavailable\|rejected", "duration_ms", "result_summary"}], "model": "provider/model", "usage": {"model_calls", "input_tokens", "output_tokens", "cost_usd"}, "warnings": []}`. Synchronous; no SSE. 503 `model-not-configured` unless `QURYLYS_CHAT_PROVIDER` and `QURYLYS_CHAT_MODEL_ID` are set; 429 `budget-exceeded`; 503 `model-unavailable` |
 | GET | `/conversations/{id}` | **Planned**: no conversation endpoint exists; the only server-side record is the optional JSONL tool trace (`QURYLYS_CHAT_TRACE_PATH`) and the `llm_call_ledger` |
-| POST | `/reviews/{thread_id}/resume` | **Planned** (LangGraph human-in-the-loop, BP-08); no graph code exists yet |
 
 Tools available to the model (read-only): `search_documents`, `search_norms`, `get_document_metadata`, `get_extracted_fields`, `retrieve_source_evidence`, `calculate_boq_line` (Decimal), `list_findings`. The project id is bound server-side, never taken from the model. Limits: 6 model iterations, 12 tool calls, 60 s total per turn.
 
@@ -164,8 +180,18 @@ Router prefix `/api/v1/research`. Dataset import, validation, scoring, analysis 
 | GET | `/research/runs/{id}` | progress (calls by status, outcomes, cost) |
 | POST | `/research/runs/{id}/start` | → 202 and enqueues a Celery task. Allowed from `planned`, `incomplete`, `paused` |
 | POST | `/research/runs/{id}/pause` · `/resume` · `/cancel` | `pause`: in_progress → paused; `resume`: → 202 and re-enqueue; `cancel` keeps all rows. Illegal moves: 409 `invalid-run-transition` |
+| GET | `/research/runs/{id}/analysis` | latest persisted analysis of the run exactly as exported (`analysis_run_ids`, `analysis_plan_sha256`, condition accuracy with CIs, contrasts); never recomputed by the API |
 | GET | `/research/runs/{id}/calls` | page of calls in execution order, `?status=pending\|started\|terminal&include_raw=false`; `include_raw=true` returns the immutable raw model output |
 
 Run statuses: `planned`, `in_progress`, `paused`, `completed`, `incomplete`, `failed`, `cancelled`. Call statuses: `pending`, `started`, `terminal`; call outcomes: `ok`, `invalid_json`, `schema_error`, `infra_failure`.
 
-**Planned, not mounted** (use the CLI): `GET /research/datasets`, `GET .../results`, `GET .../export`. The analysis output (CLI `analyze`/`export`) contains condition accuracy with bootstrap CIs and contrasts. Contrast sign convention is fixed in code: C1 = pooled **VARIANT minus STANDARD**, C2 = KZ_S minus RU_S, C3 = MIX_S minus RU_S, all in percentage points. A future results endpoint must expose the same `contrast_id` rows, not a `standard_minus_variant` field.
+**Planned, not mounted** (use the CLI): `GET /research/datasets`, `GET .../export`. The analysis output (CLI `analyze`/`export`) contains condition accuracy with bootstrap CIs and contrasts. Contrast sign convention is fixed in code: C1 = pooled **VARIANT minus STANDARD**, C2 = KZ_S minus RU_S, C3 = MIX_S minus RU_S, all in percentage points. `GET /research/runs/{id}/analysis` exposes the same `contrast_id` rows (there is no `standard_minus_variant` field).
+
+## System endpoints (Implemented)
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/health` | liveness only: `{"status": "ok", "version"}`; touches no dependency |
+| GET | `/health/ready` | readiness: `{"status": "ok\|degraded", "database", "redis", ["embedder"], "workers", "beat"}`. 503 when the database or Redis is unavailable or the embedder is loading/failed. `workers` (`ok`, `missing`, `missing_queues:<names>`) and `beat` (`ok`, `missing`) come from Redis heartbeats: absent means `degraded` with HTTP 200, or HTTP 503 when `QURYLYS_HEALTH_REQUIRE_WORKERS=1` (production). Worker/beat keys are only reported once database and Redis are up |
+| GET | `/health/retrieval` | embedder state (`unloaded\|loading\|ready\|failed`), pinned model revision, `index_version`, `warmup_enabled` |
+| GET | `/metrics` | Prometheus text exposition for the internal network (not in OpenAPI, not routed by Caddy); 404 when `QURYLYS_METRICS_ENABLED=0`. Families: see `docs/OPERATIONS.md` section 3 |

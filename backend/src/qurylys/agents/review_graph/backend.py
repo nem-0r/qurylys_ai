@@ -16,7 +16,7 @@ from typing import Any, Protocol
 from sqlalchemy import case, select
 from sqlalchemy.orm import Session
 
-from qurylys.api.errors import ApiProblem
+from qurylys.core.errors import ApiProblem
 from qurylys.db.models import (
     ExtractedField,
     ExtractionRun,

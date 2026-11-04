@@ -31,6 +31,21 @@ CORRELATION_KEYS = ("request_id", "job_id", "document_id", "project_id", "run_id
 _SECRET_HINTS = ("token", "password", "secret", "api_key", "authorization")
 
 
+class _StdoutHandler(logging.StreamHandler):  # type: ignore[type-arg]
+    """Writes to the *current* ``sys.stdout`` (survives pytest capsys / redirection)."""
+
+    def __init__(self) -> None:
+        super().__init__(sys.stdout)
+
+    @property
+    def stream(self) -> Any:
+        return sys.stdout
+
+    @stream.setter
+    def stream(self, _value: Any) -> None:
+        pass
+
+
 def bind_context(**fields: Any) -> None:
     """Attach correlation fields (request_id, job_id, document_id, ...) to every later log line."""
     structlog.contextvars.bind_contextvars(**{k: v for k, v in fields.items() if v is not None})
@@ -81,7 +96,7 @@ def configure_logging(*, json_logs: bool | None = None, level: str | None = None
         cache_logger_on_first_use=True,
     )
 
-    handler = logging.StreamHandler(sys.stdout)
+    handler = _StdoutHandler()
     handler.setFormatter(
         structlog.stdlib.ProcessorFormatter(
             foreign_pre_chain=shared,  # stdlib records (uvicorn, celery) get the same fields
@@ -104,22 +119,116 @@ def configure_logging(*, json_logs: bool | None = None, level: str | None = None
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
-def install_celery_hooks() -> None:
-    """Make Celery use this config instead of hijacking the root logger, and bind job context.
+_TASK_T0: dict[str, float] = {}
+_HOOKS_INSTALLED = False
 
-    Call once at import time of ``jobs/celery_app.py`` (follow-up, see docs/OPERATIONS.md).
+
+def current_request_id() -> str | None:
+    value = structlog.contextvars.get_contextvars().get("request_id")
+    return str(value) if value else None
+
+
+def install_celery_hooks() -> None:
+    """Wire Celery into this logging/metrics setup. Idempotent; called at import of celery_app.
+
+    * ``setup_logging`` / ``beat_init`` / ``worker_process_init`` -> :func:`configure_logging`
+      (Celery must not hijack the root logger; ``worker_hijack_root_logger=False`` is set too).
+    * ``before_task_publish`` copies the bound ``request_id`` into the message headers, so the
+      worker rebinds it: one id follows request -> job -> model call.
+    * ``task_prerun`` binds ``celery_task_id``/``celery_task``/``request_id`` (task bodies bind
+      ``job_id``/``document_id``/``run_id`` themselves); ``task_postrun`` logs one
+      ``task.finished`` line with runtime, state and (for small results) the result, which is how
+      sweeper / reconciler counts reach the logs, and observes ``qurylys_celery_task_seconds``.
+    * ``worker_ready`` starts the Redis heartbeat thread (core/heartbeat.py).
     """
-    from celery.signals import setup_logging, task_postrun, task_prerun
+    global _HOOKS_INSTALLED
+    if _HOOKS_INSTALLED:
+        return
+    _HOOKS_INSTALLED = True
+
+    import time
+
+    from celery.signals import (
+        beat_init,
+        before_task_publish,
+        setup_logging,
+        task_failure,
+        task_postrun,
+        task_prerun,
+        worker_process_init,
+        worker_ready,
+        worker_shutdown,
+    )
+
+    from qurylys.core import heartbeat, telemetry
+
+    log = structlog.get_logger("qurylys.celery")
+    stops: list[Any] = []
 
     def _setup(**_: Any) -> None:
         configure_logging()
 
-    def _pre(task_id: str | None = None, task: Any = None, **_: Any) -> None:
-        bind_context(celery_task_id=task_id, celery_task=getattr(task, "name", None))
+    def _publish(headers: dict[str, Any] | None = None, **_: Any) -> None:
+        rid = current_request_id()
+        if rid and headers is not None:
+            headers.setdefault("request_id", rid)
 
-    def _post(**_: Any) -> None:
+    def _pre(task_id: str | None = None, task: Any = None, **_: Any) -> None:
+        if task_id:
+            _TASK_T0[task_id] = time.monotonic()
+        request = getattr(task, "request", None)
+        bind_context(
+            celery_task_id=task_id,
+            celery_task=getattr(task, "name", None),
+            request_id=getattr(request, "request_id", None),
+        )
+
+    def _post(
+        task_id: str | None = None,
+        task: Any = None,
+        retval: Any = None,
+        state: str | None = None,
+        **_: Any,
+    ) -> None:
+        t0 = _TASK_T0.pop(task_id, None) if task_id else None
+        runtime = None if t0 is None else round(time.monotonic() - t0, 3)
+        name = getattr(task, "name", "unknown")
+        fields: dict[str, Any] = {"task": name, "state": state, "runtime_s": runtime}
+        if isinstance(retval, int | float | str | bool) or (
+            isinstance(retval, dict | list) and len(str(retval)) <= 500
+        ):
+            fields["result"] = retval
+        (log.debug if name == "qurylys.heartbeat" else log.info)("task.finished", **fields)
+        if runtime is not None:
+            telemetry.observe(
+                "qurylys_celery_task_seconds", runtime, {"task": name, "state": state or "?"}
+            )
         clear_context()
 
+    def _failure(
+        task_id: str | None = None, exception: BaseException | None = None, **_: Any
+    ) -> None:
+        log.error("task.failed", error_type=type(exception).__name__, error=str(exception)[:300])
+
+    def _ready(sender: Any = None, **_: Any) -> None:
+        try:
+            queues = [q.name for q in sender.task_consumer.queues]
+        except Exception:
+            queues = []
+        host = str(getattr(sender, "hostname", "") or "") or None
+        stops.append(heartbeat.start_worker_heartbeat(host, queues))
+        log.info("worker.ready", queues=queues)
+
+    def _shutdown(**_: Any) -> None:
+        for ev in stops:
+            ev.set()
+
     setup_logging.connect(_setup, weak=False)
+    beat_init.connect(_setup, weak=False)
+    worker_process_init.connect(_setup, weak=False)
+    before_task_publish.connect(_publish, weak=False)
     task_prerun.connect(_pre, weak=False)
     task_postrun.connect(_post, weak=False)
+    task_failure.connect(_failure, weak=False)
+    worker_ready.connect(_ready, weak=False)
+    worker_shutdown.connect(_shutdown, weak=False)

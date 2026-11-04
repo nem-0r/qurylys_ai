@@ -4,8 +4,8 @@
 #   make prod-up                                  # build + migrate + start
 #   docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod --profile llm up -d   # + Ollama
 #
-# Memory budget (mem_limit sums to ~13.4 GB with ollama, ~7.4 GB without; the rest is page cache/OS):
-#   postgres 1.5G | redis 0.3G | qdrant 1.5G | api 2G | worker 4G | beat 0.3G | web 0.6G | caddy 0.2G
+# Memory budget (mem_limit sums to ~18 GB with ollama, ~12 GB without; limits are ceilings, not reservations; the rest is page cache/OS):
+#   postgres 1.5G | redis 0.3G | qdrant 1.5G | api 2G | worker-pipeline 4G | worker-index 1.5G | worker-control 0.25G | beat 0.3G | web 0.6G | caddy 0.2G
 #   ollama 6G (profile llm; qwen3:4b-instruct q4 ~3 GB + KV cache for 8192 ctx)
 name: qurylys-prod
 
@@ -26,6 +26,8 @@ x-backend: &backend
     QURYLYS_CHAT_QDRANT_URL: http://qdrant:6333
     QURYLYS_OLLAMA_BASE_URL: http://ollama:11434
     QURYLYS_LOG_JSON: "1"
+    # /health/ready returns 503 (not just "degraded") when no worker/beat heartbeat is alive.
+    QURYLYS_HEALTH_REQUIRE_WORKERS: "1"
   volumes:
     - storage:/data/storage
     - hfcache:/data/hf
@@ -102,19 +104,48 @@ services:
     mem_limit: 2g
     cpus: 2
 
-  worker:
+  # Three worker services so heavy work can never delay recovery (review finding #8).
+  # Queues: control (sweepers, reconcilers, purge, heartbeat) | pipeline (OCR) | index (E5) |
+  # research (LLM batches). Solo pool each (see celery_app.py); scale a group with more containers.
+  # Upgrading from the single-queue release: messages left in the legacy `celery` queue are drained
+  # by worker-pipeline (it also consumes `celery`); remove that suffix once the queue is empty.
+  worker-control:
     <<: *backend
-    # solo pool (see celery_app.py); scale with more containers, not prefork children.
-    command: ["celery", "-A", "qurylys.jobs.celery_app", "worker", "--pool=solo", "--loglevel=info"]
+    command: ["celery", "-A", "qurylys.jobs.celery_app", "worker", "--pool=solo", "-Q", "control",
+              "-n", "control@%h", "--loglevel=info"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    mem_limit: 256m
+    cpus: 0.5
+    stop_grace_period: 30s
+
+  worker-pipeline:
+    <<: *backend
+    command: ["celery", "-A", "qurylys.jobs.celery_app", "worker", "--pool=solo", "-Q", "pipeline,celery",
+              "-n", "pipeline@%h", "--loglevel=info"]
     depends_on:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
       qdrant: { condition: service_started }
-    mem_limit: 4g
-    cpus: 3
+    mem_limit: 4g        # PDF child process is capped separately (QURYLYS_PIPELINE_MEMORY_LIMIT_MB)
+    cpus: 2
     stop_grace_period: 60s
     # No container healthcheck: `celery inspect ping` blocks while a solo worker runs a long task and
-    # would flap. Worker/beat liveness is a follow-up (heartbeat) - see docs/OPERATIONS.md.
+    # would flap. Liveness = Redis heartbeat thread, reported by /health/ready (workers: ok).
+
+  worker-index:
+    <<: *backend
+    # Embedding (E5, ~1 GB resident) and research batches (LLM calls) share this process group.
+    command: ["celery", "-A", "qurylys.jobs.celery_app", "worker", "--pool=solo", "-Q", "index,research",
+              "-n", "index@%h", "--loglevel=info"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+      qdrant: { condition: service_started }
+    mem_limit: 1536m
+    cpus: 2
+    stop_grace_period: 60s
 
   beat:
     <<: *backend

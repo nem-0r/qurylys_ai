@@ -13,9 +13,9 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
-from qurylys.api.errors import ApiProblem
 from qurylys.api.schemas import JobOut, UploadAccepted
 from qurylys.core.config import get_settings
+from qurylys.core.errors import ApiProblem
 from qurylys.db.ids import new_id
 from qurylys.db.models import Document, IdempotencyRecord, ProcessingJob
 from qurylys.jobs import state

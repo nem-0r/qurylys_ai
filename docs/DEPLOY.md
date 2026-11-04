@@ -10,7 +10,7 @@ worker, Celery beat, web, Caddy (automatic TLS) and optionally Ollama. Day-2 pro
 ```
 internet -> Caddy :443 (TLS, basic auth) -+-> web  (Next.js standalone)
                                           +-> api  (FastAPI)  -> postgres / redis / qdrant / ollama
-                          worker (Celery solo) + beat (sweepers)  -> same services, shared `storage` volume
+                          worker-control / worker-pipeline / worker-index (Celery solo, one queue group each) + beat (sweepers)  -> same services, shared `storage` volume
 ```
 
 Only 80/443 are published (Qdrant is bound to 127.0.0.1 for backups). Postgres and Redis are not
@@ -66,7 +66,7 @@ OCR data (rus, kaz, eng) is baked into the backend image.
 ### Build the Qdrant index (norms)
 
 ```sh
-docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod run --rm worker \
+docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod run --rm worker-pipeline \
   sh -c "python scripts/fetch_norms.py && python scripts/build_index.py --recreate"
 ```
 
@@ -95,7 +95,9 @@ docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod exec 
 | redis | 320 MB | `maxmemory 256mb`, `noeviction`, AOF `everysec` |
 | qdrant | 1.5 GB | |
 | api | 2 GB | one uvicorn process (one E5 copy) |
-| worker | 4 GB | OCR + PDF child (3 GB cap) + E5 |
+| worker-pipeline | 4 GB | OCR + PDF child (3 GB cap); queue `pipeline` (+ legacy `celery`) |
+| worker-index | 1.5 GB | E5 embedding + research batches; queues `index`, `research` |
+| worker-control | 256 MB | sweepers, reconcilers, purge, heartbeat; queue `control` only |
 | beat | 320 MB | |
 | web / caddy | 640 / 192 MB | |
 | ollama (profile) | 6 GB | |
@@ -137,7 +139,7 @@ Tag releases with `QURYLYS_VERSION=<git sha>` in `.env.prod` to keep the previou
 
 ```sh
 sudo reboot                                              # after reboot: make prod-ps  -> all up
-docker kill $(docker compose -f infra/docker-compose.prod.yml ps -q worker)   # during a running job
+docker kill $(docker compose -f infra/docker-compose.prod.yml ps -q worker-pipeline)   # during a running job
 # job returns to QUEUED/PROCESSING -> beat sweeper republishes/reclaims it within ~2 minutes
 docker compose -f infra/docker-compose.prod.yml stop redis    # /health/ready -> 503
 docker compose -f infra/docker-compose.prod.yml start redis   # recovers; QUEUED jobs are republished by the sweeper

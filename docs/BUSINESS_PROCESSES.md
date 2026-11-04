@@ -231,7 +231,7 @@ flowchart TD
   - F3 Too large (default 25 MiB): 413 `E_TOO_LARGE`; rejected up front from `Content-Length` by middleware, otherwise aborted while streaming; temp file removed.
   - F4 Storage failure (disk full, permission): 503 `E_STORAGE`; temp file removed; no DB row (step 7 not reached).
   - F5 DB failure after file written: the orphan blob is removed in a compensating step (a reconciliation task for failed removal is not implemented).
-  - F6 Broker unavailable at step 8: the 202 is still returned and the job stays `QUEUED`; the stuck-job sweeper (`sweep_stuck_jobs`, a Celery task that must be scheduled, e.g. with beat) re-publishes it. No `E_ENQUEUE` failure state exists.
+  - F6 Broker unavailable at step 8: the 202 is still returned and the job stays `QUEUED`; the stuck-job sweeper (`sweep_stuck_jobs`, scheduled every 60 s by Celery beat on the `control` queue) re-publishes it. No `E_ENQUEUE` failure state exists.
   - F7 Client disconnect mid-upload: temp file removed; nothing stored.
 - **State transitions**: document: (none) -> `UPLOADED`; job: (none) -> `PENDING` -> `QUEUED` inside the upload transaction.
 - **Output**: `{document_id, job_id}`; original stored immutably.
@@ -273,7 +273,7 @@ flowchart TD
   - F1 Transient pipeline error (timeout, environment): **job-level** retry, `RETRYING -> QUEUED`, fixed 30 s delay, `QURYLYS_JOB_MAX_ATTEMPTS` total attempts (default 3, first attempt included). After exhaustion the job is `FAILED`. Permanent errors (corrupt, encrypted or empty PDF) and unexpected exceptions are never retried. `PARTIALLY_COMPLETED` comes only from per-stage errors recorded by the pipeline (for example `ocr_unavailable`), never from retry exhaustion. Model-call retry policy for research runs (infra errors up to 3 attempts, model failures never retried) is D21.
   - F2 Invalid JSON from model: raw output stored; one repair-free retry at most; then field gets error category `invalid_json`; no value is invented.
   - F3 Budget guard trips: stage FAILED with `E_BUDGET`; job `PARTIALLY_COMPLETED` (hosted never exceeds the cap).
-  - F4 Worker OOM or kill: job remains `PROCESSING` past its lease; the sweeper (`qurylys.sweep_stuck_jobs`, not scheduled automatically) moves it to `RETRYING` (attempts left) or `FAILED`.
+  - F4 Worker OOM or kill: job remains `PROCESSING` past its lease; the sweeper (`qurylys.sweep_stuck_jobs`, scheduled by beat) moves it to `RETRYING` (attempts left) or `FAILED`.
   - F5 Original missing/hash mismatch: `FAILED` (`E_INTEGRITY`); no extraction written.
   - F6 DB commit fails mid-stage: stage rolled back; stage marked FAILED; earlier committed stages preserved.
   - F7 Non-retryable parse error in `pages` (nothing usable): `FAILED`.

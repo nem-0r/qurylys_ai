@@ -1,6 +1,18 @@
 # Data Model — Qurylys AI
 
-Status: Draft v1 (2026-11-03). PostgreSQL 17, SQLAlchemy 2.x, Alembic.
+Status: synced with Alembic revisions **0001 to 0009** and `backend/src/qurylys/db/` (2026-11-04). Where this document and the models disagree, the models win. PostgreSQL 17, SQLAlchemy 2.x, Alembic.
+
+| Revision | Content |
+|---|---|
+| 0001 | W1 schema: project, document, document_page, processing_job, job_attempt, job_stage, extraction_run, extracted_field, field_evidence, field_review, idempotency_record |
+| 0002 | `value_type = deadline`; at most one active job per document (partial unique index) |
+| 0003 | research tables (datasets, samples, variants, glossary, gold, experiment config/run, model_call, llm_call_ledger, field_score, analysis_run) |
+| 0004 | boq_line, validation_run, validation_finding, finding_event, link tables |
+| 0005 | research immutability triggers, cross-process budget reservations (`llm_budget_reservation`), model_call claim token, idempotency cleanup index, sweeper indexes, `processed_page_count` |
+| 0006 | `processing_job.methods` (`rule`, `llm`) and the `llm` job stage |
+| 0007 | freeze lock covers re-parenting, reservation provenance |
+| 0008 | `document.index_status` and index bookkeeping (project_docs indexing) |
+| 0009 | indexes matching the real list / aggregate queries (built `CONCURRENTLY`) |
 
 ## Conventions
 
@@ -28,8 +40,12 @@ erDiagram
   boq_line ||--o{ field_evidence : "supported by"
   document_page ||--o{ field_evidence : "located on"
   extracted_field ||--o{ field_review : "reviewed in"
-  project ||--o{ validation_finding : has
+  project ||--o{ validation_run : validated
+  validation_run ||--o{ validation_finding : produces
+  validation_finding ||--o{ finding_event : "history (append-only)"
   validation_finding }o--o{ extracted_field : affects
+  validation_finding }o--o{ boq_line : affects
+  processing_job ||--o{ job_stage : "stage rows"
 
   research_dataset ||--o{ research_sample : contains
   research_sample ||--o{ sample_variant : "6 conditions"
@@ -45,7 +61,6 @@ erDiagram
   sample_variant ||--o{ model_call : input
   model_call ||--o{ llm_call_ledger : "attempts"
   model_call ||--o{ field_score : "scored as"
-  model_call ||--o{ boq_line_match : "line matching"
   gold_annotation ||--o{ field_score : reference
   experiment_run ||--o{ analysis_run : analysed
 ```
@@ -56,36 +71,49 @@ erDiagram
 Workspace for one construction object. Columns: `name text not null`, `description text`, `allow_hosted_llm bool default false`, `archived_at`, timestamps. Index `created_at`. Retained until the user removes it.
 
 ### document — W1
-One uploaded original file (immutable). FK `project_id`. Columns: `filename_original text` (display only), `storage_key text unique`, `sha256 char(64)`, `size_bytes bigint`, `mime_type`, `doc_type check in (contract, boq, other, unknown)`, `doc_type_method`, `language check in (ru, kk, mixed, unknown)`, `page_count int`, `status` (mirror of latest job for listing). **Unique `(project_id, sha256)`** → duplicate detection. Index `(project_id, created_at)`. Storage object cleaned by a task after the row goes away.
+One uploaded original file (immutable). FK `project_id`. Columns: `filename_original text` (display only), `storage_key text unique`, `sha256 char(64)`, `size_bytes bigint`, `mime_type`, `doc_type check in (contract, boq, other, unknown)`, `doc_type_method`, `language check in (ru, kk, mixed, unknown)`, `page_count int`, `processed_page_count int` (0005), `status check in (UPLOADED, PROCESSED, PROCESSING_FAILED)` (mirror of the latest job for listing), and the vector-index state added by 0008: `index_status check in (not_indexed, pending, indexed, failed)` (default `not_indexed`), `index_version` (the `QURYLYS_INDEX_PROJECT_INDEX_VERSION` the points were built with), `indexed_run_id` (extraction run whose text is in Qdrant), `indexed_chunk_count`, `indexed_at`, `index_error`. **Unique `(project_id, sha256)`** → duplicate detection. Keyset list index `(project_id, created_at DESC, id DESC)` (0009). Storage object cleaned by a task after the row goes away.
 
 ### document_page — W1
 Geometry for correct highlighting. FK `document_id`. Columns: `page_no int` (1-based), `width/height numeric(10,2)` (points, rotation applied), `rotation smallint check in (0,90,180,270)`, `has_text_layer bool`, `text_char_count int`, `is_probably_scanned bool`. Unique `(document_id, page_no)`.
 
 ### processing_job — W1
-Durable job state (not in Redis). FK `document_id`. Columns: `kind` (process, reprocess, index), `status check in (PENDING, QUEUED, PROCESSING, COMPLETED, PARTIALLY_COMPLETED, FAILED, CANCELLED, RETRYING)`, `current_run_id → extraction_run null`, `error_category`, `error_message`, `idempotency_key`, `queued_at/started_at/finished_at`. Unique `(document_id, idempotency_key)` where key not null. Partial index on `status` where in (QUEUED, PROCESSING, RETRYING) for the stuck-job sweeper.
+Durable job state (not in Redis). Columns: `scope check in (document, project, experiment_run)` (only `document` is used), FK `document_id` (required when scope is document), `kind check in (process, reprocess, index)`, `status check in (PENDING, QUEUED, PROCESSING, COMPLETED, PARTIALLY_COMPLETED, FAILED, CANCELLED, RETRYING)`, `methods text[]` (subset of `rule`, `llm`, at least one; 0006), `cancel_requested bool`, `current_run_id → extraction_run null`, `error_category`, `error_message`, `created_at/queued_at/started_at/finished_at`. Indexes: **partial unique `(document_id)` where status in (PENDING, QUEUED, PROCESSING, RETRYING)** (one active job per document, 0002); partial index on `status` for the sweeper; `(document_id, created_at DESC, id DESC)` for job lists (0009). Idempotency keys live in `idempotency_record`.
 
 ### job_attempt — W1
-One worker claim. FK `job_id`. Columns: `attempt_no`, `worker_id`, `status`, `stage_timings jsonb` (stage → ms; variable stage set, read whole), `error jsonb`, `started_at`, `finished_at`. Unique `(job_id, attempt_no)`.
+One worker claim. FK `job_id`. Columns: `attempt_no`, `worker_id`, `status`, `stage_timings jsonb` (stage → ms; variable stage set, read whole), `error jsonb`, `started_at`, `lease_expires_at` (the sweeper reclaims a `running` attempt whose lease expired), `finished_at`. Unique `(job_id, attempt_no)`. Results are fenced on "my attempt is still the latest running one".
+
+### job_stage — W1
+One row per executed stage of an attempt: FK `job_id`, `attempt_no`, `stage check in (inspect, detect_language, text, ocr, tables, extract, llm, validate, evidence, persist)`, `status check in (succeeded, failed, skipped)`, `started_at/finished_at/duration_ms`, `error_code`, `error_detail`. Unique per `(job_id, attempt_no, stage)`.
+
+### idempotency_record
+`key`, `scope` (project for uploads, `kind:document` for process/reprocess), `request_hash`, `response_status`, `response_body jsonb`, `created_at`. Unique `(scope, key)`; purged hourly by the `purge_idempotency_records` beat task (index on `created_at`).
 
 ### extraction_run — W1
-One extraction pass with fixed method/config; reprocessing creates a new run, never overwrites. FKs `document_id`, `job_attempt_id unique null`. Columns: `pipeline_version`, `methods text[]`, `provider`, `model_id`, `model_version`, `prompt_version` (nullable for rules-only), `params jsonb`, `raw_output jsonb` (provider-specific), `status`. Index `(document_id, created_at desc)`.
+One extraction pass with fixed method/config; reprocessing creates a new run, never overwrites. FKs `document_id`, `job_attempt_id unique null`. Columns: `pipeline_version`, `methods text[]`, `provider`, `model_id`, `model_version`, `prompt_version` (nullable for rules-only), `params jsonb`, `raw_output jsonb` (provider-specific), `status check in (completed, partial, failed)`. `job_attempt_id` is unique: a duplicate delivery can never create a second run for one attempt. Index `(document_id, created_at desc)`.
 
 ### extracted_field — W1
-Prediction for one scalar field; immutable after insert. FK `extraction_run_id`. Columns: `field_name` (contract_number, contract_date, customer, contractor, total_amount, currency, completion_deadline), `value_type check in (string, date, decimal, party, currency)`, `raw_value`, `normalized_value`, `normalized_decimal numeric(20,4)`, `normalized_date date`, `method check in (rule, ocr, llm, vlm)`, `rule_id`, `uncalibrated_confidence numeric(5,4)`, `evidence_status check in (located, unlocated, not_applicable)`. Unique `(extraction_run_id, field_name)`; multi-valued data goes to dedicated tables (boq_line).
+Prediction for one scalar field; immutable after insert. FK `extraction_run_id`. Columns: `field_name` (contract_number, contract_date, customer, contractor, total_amount, currency, completion_deadline), `value_type check in (string, date, decimal, party, currency, deadline)`, `raw_value`, `normalized_value`, `normalized_decimal numeric(20,4)`, `normalized_date date`, `method check in (rule, ocr, llm, vlm)`, `rule_id`, `uncalibrated_confidence numeric(5,4)`, `evidence_status check in (located, unlocated, not_applicable)`. Unique `(extraction_run_id, field_name)`; multi-valued data goes to dedicated tables (boq_line).
 
 ### field_evidence — W1
 Where a value came from. FKs `extracted_field_id null`, `boq_line_id null` (CHECK exactly one), `document_page_id`. Columns: `bbox numeric[4]`, `text_span`, `char_start`, `char_end`, `source check in (text_layer, ocr, vlm)`. Indexes on both nullable FKs.
 
 ### field_review — W1
-Append-only human decisions. FK `extracted_field_id`. Columns: `action check in (approve, correct, reject)`, `corrected_value`, `reason_code`, `comment`, `reviewer` (free text until auth), `created_at`. Application never updates rows (trigger added later). Current value = latest review, else normalized prediction (view `v_field_current`).
+Append-only human decisions. Identity is **`(document_id, field_name)`** with a monotonically increasing `seq` (unique together), so reviews survive reprocessing; `extracted_field_id` records which run's prediction the reviewer looked at. Columns: `action check in (approve, correct, reject)`, `corrected_value`, `resulting_value` (effective value after the review: prediction for approve, corrected for correct, NULL for reject), `reason_code check in (ocr_error, wrong_value, wrong_field, formatting, other)`, `comment`, `reviewer` (free text until auth), `created_at`. The application never updates rows. Current value = the review with the highest `seq`, else the normalized prediction; a new prediction that differs from a reviewed value is surfaced as `candidate_value`.
 
 ### boq_line — W2/W3
-Structured BoQ row. FK `extraction_run_id`. Columns: `row_index`, `item_code`, `description`, `unit_raw`, `unit_normalized`, `quantity numeric(20,6)`, `unit_price numeric(20,6)`, `line_total numeric(20,4)`, `section`, `method`. Unique `(extraction_run_id, row_index)`. Trigram index on `description` later.
+Structured BoQ row. FKs `extraction_run_id`, `document_page_id`. Columns: `row_index`, `row_kind`, `item_code`, `description`, `unit_raw`, `unit_normalized`, `quantity`, `unit_price`, `line_total` (numeric), the verbatim `quantity_raw`, `unit_price_raw`, `line_total_raw`, `section`, `method`, `table_mode`, `parse_flags`, `row_bbox`, `cells jsonb` (column → text + bbox). Unique `(extraction_run_id, row_index)`.
+
+### validation_run — W2
+One deterministic validation of a project (`POST /projects/{id}/validate`). FK `project_id`. Columns: `status check in (running, completed, failed)`, `rules_version`, `config jsonb`, `inputs_hash`, `counts jsonb`, `error`, `created_at`, `finished_at`. Index `(project_id, created_at DESC)`. Runs are serialized per project by an advisory lock.
 
 ### validation_finding — W2
-Deterministic or model-produced issue. FKs `project_id`, `document_id null`, `extraction_run_id null`. Columns: `category check in (missing, arithmetic_mismatch, unsupported_value, document_inconsistency, requires_review, rule_error)`, `severity check in (info, warning, error)`, `rule_id`, `provenance check in (rule, model)`, `explanation`, `expected numeric`, `actual numeric`, `details jsonb` (rule-specific operands), `review_status check in (open, accepted, dismissed)`. Link table `validation_finding_field(finding_id, extracted_field_id)` composite PK. Index `(project_id, review_status)`.
+Deterministic (or model-labelled) issue belonging to one run. FKs `validation_run_id`, `project_id`, `document_id null`. Columns: `category check in (missing, arithmetic_mismatch, unsupported_value, document_inconsistency, requires_review, rule_error)`, `severity check in (info, warning, error)`, `rule_id`, `subject_key` (stable identity across runs; unique with the run), `provenance check in (rule, model)`, `explanation`, `expected`, `actual`, `details jsonb`, `affected_fields`, `affected_lines`, `evidence jsonb`, `fingerprint` (hash of the operands; identical fingerprint carries the previous status over), `status check in (open, confirmed, dismissed, resolved_by_correction)`, `version int` (optimistic concurrency for PATCH), `previous_finding_id`, timestamps. Link tables `validation_finding_field(finding_id, extracted_field_id)` and `validation_finding_boq_line(finding_id, boq_line_id)`. Indexes `(project_id, created_at)`, `(validation_run_id, status)`, `(validation_run_id, created_at DESC, id DESC)` (0009).
 
-Later: `document_chunk` (W3; id = Qdrant point id, page, bbox, text_sha256, index_version), `conversation` and `tool_execution` (W4; name, args jsonb, result jsonb, status, latency_ms), LangGraph checkpoint tables (W4; owned by `langgraph-checkpoint-postgres`, separate schema `lg`).
+### finding_event — W2
+Append-only history of a finding: `finding_id`, `seq` (unique together), `event_type check in (created, status_changed, carried_over, auto_resolved, comment)`, `from_status`, `to_status`, `actor`, `comment`, `created_at`. Nothing in the findings tables is ever deleted.
+
+### Not tables (yet)
+There is no `document_chunk`, `conversation` or `tool_execution` table: chunks live only in Qdrant (`project_docs`, point payload carries `project_id`, `doc_id`, `page_no`, `language`, `index_version`, `extraction_run_id`), and the assistant's tool trace is an optional JSONL file plus `llm_call_ledger` rows. LangGraph checkpoints are owned by `langgraph-checkpoint-postgres` in the separate schema `langgraph_checkpoints` (created on first use, not by Alembic).
 
 ## Research tables — W2
 
@@ -116,31 +144,22 @@ One reference unit per (sample, [variant], field, line). FKs `sample_id`, `sampl
 A config row is never edited once any run references it; changes create a new row with `derived_from_id`. Columns: `name`, `path check in (A, B)`, `derived_from_id null → experiment_config`, `status check in (draft, frozen, superseded)`, `provider`, `model_id` (exact snapshot), `model_version` / `model_digest` (Ollama digest, quantisation), `is_hosted bool`, `hosted_opt_in bool not null default false`, `params jsonb` (temperature, top_p, max_tokens, num_ctx, output_mode, think, retry policy), `prompt_version`, `prompt_template_text jsonb not null` (exact template text per doc_type), `prompt_sha256`, `output_schema jsonb`, `schema_sha256`, `glossary_id`, `normalization_sha256`, `scoring_sha256`, `analysis_plan_sha256`, `call_order_seed bigint`, `model_seed bigint`, `bootstrap_seed bigint`, `bootstrap_resamples int default 2000`, `repetitions int default 3`, `budget_cap_usd numeric(10,4)`, `software_versions jsonb`, `freeze_manifest jsonb`, `freeze_sha256 char(64)`, `frozen_at`, `frozen_by`. Unique `(name, prompt_version, model_id)`.
 
 ### experiment_run (R4)
-FKs `config_id`, `dataset_id`. Columns: `kind check in (pilot, final)`, `status check in (planned, in_progress, completed, incomplete, failed, cancelled)`, `failure_reason`, `planned_calls`, `terminal_calls`, `model_failed_calls`, `infra_failed_calls`, `cost_usd numeric(10,4)`, `started_at`, `finished_at`. Constraints (trigger + service): `kind = pilot` requires dataset kind pilot; `kind = final` requires dataset kind final, config `status = frozen`, and a completed pilot run on a config in its `derived_from` chain. **Partial unique index `(config_id) where kind = 'final' and status <> 'cancelled'`** — one analysed final run per frozen config. Two experiments (E1 hosted, E2 local) = two configs, two final runs (R27). Index `status`.
+FKs `config_id`, `dataset_id`. Columns: `kind check in (pilot, final)`, `status check in (planned, in_progress, paused, completed, incomplete, failed, cancelled)`, `failure_reason`, `planned_calls`, `terminal_calls`, `model_failed_calls`, `infra_failed_calls`, `cost_usd numeric(10,4)`, `started_at`, `finished_at`. Constraints (trigger + service): `kind = pilot` requires dataset kind pilot; `kind = final` requires dataset kind final, config `status = frozen`, and a completed pilot run on a config in its `derived_from` chain. **Partial unique index `(config_id) where kind = 'final' and status <> 'cancelled'`** — one analysed final run per frozen config. Two experiments (E1 hosted, E2 local) = two configs, two final runs (R27). Index `status`.
 
 ### model_call — one planned research call
-Rows pre-created at schedule time so counts are exact. FKs `experiment_run_id`, `sample_variant_id`, `terminal_attempt_id null → llm_call_ledger`. Columns: `repetition_index smallint`, `order_position int`, `model_seed_used bigint`, `rendered_prompt_text text` (R29: exact payload text sent), `rendered_prompt_sha256`, `status check in (pending, started, terminal)`, `attempts smallint default 0` (R30), `outcome check in (ok, invalid_json, schema_error, infra_failure) null`, `failure_kind check in (none, model, infra) null` (R30), `finish_reason`, `raw_text` (terminal attempt output, immutable), `parsed_output jsonb`. **Unique `(experiment_run_id, sample_variant_id, repetition_index)`**; unique `(experiment_run_id, order_position)`. Model failures are never retried; infra failures retried per frozen policy, each attempt a ledger row.
+Rows pre-created at schedule time so counts are exact. FKs `experiment_run_id`, `sample_variant_id`, `terminal_attempt_id null → llm_call_ledger`. Columns: `repetition_index smallint`, `order_position int`, `model_seed_used bigint`, `rendered_prompt_text text` (R29: exact payload text sent), `rendered_prompt_sha256`, `status check in (pending, started, terminal)`, `claim_token` (fencing token of the worker that owns the call, 0005), `attempts smallint default 0` (R30), `outcome check in (ok, invalid_json, schema_error, infra_failure) null`, `failure_kind check in (none, model, infra) null` (R30), `finish_reason`, `raw_text` (terminal attempt output, immutable), `parsed_output jsonb`. **Unique `(experiment_run_id, sample_variant_id, repetition_index)`**; unique `(experiment_run_id, order_position)`. Model failures are never retried; infra failures retried per frozen policy, each attempt a ledger row.
 
 ### llm_call_ledger — append-only, ALL model calls (R5, R30)
-One row per provider attempt for every purpose, hosted or local. Columns: `purpose check in (extraction, research, assistant, review, other)`, `model_call_id null`, `extraction_run_id null`, `conversation_id null`, `provider`, `model_id`, `is_hosted bool`, `attempt_no smallint`, `request_payload_sha256`, `status check in (started, succeeded, failed)`, `error_class check in (timeout, rate_limit, provider_5xx, network, auth, budget_refused, other) null`, `raw_response jsonb` (provider payload, immutable), `input_tokens`, `output_tokens`, `cost_usd numeric(10,6)`, `cost_basis check in (provider_reported, estimated)`, `price_in_per_mtok`, `price_out_per_mtok` (snapshot used for the estimate), `reserved_cost_usd` (max-cost reservation while `started`), `provider_request_id`, `latency_ms`, `started_at`, `finished_at`. BudgetGuard: spent = Σ `cost_usd` over hosted rows + Σ `reserved_cost_usd` over hosted rows still `started` (orphans count, BP-09 A4); refuses a call if spent + max cost of the call > cap (env `HOSTED_BUDGET_USD`, default 3). Index `(is_hosted, started_at)`, `model_call_id`.
+One row per provider attempt for every purpose, hosted or local; UPDATE/DELETE/TRUNCATE are rejected by triggers. Columns: `purpose check in (extraction, research, chat, embedding, other)`, `model_call_id null`, `experiment_run_id null`, `project_id null`, `provider`, `model_id`, `is_hosted bool`, `attempt_no smallint`, `outcome check in (ok, model_failure, infra_failure, budget_refused)`, `failure_kind check in (model, infra) null`, `error`, `input_tokens`, `output_tokens`, `cost_usd numeric(10,6)`, `latency_ms`, `config jsonb`, `created_at`. BudgetGuard: spent = Σ `cost_usd` over hosted rows + open reservations; refuses a call if spent + the call's cost upper bound would exceed the cap (`QURYLYS_HOSTED_LLM_BUDGET_USD`, default 3). Indexes `(is_hosted, created_at)`, `model_call_id`, `(experiment_run_id, attempt_no, created_at)` (0009).
 
-### boq_line_match
-Recomputable per scoring version. FKs `model_call_id`. Columns: `scoring_version`, `pred_index int null`, `line_key text null`, `match_method check in (item_code, order, unmatched_gold, spurious)`. Spurious predicted lines have `line_key` null and are counted here, not in `field_score`.
+### llm_budget_reservation
+Cross-process hosted-budget reservation (API and every worker), written by BudgetGuard under a transaction-scoped advisory lock: `purpose`, `provider`, `model_id`, `estimate_usd >= 0` (token budget upper bound, see SYSTEM_ARCHITECTURE section 5), `created_at`, `expires_at`, `released_at`. Open = `released_at IS NULL AND expires_at > now()`; expired rows are ignored (a crashed process cannot lock the budget forever). Partial index on `expires_at` for open rows.
 
 ### field_score
-Recomputable from model_call + gold_annotation. FKs `model_call_id`, `gold_annotation_id`. Columns: `field_name`, `line_key text not null default ''` (R3), `match_method` (copied from boq_line_match; `n/a` for contracts), `predicted_raw`, `predicted_normalized`, `expected_normalized`, `grounded bool null`, `is_correct bool`, `error_category check in (none, missing, incorrect, wrong_field, hallucinated, invalid_json, infra_failure)`, `scoring_version`, `scoring_sha256`. Unique `(model_call_id, field_name, line_key, scoring_version)`. Category rules: RESEARCH_DESIGN §10.
+Recomputable from model_call + gold_annotation. FKs `model_call_id`, `gold_annotation_id`. Columns: `field_name`, `line_key text not null default ''` (R3), `match_method` (`item_code`, `order`, `unmatched_gold`, `spurious` for BoQ lines; `n/a` for contracts), `predicted_raw`, `predicted_normalized`, `expected_normalized`, `grounded bool null`, `is_correct bool`, `error_category check in (none, missing, incorrect, wrong_field, hallucinated, invalid_json, infra_failure)`, `scoring_version`, `scoring_sha256`. Unique `(model_call_id, field_name, line_key, scoring_version)`. Category rules: RESEARCH_DESIGN §10.
 
 ### analysis_run
 One execution of the frozen analysis plan. FK `experiment_run_id`. Columns: `analysis_plan_sha256`, `scoring_version`, `bootstrap_seed`, `bootstrap_resamples`, `code_commit`, `variant check in (ALL, EXCL_INFRA)`, `export_manifest jsonb` (file → sha256, row count), `created_at`. Re-running with identical inputs must reproduce identical export hashes.
-
-## Week plan
-
-| Week | Tables |
-|---|---|
-| W1 | project, document, document_page, processing_job, job_attempt, extraction_run, extracted_field, field_evidence, field_review |
-| W2 | validation_finding (+link), all research tables, boq_line if time |
-| W3 | boq_line, document_chunk |
-| W4 | conversation, tool_execution, LangGraph checkpoints |
 
 ## Retention
 

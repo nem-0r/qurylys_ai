@@ -21,8 +21,8 @@ flowchart LR
   WEB["web (Next.js 16)"] -->|REST /api/v1| API["api (FastAPI)"]
   API --> PG[("PostgreSQL 17")]
   API --> FS[("storage: local FS")]
-  API -->|enqueue| RD[("Redis: Celery broker")]
-  RD --> WK["worker (Celery, solo pool)"]
+  API -->|enqueue| RD[("Redis: Celery broker, heartbeats")]
+  RD --> WK["workers (Celery solo pools):<br/>control / pipeline / index+research queues"]
   WK --> DP["document_processing: PyMuPDF + Tesseract OCR"]
   DP --> EX["extraction: RU/KZ rules, LLM fallback for missed fields"]
   WK --> PG
@@ -49,24 +49,27 @@ Status is taken from the git history and the code, not from plans.
 | Capability | Status | Notes |
 |---|---|---|
 | Projects, PDF upload (type/size/corrupt/duplicate checks, idempotency), immutable originals | Done | 25 MiB default limit |
-| Async processing: 8-status job state machine, retries, zombie fencing, cancel | Done | max 3 attempts; sweeper (60 s) and idempotency purge run from Celery beat |
+| Async processing: 8-status job state machine, retries, zombie fencing, cancel | Done | max 3 attempts; sweepers, reconciler and idempotency purge run from Celery beat on a dedicated `control` queue, so OCR/LLM work cannot delay recovery |
+| Project-document indexing (`project_docs` collection in Qdrant, `document.index_status`, re-index sweeper) | Done | E5 embeddings on the `index` queue; assistant `search_documents` reads it |
 | PyMuPDF text + rotation-aware bbox, RU/KZ rule extraction of 7 contract fields | Done | synthetic fixtures only |
 | BoQ table extraction in the job pipeline, Decimal validation, contract vs BoQ findings | Done | synthetic fixtures only |
 | Document Analyzer UI: PDF with evidence overlay, review (approve / correct / reject), append-only history | Done | real API and mock mode |
 | Review workflow: LangGraph human-in-the-loop, displayed-sequence checks on corrections | Done | |
 | Validation findings UI and review-session UI | Done | |
 | OCR for scanned pages (Tesseract kaz+rus+eng, deskew) | Done | measured on synthetic scans only |
-| LLM extraction fallback for fields rules/OCR left `not_found` | Pending real model | rules always win; mock-model tests only; real Ollama test not run |
+| LLM extraction fallback for fields rules/OCR left `not_found` | Done; smoke-tested only | rules always win; local Qwen3-4B on synthetic data: 19 of 27 asked fields correct, strict validators reject malformed output ([`docs/REAL_MODEL_EVAL.md`](docs/REAL_MODEL_EVAL.md)); not thesis results |
 | LLM layer: provider interface, mock, Ollama / hosted via OpenAI-compatible adapter, budget guard, call ledger | Done | hosted calls need an explicit per-project and global opt-in |
 | Norms RAG: clause-aware chunking, multilingual-e5-small, Qdrant with project boundary, hybrid dense + BM25 (RRF) | Done | 5 public documents, 4632 chunks; small eval sets |
-| Document Assistant (LangChain tool loop, 7 read-only tools, citations, tool trace) | Pending real model | scripted/mock-model tests and a tool-calling eval harness; quality with a real LLM not measured |
+| Document Assistant (LangChain tool loop, 7 read-only tools, citations, tool trace) | Done; weak with the small local model | tool-selection accuracy 0.46 (6/13) on 17 synthetic cases with Qwen3-4B, mostly under-calling; grounding check caught the ungrounded answers ([`docs/REAL_MODEL_EVAL.md`](docs/REAL_MODEL_EVAL.md)) |
 | Research Path A: dataset import/validation, config freeze, randomized idempotent runner, scoring, paired bootstrap, Holm, CSV export, CLI + API | Done (code) | no frozen final run yet; no real gold labels yet |
 | Research pilot run (synthetic fixture, mock model) | Done (code) | pilot results are labelled non-confirmatory |
 | Research Lab UI (persisted runs, call inspector, stored analysis) | Done | |
-| Database migrations 0001 to 0006 (research immutability, budget reservations, job methods) | Done | up/down/up and `alembic check` run for 0005 and 0006 |
+| Database migrations 0001 to 0009 (research immutability, budget reservations, job methods, index state, query indexes) | Done | CI runs up / down / up and `alembic check` |
+| Observability: JSON logs with request/job ids, `/metrics` (Prometheus), worker/beat heartbeats in `/health/ready` | Done | no bundled Prometheus/Grafana yet; see [`docs/OPERATIONS.md`](docs/OPERATIONS.md) |
+| Architecture import check (`make arch-check`, CI) | Done | 8 documented exceptions and 1 allowed cycle listed in `backend/scripts/check_imports.py` |
 | Security hardening (auth token, hosted-call policy, resource limits, quotas) | Done | open items listed in [`docs/SECURITY_HARDENING.md`](docs/SECURITY_HARDENING.md) |
 | Performance work (reusable inspection workers, layout-free table detection) | Done | see Measured results |
-| CI | Written | `.github/workflows/ci.yml`; GitHub run status not recorded here |
+| CI | Written | `.github/workflows/ci.yml` (lint, types, arch check, unit + integration tests, migrations, web, image builds); GitHub run status not recorded here |
 | VLM extraction (Qwen3-VL) | Planned / awaiting owner | model choice and approval pending |
 | PaddleOCR comparison | Planned / awaiting owner | heavy dependency, needs owner approval |
 | Real-dataset experiment (real documents, two independent annotators) | Planned / awaiting owner | |
@@ -127,12 +130,13 @@ make up              # Postgres + Redis
 cd backend && uv sync && cd ..
 make migrate
 make api             # terminal 1: http://localhost:8001/docs
-make worker          # terminal 2: Celery worker (solo pool)
+make worker          # terminal 2: Celery worker + beat for all queues (solo pool)
+                     # or two terminals: make worker-control / make worker-heavy
 make web             # terminal 3: http://localhost:3000
 ```
 
 Other targets: `make up-rag` (adds Qdrant), `make test`, `make test-integration`, `make lint`,
-`make typecheck`, `make synthetic`, `make index-norms`, `make research-help`. `make help` lists all.
+`make typecheck`, `make arch-check`, `make synthetic`, `make index-norms`, `make research-help`. `make help` lists all.
 For a UI demo without a backend, set `NEXT_PUBLIC_USE_MOCKS=true` in `web/.env.local`.
 
 ## Research pipeline
@@ -173,8 +177,9 @@ This is a **local, single-user MVP**. Do not expose it to a network or the publi
 ## Limitations
 
 - All measurements use synthetic documents; real-world scans and layouts will be worse.
-- **Results with real LLMs are not yet measured:** extraction fallback quality, assistant quality, and
-  the research pilot. No accuracy claim about LLMs is made.
+- **Real-LLM results are smoke tests only:** one local 4B model on a few synthetic documents
+  ([`docs/REAL_MODEL_EVAL.md`](docs/REAL_MODEL_EVAL.md)); the research pilot has not been run on a real
+  model for results. No accuracy claim about LLMs is made.
 - Gold labels by two independent annotators do not exist yet.
 - Retrieval evaluation has 18 + 10 queries labelled by a single person; hybrid gains are not significant.
 - Norms corpus licensing needs an owner decision before any public release.

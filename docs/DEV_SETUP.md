@@ -39,7 +39,8 @@ cd backend
 uv sync                      # creates .venv; pulls torch + sentence-transformers (large)
 make migrate                 # alembic upgrade head
 make api                     # http://localhost:8001/docs, /health, /health/ready
-make worker                  # second terminal: Celery worker
+make worker                  # second terminal: Celery worker + beat on all queues
+# or split so OCR/LLM work cannot delay the sweepers: make worker-control / make worker-heavy
 ```
 
 `uv sync` installs the full dependency set including PyTorch (about 580 MB in `.venv`). The
@@ -50,7 +51,7 @@ embeds text (`make index-norms`, or the assistant calling the norms/document sea
 
 `jobs/celery_app.py` sets `worker_pool="solo"`. The default prefork pool does not initialise its
 children correctly on macOS (task tracing fails with "expected 3, got 0"), and one process also fits
-the 8 GB budget. Scale by starting more worker processes, not prefork children.
+the 8 GB budget. Scale by starting more worker processes, not prefork children. Queues: `control` (sweepers, reconcilers, heartbeat), `pipeline` (OCR), `index` (E5), `research` (LLM batches); `make worker` consumes all of them.
 
 ## 4. OCR language data
 
