@@ -14,6 +14,13 @@ you can find. Read CLAUDE.md, README.md, docs/DECISIONS.md, .orchestrator/BOARD.
 3. Never commit, never push, never run destructive git commands. Never fabricate metrics/results.
    Never send real documents to external services. Do not download models.
 
+## TOP PRIORITY — fix live QA bugs (.orchestrator/QA_REPORT.md, read it fully: steps, expected/actual, screenshots in var/qa/)
+Order: majors F-01 (persist selected project across reload), F-03/F-05 (no horizontal scroll at 390px; long unbroken names wrap/ellipsize in tables), F-15 (map assistant warning codes to RU/KZ text; show `verified` and answer elapsed time),
+then minors F-04, F-06 (map backend problem `code`/`type` to RU/KZ messages everywhere), F-07, F-09 (add "Повторная обработка с LLM" control sending methods ["rule","llm"]), F-10, F-11, F-12 (KZ dates dd.mm.yyyy), F-13, F-14 (decimal display + progress during ~40 s review start), F-16, F-18, F-08,
+then cosmetics F-02 (favicon + per-page titles), F-17, F-19, F-20.
+Verify each fix in the real app (port 3100 build) and with tests; after the batch, run the Playwright e2e (`npm run e2e`) if browsers are installed.
+RESOURCE RULE: the owner's laptop is slow — never leave dev/preview servers running after you finish (kill any `next start`/`next dev` you started, except the orchestrator's on port 3100), and do not run Ollama-dependent tests in loops.
+
 ## PRODUCTION-READINESS PRIORITY (supersedes design items; from reviews .orchestrator/CODEX_REVIEW_system.md #1 and the AI/frontend review)
 1. B1/#1 API token must NOT be in the browser bundle: add a Next.js server-side BFF (route handlers under web/src/app/api/[...path]/route.ts or middleware proxy) that attaches `Authorization: Bearer` from a server-only env var (QURYLYS_API_TOKEN), streams request/response bodies (uploads, PDF file with Range headers), preserves status/headers (Location, ETag, X-Request-ID, Accept-Ranges), and remove NEXT_PUBLIC_API_TOKEN everywhere. Browser calls same-origin /api/*. Tests for the proxy.
 2. B2 Playwright e2e (dev dependency, pinned): one happy path against the real local stack (backend 8001, mock or real LLM): create project → upload synthetic contract PDF → wait job → analyzer shows field + bbox overlay → approve field → validation page → assistant question renders tool trace. Plus axe accessibility checks on 5 main pages. Script `npm run e2e`; document how to run. (Browser control in your sandbox may be denied — then make it runnable and verify by HTTP+jsdom, and say so.)
