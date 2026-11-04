@@ -30,6 +30,12 @@ products like armeta.ai (general design language only — never copy their asset
 - Verify visually: screenshot key screens in light/dark (Playwright or Chrome if available; if browser
   control is denied, render components with jsdom snapshots + contrast script) and attach evidence paths.
 
+### Orchestrator review notes on the status design (fix next)
+- Status summary legends list every status even at 0 — show only non-zero statuses by default
+  (others behind "показать все"), keep the segmented bar.
+- Raw backend enum values leak into the UI (e.g. language column shows `unknown`; check doc_type,
+  methods, outcomes, categories) — map every enum to RU/KZ labels with a safe fallback label.
+
 ## Each iteration
 1. Pick the single highest-value unfinished item in your lane (check BOARD.md, README feature table,
    previous reports in .orchestrator/codex_reports/, and actually run the app/tests to find bugs).
