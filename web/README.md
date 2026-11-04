@@ -526,3 +526,33 @@ page reads, and checks stable older-page cursors, exact decimal strings and immu
 predictions. Evidence: `.smoke/field-history-api-smoke.json`. No inline runner, explicit
 model request, external service or backend source edit is used. It checks HTTP and
 worker output, not browser interactions.
+
+## Project creation lifecycle
+
+One submit owns one project POST. A synchronous guard ignores repeated submit
+or cancel events before React renders the pending state. Inputs, dismiss controls,
+Escape and outside dismissal stay locked through the request and list refresh;
+the form exposes its busy state. RU/KK switches preserve the pending or failed draft.
+Failures keep the draft for an explicit retry; closing and deliberately reopening
+starts a fresh form. Project creation never retries automatically.
+
+A successful response immediately populates the project detail and list caches.
+The form then refreshes the list, retains the created project if an older response
+omits it, and preserves a fresher server row when present. A list-refresh failure
+cannot turn the confirmed POST into a retryable creation error. Completion after
+navigation still updates caches but cannot switch the active workspace or close
+a different dialog.
+
+`npm test -- src/components/project-dialog.test.ts` mounts React and the real Radix
+dialog in jsdom; it verifies repeated events, dismissal, delayed requests/refresh,
+errors, navigation, input validation and both locales with a stubbed API. Native
+browser focus, layout and keyboard behavior require separate browser verification.
+
+```sh
+NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:projects
+```
+
+This creates one synthetic bilingual project, reads it back through detail/list
+endpoints, checks its empty documents and verifies real 422 validation at name and
+description limits. No documents, workers, models or external services are used.
+Evidence: `.smoke/projects-api-smoke.json`. This is an HTTP transport check.

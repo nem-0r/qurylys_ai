@@ -8,16 +8,22 @@ export function DialogContent({
   title,
   description,
   children,
+  dismissible = true,
 }: {
   title: string;
   description?: string;
   children: React.ReactNode;
+  dismissible?: boolean;
 }) {
   const { t } = useI18n();
   return (
     <Primitive.Portal>
       <Primitive.Overlay className="dialog-overlay" />
-      <Primitive.Content className="dialog-content">
+      <Primitive.Content
+        className="dialog-content"
+        onEscapeKeyDown={(event) => { if (!dismissible) event.preventDefault(); }}
+        onInteractOutside={(event) => { if (!dismissible) event.preventDefault(); }}
+      >
         <Primitive.Title className="dialog-title">{title}</Primitive.Title>
         {description && (
           <Primitive.Description className="muted">
@@ -27,6 +33,7 @@ export function DialogContent({
         <Primitive.Close
           className="dialog-close button button-ghost"
           aria-label={t.common.close}
+          disabled={!dismissible}
         >
           <X size={18} />
         </Primitive.Close>

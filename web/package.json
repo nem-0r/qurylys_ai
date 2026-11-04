@@ -15,6 +15,7 @@
     "smoke:chat": "vitest run --config vitest.chat-smoke.config.mts",
     "smoke:validation": "vitest run --config vitest.validation-smoke.config.mts",
     "smoke:auth": "vitest run --config vitest.auth-smoke.config.mts",
+    "smoke:projects": "vitest run --config vitest.projects-smoke.config.mts",
     "smoke:field-history": "vitest run --config vitest.field-history-smoke.config.mts",
     "smoke:field-reviews": "vitest run --config vitest.field-reviews-smoke.config.mts",
     "smoke:boq": "vitest run --config vitest.boq-smoke.config.mts",
