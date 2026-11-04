@@ -10,8 +10,9 @@ terminology affect LLM extraction accuracy.
 > not decide legality, authenticity of seals or signatures, or permitting outcomes. A human stays
 > responsible for every conclusion.
 
-**Status: local single-user MVP under active development.** Only synthetic data is committed.
-No real or private documents are in this repository.
+**Status: local single-user MVP.** All planned code features are built and tested with synthetic
+data and mock models. Quality with real LLMs has not been measured yet. Only synthetic data is
+committed; no real or private documents are in this repository.
 
 ## Architecture
 
@@ -23,12 +24,13 @@ flowchart LR
   API -->|enqueue| RD[("Redis: Celery broker")]
   RD --> WK["worker (Celery, solo pool)"]
   WK --> DP["document_processing: PyMuPDF + Tesseract OCR"]
-  DP --> EX["extraction: RU/KZ rules"]
+  DP --> EX["extraction: RU/KZ rules, LLM fallback for missed fields"]
   WK --> PG
   WK --> FS
   API --> AG["agents: LangChain tools"]
-  AG --> RT["retrieval: E5 embeddings + Qdrant"]
+  AG --> RT["retrieval: E5 embeddings + Qdrant (dense + BM25)"]
   AG --> INF["inference: MockLlm / OpenAI-compatible (Ollama, hosted) + BudgetGuard"]
+  EX --> INF
   RES["research: datasets, freeze, runner"] --> INF
   RES --> EV["evaluation: scoring, bootstrap, Holm"]
   CLI["qurylys-research CLI"] --> RES
@@ -47,57 +49,73 @@ Status is taken from the git history and the code, not from plans.
 | Capability | Status | Notes |
 |---|---|---|
 | Projects, PDF upload (type/size/corrupt/duplicate checks, idempotency), immutable originals | Done | 25 MiB default limit |
-| Async processing with 8-status job state machine, retries, zombie fencing, cancel | Done | job-level retry, max 3 attempts; the stuck-job sweeper exists but is not scheduled by default |
+| Async processing: 8-status job state machine, retries, zombie fencing, cancel | Done | max 3 attempts; sweeper (60 s) and idempotency purge run from Celery beat |
 | PyMuPDF text + rotation-aware bbox, RU/KZ rule extraction of 7 contract fields | Done | synthetic fixtures only |
+| BoQ table extraction in the job pipeline, Decimal validation, contract vs BoQ findings | Done | synthetic fixtures only |
 | Document Analyzer UI: PDF with evidence overlay, review (approve / correct / reject), append-only history | Done | real API and mock mode |
+| Review workflow: LangGraph human-in-the-loop, displayed-sequence checks on corrections | Done | |
+| Validation findings UI and review-session UI | Done | |
 | OCR for scanned pages (Tesseract kaz+rus+eng, deskew) | Done | measured on synthetic scans only |
-| LLM layer: provider interface, mock, Ollama / hosted via OpenAI-compatible adapter, budget guard, call ledger | Done | hosted calls are opt-in; not yet used by the document pipeline |
-| Research Path A: dataset import/validation, config freeze, randomized idempotent runner, scoring, paired bootstrap, Holm, CSV export, CLI + partial API | Done (code) | no frozen final run yet; no real gold labels yet |
-| Research Lab UI | In progress | |
-| Norms RAG: clause-aware chunking, multilingual-e5-small, Qdrant with project boundary | Done | 5 public documents, 4632 chunks |
-| Document Assistant (LangChain tool loop, 7 read-only tools, citations, tool trace) | Done (scripted-model tests) | not yet evaluated on a real LLM |
-| BoQ table extraction (grid / borderless / split-row fixtures) | In progress | helpers and synthetic fixtures; not in the job pipeline yet |
-| Decimal BoQ validation, contract vs BoQ comparison, findings | Planned | `validation` package is empty |
-| LangGraph human-in-the-loop review | Planned | dependency installed, no graph code |
-| VLM extraction, Path B experiment, package completeness, seal presence, auth | Planned / later | |
-| CI | Written | `.github/workflows/ci.yml`, not yet run on GitHub |
+| LLM extraction fallback for fields rules/OCR left `not_found` | Pending real model | rules always win; mock-model tests only; real Ollama test not run |
+| LLM layer: provider interface, mock, Ollama / hosted via OpenAI-compatible adapter, budget guard, call ledger | Done | hosted calls need an explicit per-project and global opt-in |
+| Norms RAG: clause-aware chunking, multilingual-e5-small, Qdrant with project boundary, hybrid dense + BM25 (RRF) | Done | 5 public documents, 4632 chunks; small eval sets |
+| Document Assistant (LangChain tool loop, 7 read-only tools, citations, tool trace) | Pending real model | scripted/mock-model tests and a tool-calling eval harness; quality with a real LLM not measured |
+| Research Path A: dataset import/validation, config freeze, randomized idempotent runner, scoring, paired bootstrap, Holm, CSV export, CLI + API | Done (code) | no frozen final run yet; no real gold labels yet |
+| Research pilot run (synthetic fixture, mock model) | Done (code) | pilot results are labelled non-confirmatory |
+| Research Lab UI (persisted runs, call inspector, stored analysis) | Done | |
+| Database migrations 0001 to 0006 (research immutability, budget reservations, job methods) | Done | up/down/up and `alembic check` run for 0005 and 0006 |
+| Security hardening (auth token, hosted-call policy, resource limits, quotas) | Done | open items listed in [`docs/SECURITY_HARDENING.md`](docs/SECURITY_HARDENING.md) |
+| Performance work (reusable inspection workers, layout-free table detection) | Done | see Measured results |
+| CI | Written | `.github/workflows/ci.yml`; GitHub run status not recorded here |
+| VLM extraction (Qwen3-VL) | Planned / awaiting owner | model choice and approval pending |
+| PaddleOCR comparison | Planned / awaiting owner | heavy dependency, needs owner approval |
+| Real-dataset experiment (real documents, two independent annotators) | Planned / awaiting owner | |
+| Research Path A final run (540 calls per model) and Path B experiment | Planned | needs real LLM runs and real gold labels |
+| Package completeness, seal presence, per-project access control | Planned / later | |
 
-### Screenshots
+## Measured results
 
-TODO: add screenshots of the Document Analyzer (evidence highlight and review history) and the
-Research Lab once they are captured from a running instance. None are included yet.
+Only numbers committed in the repository are quoted. All of them come from small or synthetic data,
+on one 8 GB laptop, and are regression guards, not production accuracy claims. No real-LLM result
+exists yet.
 
-## Measured numbers
+**OCR** (Tesseract 5.5.4, synthetic scans, 3 repetitions, Apple M2; [`docs/OCR_BENCHMARK.md`](docs/OCR_BENCHMARK.md)):
 
-Only numbers committed in the repository are quoted. All of them come from small or synthetic data
-and are regression guards, not production accuracy claims.
+- Character error rate 0.00% to 1.05% on four synthetic scan fixtures. The renders are clean vector
+  text, so this is an upper bound.
+- Deskew: CER on a degraded Kazakh-letter page fell from 15.9% to 0.3% (n = 1 page).
+- Field accuracy on OCR text: 27/28 fields (the miss is a Cyrillic/Latin look-alike in a contract number).
+- Kazakh-specific letters: 342/346 recognised (98.8%); small n per letter.
+- Not measured: real scans, handwriting, stamps, tables.
 
-**OCR (Tesseract 5.5.4, synthetic scans, 3 repetitions, Apple M2)** from
-[`docs/OCR_BENCHMARK.md`](docs/OCR_BENCHMARK.md):
+**Retrieval** (multilingual-e5-small + Qdrant; [`backend/src/qurylys/retrieval/README.md`](backend/src/qurylys/retrieval/README.md)):
+self-built sets, one annotator. Dev n = 18 (13 RU, 5 KK); held-out n = 10 (5 RU, 5 KK), written before
+any hybrid run. One query moves MRR@5 by 5.6 points on dev and 10 points on held-out. Differences are
+not statistically significant.
 
-- Character error rate 0.00% to 1.05% on four synthetic scan fixtures (RU, KZ, mixed, degraded KZ). The
-  renders are clean vector text rasterised by the same toolchain, so this is an upper bound.
-- Deskew mattered: CER on a degraded Kazakh page dropped from 15.9% to 0.3% (n = 1 page).
-- Field accuracy on OCR text: 27/28 (the miss is a Cyrillic/Latin look-alike in a contract number).
-- Kazakh-specific letters: 342/346 correctly recognised (98.8%), small n per letter.
-- No real scans, handwriting, stamps or tables were measured.
+| Set | Mode | Hit@5 | MRR@5 |
+|---|---|---|---|
+| Dev (n = 18) | dense | 0.778 | 0.678 |
+| Dev (n = 18) | hybrid (default) | 0.833 | 0.713 |
+| Held-out (n = 10) | dense | 0.900 | 0.850 |
+| Held-out (n = 10) | hybrid (default) | 1.000 | 0.925 |
 
-**Retrieval (multilingual-e5-small + Qdrant)** from
-[`backend/src/qurylys/retrieval/README.md`](backend/src/qurylys/retrieval/README.md): n = 18 queries
-(13 RU, 5 KK), relevance labelled by one person, no tuning. NOT a benchmark; each query moves a
-metric by 5.6 points.
+- Kazakh retrieval is weaker than Russian in every mode (dev KK Hit@5 0.600 dense, RU 0.846).
+- Indexing 4632 chunks: 37.8 s on MPS (122 chunks/s), peak RSS about 850 MB.
 
-| Subset | n | Hit@1 | Hit@5 | MRR@5 |
-|---|---|---|---|---|
-| All | 18 | 0.611 | 0.778 | 0.678 |
-| RU | 13 | 0.692 | 0.846 | 0.746 |
-| KK | 5 | 0.400 | 0.600 | 0.500 |
+**Performance** ([`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)): medians on an 8 GB MacBook Air M2 that was
+memory-saturated and swapping, with other apps running. Single-page synthetic PDFs; n = 5 unless noted.
 
-Kazakh retrieval is clearly weaker; hybrid BM25 is the next candidate. Indexing 4632 chunks took
-37.8 s on MPS (122 chunks/s) on an 8 GB MacBook Air M2.
+| Measurement | Before | After |
+|---|---|---|
+| Upload request, `contract_ru` (n = 20) | 282 ms | 7.9 ms |
+| Job end to end, isolation on, `contract_ru` | 879 ms | 613 ms |
+| Job end to end, isolation on, `boq_ru_grid` | 1276 ms | 608 ms |
+| In-process BoQ pipeline, `boq_ru_grid` (RSS) | 144 ms (496 MB) | 22.5 ms (128 MB) |
 
-**Research results:** none yet. The final 540-call run has not been executed, and the pipeline is
-exercised only on synthetic data.
+- Hybrid search: 5.8 ms median vs 1.65 ms dense (Qdrant only). Query embedding on MPS adds 8 to 17 ms.
+- Isolated pipeline still costs about 0.5 s per document (a fresh child process per job); this was not changed.
+- Research runner with a zero-latency mock: about 159 calls/s, database-bound. This says nothing about real models.
 
 ## Quick start
 
@@ -126,34 +144,43 @@ The research question: how do the language of a document (RU, KZ, mixed) and its
   (RU/KZ/MIXED x STANDARD/VARIANT), 15 contracts + 15 BoQ excerpts, 3 repetitions, 540 planned
   calls per model. Scoring is normalized exact match; confidence intervals come from a paired
   document-level bootstrap (2000 resamples) with Holm correction over the primary contrasts.
+- **Pre-registration:** the configuration (prompt, schema, glossary, normalization and scoring
+  hashes, dataset manifest, seeds) is frozen and hashed before a run; frozen configs and gold labels
+  are immutable in the database, and changes require a derived config. Every model attempt is
+  recorded in a ledger with a hard hosted-cost cap. See [`docs/RESEARCH_DESIGN.md`](docs/RESEARCH_DESIGN.md),
+  [`docs/ANALYSIS_PLAN.md`](docs/ANALYSIS_PLAN.md), [`docs/DECISIONS.md`](docs/DECISIONS.md).
 - **Path B** (PDF, OCR/VLM, extraction) is a separate protocol and is never mixed with Path A
   results (ADR-003). It is future work.
-- **Pre-registration:** the configuration (prompt, schema, glossary, normalization and scoring
-  hashes, dataset manifest, seeds) is frozen and hashed before the final run; frozen configs are
-  immutable and changes require a derived config. Raw model outputs are stored immutably, and
-  every model attempt is recorded in a ledger with a hard hosted-cost cap.
-  See [`docs/RESEARCH_DESIGN.md`](docs/RESEARCH_DESIGN.md), [`docs/ANALYSIS_PLAN.md`](docs/ANALYSIS_PLAN.md),
-  [`docs/DECISIONS.md`](docs/DECISIONS.md).
+- **Status:** the pipeline is built and tested on synthetic data with a mock model. The final
+  540-call run has not been executed, and no real gold labels exist.
 - **CLI:** `qurylys-research import-dataset | validate | freeze | run | status | score | analyze | export`.
   `run --dry-run` prints the call plan and a cost estimate without calling any model; hosted runs
   need `--i-confirm-hosted`. Try `make research-help`.
 
 ## Security note
 
-This is a **local, single-user MVP with no authentication**. Do not expose it to a network or the
-public internet. Docker ports bind to 127.0.0.1, hosted LLM calls are off by default and need an
-explicit per-project opt-in, and secrets belong in environment variables only. Prompt-injection
-handling in the assistant (untrusted-data wrapping, read-only tools, server-bound project id) is
-implemented but has not had an independent security review.
+This is a **local, single-user MVP**. Do not expose it to a network or the public internet.
+
+- Authentication is optional: set `QURYLYS_API_TOKEN` to require a bearer token on `/api/*`. One token
+  grants access to every project; there is no per-project access control or multi-user model.
+- Docker ports bind to 127.0.0.1. Hosted LLM calls are off by default and need an explicit per-project
+  opt-in. Secrets belong in environment variables only.
+- Prompt-injection handling in the assistant (untrusted-data wrapping, read-only tools, server-bound
+  project id) is implemented but has not had an independent security review.
+- Open items, such as rate limiting and research-API quotas, are listed in
+  [`docs/SECURITY_HARDENING.md`](docs/SECURITY_HARDENING.md).
 
 ## Limitations
 
 - All measurements use synthetic documents; real-world scans and layouts will be worse.
-- Gold labels by two independent annotators do not exist yet, so no accuracy claim about LLMs is made.
+- **Results with real LLMs are not yet measured:** extraction fallback quality, assistant quality, and
+  the research pilot. No accuracy claim about LLMs is made.
+- Gold labels by two independent annotators do not exist yet.
+- Retrieval evaluation has 18 + 10 queries labelled by a single person; hybrid gains are not significant.
 - Norms corpus licensing needs an owner decision before any public release.
-- Retrieval evaluation has 18 queries labelled by a single person.
 - Confidence values from OCR or models are uncalibrated and are never shown as probabilities.
-- No auth, no multi-user roles, no audit-event table yet.
+- Single shared API token only; no multi-user roles, no per-project access control, no audit-event
+  table, no per-client rate limiting.
 
 ## Technology decisions
 
@@ -164,7 +191,7 @@ implemented but has not had an independent security review.
 | Product vs research | Separate pipelines, Path A and B never mixed | [ADR-003](docs/adr/003-separate-product-and-research-pipelines.md) |
 | LLM runtime | Local Ollama, opt-in hosted, hard budget | [ADR-004](docs/adr/004-ollama-local-with-optional-hosted-providers.md) |
 | Task queue | Celery on Redis, state in PostgreSQL | [ADR-005](docs/adr/005-redis-as-celery-broker.md) |
-| Vector store | Qdrant (Postgres stays the source of truth) | [ADR-006](docs/adr/006-qdrant-vs-pgvector.md) |
+| Vector store | Qdrant (Postgres stays the source of truth); hybrid dense + BM25 | [ADR-006](docs/adr/006-qdrant-vs-pgvector.md) |
 | Agents | LangChain for tools, LangGraph only for the review workflow | [ADR-007](docs/adr/007-langchain-tools-langgraph-review.md) |
 
 More: [`docs/PRD.md`](docs/PRD.md), [`docs/BUSINESS_PROCESSES.md`](docs/BUSINESS_PROCESSES.md),
