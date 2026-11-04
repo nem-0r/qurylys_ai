@@ -17,12 +17,16 @@ from __future__ import annotations
 import json
 import uuid
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, cast
 
-from sqlalchemy import CursorResult, func, select, text, update
-from sqlalchemy.orm import Session
+from sqlalchemy import CursorResult, Engine, func, select, text, update
+from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.orm import Session, joinedload
 
 from qurylys.api.errors import ApiProblem
 from qurylys.db.ids import new_id
@@ -30,10 +34,13 @@ from qurylys.db.models import (
     BoqLine,
     Document,
     ExtractedField,
+    ExtractionRun,
     FieldEvidence,
+    FieldReview,
     FindingBoqLine,
     FindingEvent,
     FindingField,
+    JobAttempt,
     ProcessingJob,
     ValidationFinding,
     ValidationRun,
@@ -83,20 +90,123 @@ def _decimal(v: str | None) -> Decimal | None:
     return d if d.is_finite() else None
 
 
-def _load_contract(session: Session, doc: Document, *, supplementary: bool = False) -> ContractDoc:
-    run_id = current_run_id(session, doc.id)
+# A reprocess that only partly worked leaves the PREVIOUS conclusions unverifiable for these
+# rule groups: a finding that is not reproduced there is "not re-checked", never "corrected".
+_INCOMPLETE_GROUPS = {"boq": ("boq", "compare"), "contract": ("contract", "compare")}
+_TOLERATED_STAGES = {"boq": frozenset[str](), "contract": frozenset({"llm"})}
+
+
+@dataclass
+class _Batch:
+    """Everything the rules need, loaded with a fixed number of queries (no per-row reads)."""
+
+    docs: list[Document]
+    run_of: dict[uuid.UUID, uuid.UUID]
+    fields: dict[uuid.UUID, list[ExtractedField]]  # run id -> fields
+    latest: dict[tuple[uuid.UUID, str], FieldReview]  # (document, field_name) -> newest review
+    evidence: dict[uuid.UUID, list[FieldEvidence]]  # field id -> evidence (page loaded)
+    lines: dict[uuid.UUID, list[BoqLine]]  # run id -> lines (page loaded)
+    incomplete: list[dict[str, Any]]
+    incomplete_groups: set[str]
+
+
+def _load_batch(session: Session, project_id: uuid.UUID) -> _Batch:
+    docs = list(
+        session.scalars(
+            select(Document)
+            .where(Document.project_id == project_id)
+            .order_by(Document.created_at, Document.id)
+        )
+    )
+    ids = [d.id for d in docs]
+    run_of: dict[uuid.UUID, uuid.UUID] = {}
+    if ids:
+        for doc_id, run_id in session.execute(
+            select(ProcessingJob.document_id, ProcessingJob.current_run_id)
+            .where(ProcessingJob.document_id.in_(ids), ProcessingJob.current_run_id.is_not(None))
+            .order_by(
+                ProcessingJob.document_id,
+                ProcessingJob.created_at.desc(),
+                ProcessingJob.id.desc(),
+            )
+            .ext(distinct_on(ProcessingJob.document_id))
+        ):
+            if doc_id is not None and run_id is not None:
+                run_of[doc_id] = run_id
+    boq_docs = {d.id for d in docs if d.doc_type == "boq"}
+    field_docs = [d.id for d in docs if d.doc_type != "boq" and d.id in run_of]
+    fields: dict[uuid.UUID, list[ExtractedField]] = {}
+    latest: dict[tuple[uuid.UUID, str], FieldReview] = {}
+    evidence: dict[uuid.UUID, list[FieldEvidence]] = {}
+    if field_docs:
+        for f in session.scalars(
+            select(ExtractedField).where(
+                ExtractedField.extraction_run_id.in_([run_of[i] for i in field_docs])
+            )
+        ):
+            fields.setdefault(f.extraction_run_id, []).append(f)
+        for r in session.scalars(
+            select(FieldReview)
+            .where(FieldReview.document_id.in_(field_docs))
+            .order_by(FieldReview.document_id, FieldReview.field_name, FieldReview.seq.desc())
+            .ext(distinct_on(FieldReview.document_id, FieldReview.field_name))
+        ):
+            latest[(r.document_id, r.field_name)] = r
+        field_ids = [f.id for fs in fields.values() for f in fs]
+        if field_ids:
+            for e in session.scalars(
+                select(FieldEvidence)
+                .where(FieldEvidence.extracted_field_id.in_(field_ids))
+                .options(joinedload(FieldEvidence.page))
+                .order_by(FieldEvidence.id)
+            ):
+                evidence.setdefault(e.extracted_field_id, []).append(e)
+    lines: dict[uuid.UUID, list[BoqLine]] = {}
+    boq_runs = [run_of[i] for i in boq_docs if i in run_of]
+    if boq_runs:
+        for ln in session.scalars(
+            select(BoqLine)
+            .where(BoqLine.extraction_run_id.in_(boq_runs))
+            .options(joinedload(BoqLine.page))
+            .order_by(BoqLine.extraction_run_id, BoqLine.row_index)
+        ):
+            lines.setdefault(ln.extraction_run_id, []).append(ln)
+
+    incomplete: list[dict[str, Any]] = []
+    groups: set[str] = set()
+    kinds = {d.id: d.doc_type for d in docs if d.doc_type in ("boq", "contract")}
+    by_run = {run: doc for doc, run in run_of.items() if doc in kinds}
+    if by_run:
+        for run_id, errors in session.execute(
+            select(ExtractionRun.id, JobAttempt.error)
+            .join(JobAttempt, JobAttempt.id == ExtractionRun.job_attempt_id)
+            .where(ExtractionRun.id.in_(list(by_run)), ExtractionRun.status == "partial")
+        ):
+            doc_id = by_run[run_id]
+            kind = kinds[doc_id]
+            stages = sorted(set(errors or {}) - _TOLERATED_STAGES[kind])
+            if kind == "boq":
+                stages = [st for st in stages if st == "tables"]
+            if not stages:
+                continue
+            groups.update(_INCOMPLETE_GROUPS[kind])
+            incomplete.append(
+                {"document_id": str(doc_id), "extraction_run_id": str(run_id), "stages": stages}
+            )
+    return _Batch(docs, run_of, fields, latest, evidence, lines, incomplete, groups)
+
+
+def _contract_of(b: _Batch, doc: Document, *, supplementary: bool = False) -> ContractDoc:
+    run_id = b.run_of.get(doc.id)
     if run_id is None:
         return ContractDoc(doc.id, doc.filename_original)
-    fields = list(
-        session.scalars(select(ExtractedField).where(ExtractedField.extraction_run_id == run_id))
-    )
     values: dict[str, str | None] = {}
     ids: dict[str, uuid.UUID] = {}
     evidence: dict[str, list[dict[str, Any]]] = {}
     unlocated: list[tuple[str, str | None]] = []
-    for f in fields:
+    for f in b.fields.get(run_id, []):
         ids[f.field_name] = f.id
-        latest = review_service.latest_review(session, doc.id, f.field_name)
+        latest = b.latest.get((doc.id, f.field_name))
         values[f.field_name] = review_service.effective_value(f, latest)
         # Any human decision on the field (approve / correct / reject) settles the question.
         if f.method == "llm" and f.evidence_status == "unlocated" and latest is None:
@@ -111,11 +221,7 @@ def _load_contract(session: Session, doc: Document, *, supplementary: bool = Fal
                 "page_width": float(e.page.width),
                 "page_height": float(e.page.height),
             }
-            for e in session.scalars(
-                select(FieldEvidence)
-                .where(FieldEvidence.extracted_field_id == f.id)
-                .order_by(FieldEvidence.id)
-            )
+            for e in b.evidence.get(f.id, [])
         ]
     contract_date: date | None = None
     if values.get("contract_date"):
@@ -145,18 +251,13 @@ def _load_contract(session: Session, doc: Document, *, supplementary: bool = Fal
     )
 
 
-def _load_boq(session: Session, doc: Document) -> BoqDoc:
-    run_id = current_run_id(session, doc.id)
+def _boq_of(b: _Batch, doc: Document) -> BoqDoc:
+    run_id = b.run_of.get(doc.id)
     if run_id is None:
         return BoqDoc(doc.id, doc.filename_original, ())
-    rows = list(
-        session.scalars(
-            select(BoqLine).where(BoqLine.extraction_run_id == run_id).order_by(BoqLine.row_index)
-        )
-    )
     dims: dict[int, tuple[float, float]] = {}
     lines: list[LineIn] = []
-    for r in rows:
+    for r in b.lines.get(run_id, []):
         dims[r.page.page_no] = (float(r.page.width), float(r.page.height))
         bb = r.row_bbox
         lines.append(
@@ -184,25 +285,45 @@ def _load_boq(session: Session, doc: Document) -> BoqDoc:
     return BoqDoc(doc.id, doc.filename_original, tuple(lines), dims)
 
 
-def load_inputs(session: Session, project_id: uuid.UUID) -> tuple[list[BoqDoc], list[ContractDoc]]:
-    docs = list(
-        session.scalars(
-            select(Document)
-            .where(Document.project_id == project_id)
-            .order_by(Document.created_at, Document.id)
-        )
-    )
-    boqs = [_load_boq(session, d) for d in docs if d.doc_type == "boq"]
-    contracts = [_load_contract(session, d) for d in docs if d.doc_type == "contract"]
+def _inputs_of(b: _Batch) -> tuple[list[BoqDoc], list[ContractDoc]]:
+    boqs = [_boq_of(b, d) for d in b.docs if d.doc_type == "boq"]
+    contracts = [_contract_of(b, d) for d in b.docs if d.doc_type == "contract"]
     # Documents uploaded without a type ("unknown") may still carry model-extracted fields whose
     # source was not found: those need the review warning too, but nothing else.
-    for d in docs:
+    for d in b.docs:
         if d.doc_type in ("boq", "contract"):
             continue
-        extra = _load_contract(session, d, supplementary=True)
+        extra = _contract_of(b, d, supplementary=True)
         if extra.llm_unlocated:
             contracts.append(extra)
     return boqs, contracts
+
+
+def load_inputs(session: Session, project_id: uuid.UUID) -> tuple[list[BoqDoc], list[ContractDoc]]:
+    return _inputs_of(_load_batch(session, project_id))
+
+
+@contextmanager
+def _snapshot_reader(session: Session) -> Iterator[Session]:
+    """A read-only REPEATABLE READ view of the database for one validation pass.
+
+    Called AFTER the project lock is held, so the snapshot is taken after any validation we
+    waited for has committed. Field reviews and extraction results do not take that lock; with
+    READ COMMITTED a pass could mix values from before and after a concurrent correction. The
+    snapshot is a separate connection: the caller's transaction (and its lock) stays untouched.
+    """
+    bind = session.get_bind()
+    if not isinstance(bind, Engine):  # a caller-managed connection: read through it as-is
+        yield session
+        return
+    with bind.connect().execution_options(isolation_level="REPEATABLE READ") as conn:
+        reader = Session(bind=conn, expire_on_commit=False)
+        try:
+            conn.execute(text("SET TRANSACTION READ ONLY"))
+            yield reader
+        finally:
+            reader.close()
+            conn.rollback()
 
 
 # --------------------------------------------------------------------------- events
@@ -257,8 +378,57 @@ def _group_of(rule_id: str) -> str:
     return _GROUP_OF_RULE.get(rule_id.split(".", 1)[0], "")
 
 
+def _carry_forward(
+    session: Session, run: ValidationRun, old: ValidationFinding
+) -> ValidationFinding:
+    """Re-create an unverifiable finding in the new run with its status, flagged as not
+    re-checked (its input was incomplete), so it neither disappears nor is declared fixed."""
+    f = ValidationFinding(
+        id=new_id(),
+        validation_run_id=run.id,
+        project_id=run.project_id,
+        document_id=old.document_id,
+        category=old.category,
+        severity=old.severity,
+        rule_id=old.rule_id,
+        subject_key=old.subject_key,
+        explanation=old.explanation,
+        expected=old.expected,
+        actual=old.actual,
+        details={**old.details, "not_rechecked": True},
+        affected_fields=list(old.affected_fields),
+        affected_lines=list(old.affected_lines),
+        evidence=list(old.evidence),
+        fingerprint=old.fingerprint,
+        status=old.status,
+        version=1,
+        previous_finding_id=old.id,
+    )
+    session.add(f)
+    session.flush()
+    add_event(session, f.id, 1, "created", None, OPEN, "system", None)
+    if f.status != OPEN:
+        add_event(
+            session, f.id, 2, "carried_over", OPEN, f.status, "system",
+            f"перенесено из предыдущей проверки (finding {old.id})",
+        )  # fmt: skip
+    for lid in session.scalars(
+        select(FindingBoqLine.boq_line_id).where(FindingBoqLine.finding_id == old.id)
+    ):
+        session.add(FindingBoqLine(finding_id=f.id, boq_line_id=lid))
+    for fid in session.scalars(
+        select(FindingField.extracted_field_id).where(FindingField.finding_id == old.id)
+    ):
+        session.add(FindingField(finding_id=f.id, extracted_field_id=fid))
+    return f
+
+
 def _persist(
-    session: Session, run: ValidationRun, prev_run_id: uuid.UUID | None, result: EvalResult
+    session: Session,
+    run: ValidationRun,
+    prev_run_id: uuid.UUID | None,
+    result: EvalResult,
+    unverifiable_groups: frozenset[str] = frozenset(),
 ) -> list[ValidationFinding]:
     prev: dict[str, ValidationFinding] = {}
     if prev_run_id is not None:
@@ -329,6 +499,11 @@ def _persist(
             continue
         if _group_of(old.rule_id) in failed:
             continue  # that group did not run to completion: no conclusion about it
+        if _group_of(old.rule_id) in unverifiable_groups:
+            # the input of that group is incomplete (partial reprocess): "not reproduced" does
+            # not mean "corrected" - keep the finding, flagged as not re-checked
+            created.append(_carry_forward(session, run, old))
+            continue
         add_event(
             session, old.id, _next_seq(session, old.id), "auto_resolved", old.status,
             "resolved_by_correction", "system",
@@ -375,9 +550,11 @@ def run_validation(
     session.add(run)
     session.flush()
     try:
-        boqs, contracts = load_inputs(session, project_id)
+        with _snapshot_reader(session) as reader:
+            batch = _load_batch(reader, project_id)
+        boqs, contracts = _inputs_of(batch)
         result = evaluate(boqs, contracts, cfg)
-        findings = _persist(session, run, prev_run_id, result)
+        findings = _persist(session, run, prev_run_id, result, frozenset(batch.incomplete_groups))
     except Exception as exc:  # recorded as FAILED, never a silent pass (BP-05 F3)
         session.rollback()
         _lock_project(session, project_id)
@@ -396,6 +573,8 @@ def run_validation(
         return run
     run.inputs_hash = result.inputs_hash
     run.counts = {**count_findings(findings), "failed_groups": result.failed_groups}
+    if batch.incomplete:
+        run.counts = {**run.counts, "incomplete_inputs": batch.incomplete}
     run.status = "failed" if result.failed_groups else "completed"
     if result.failed_groups:
         run.error = "rule groups failed: " + ", ".join(result.failed_groups)

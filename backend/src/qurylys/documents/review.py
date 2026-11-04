@@ -142,17 +142,15 @@ def add_review(
             )
         resulting: str | None = corrected
     elif action == "approve":
-        if (
-            latest is not None
-            and latest.action == "approve"
-            and latest.resulting_value == field.normalized_value
-        ):
-            return latest, False
-        resulting = (
-            effective_value(field, latest)
-            if latest and latest.action == "correct"
-            else field.normalized_value
-        )
+        # Approve confirms the value that is current NOW (a human correction included); it never
+        # substitutes the extracted prediction for it. Only with no review yet, or after a
+        # reject, is the prediction the thing being approved.
+        if latest is None or latest.action == "reject":
+            resulting = field.normalized_value
+        else:
+            resulting = latest.resulting_value
+            if latest.action == "approve" and latest.extracted_field_id == field.id:
+                return latest, False  # nothing new to record: idempotent
     else:  # reject
         resulting = None
     review = FieldReview(

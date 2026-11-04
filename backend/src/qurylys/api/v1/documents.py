@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, Header, Request, Response, U
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, selectinload
 
 from qurylys.api.deps import get_enqueuer, get_storage
@@ -18,6 +19,7 @@ from qurylys.api.schemas import (
     FieldOut,
     FieldsOut,
     JobOut,
+    LatestJobOut,
     Page,
     PageOut,
     ReviewCreate,
@@ -55,6 +57,30 @@ def get_document_or_404(db: Session, document_id: uuid.UUID) -> Document:
     if document is None:
         raise ApiProblem(404, "not-found", "Document not found")
     return document
+
+
+def documents_out(db: Session, docs: Sequence[Document]) -> list[DocumentOut]:
+    """Serialize documents with their newest job in ONE extra query (no query per row)."""
+    latest: dict[uuid.UUID, LatestJobOut] = {}
+    if docs:
+        for job in db.scalars(
+            select(ProcessingJob)
+            .where(ProcessingJob.document_id.in_([d.id for d in docs]))
+            .order_by(
+                ProcessingJob.document_id,
+                ProcessingJob.created_at.desc(),
+                ProcessingJob.id.desc(),
+            )
+            .ext(distinct_on(ProcessingJob.document_id))
+        ):
+            if job.document_id is not None:
+                latest[job.document_id] = LatestJobOut(
+                    id=job.id, kind=job.kind, status=job.status, finished_at=job.finished_at
+                )
+    return [
+        DocumentOut.model_validate(d).model_copy(update={"latest_job": latest.get(d.id)})
+        for d in docs
+    ]
 
 
 @router.post("/projects/{project_id}/documents", status_code=202, response_model=UploadAccepted)
@@ -99,12 +125,12 @@ def list_documents(
         limit,
         cursor,
     )
-    return Page(items=[DocumentOut.model_validate(d) for d in rows], next_cursor=nxt)
+    return Page(items=documents_out(db, rows), next_cursor=nxt)
 
 
 @router.get("/documents/{document_id}", response_model=DocumentOut)
 def get_document(document_id: uuid.UUID, db: Db) -> DocumentOut:
-    return DocumentOut.model_validate(get_document_or_404(db, document_id))
+    return documents_out(db, [get_document_or_404(db, document_id)])[0]
 
 
 @router.get("/documents/{document_id}/file")

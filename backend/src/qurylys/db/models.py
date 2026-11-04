@@ -83,7 +83,13 @@ class Document(Base):
         CheckConstraint(_in("language", LANGUAGES), name="language"),
         CheckConstraint(_in("status", DOC_STATUSES), name="status"),
         CheckConstraint(_in("index_status", INDEX_STATUSES), name="index_status"),
-        Index("ix_document_project_id_created_at", "project_id", "created_at"),
+        # keyset list: WHERE project_id = ? ORDER BY created_at DESC, id DESC
+        Index(
+            "ix_document_project_id_created_at_id",
+            "project_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = _pk()
@@ -148,7 +154,13 @@ class ProcessingJob(Base):
             "status",
             postgresql_where=text("status IN ('QUEUED', 'PROCESSING', 'RETRYING')"),
         ),
-        Index("ix_processing_job_document_id", "document_id"),
+        # job list / latest job of a document: ORDER BY created_at DESC, id DESC
+        Index(
+            "ix_processing_job_document_id_created_at_id",
+            "document_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
         # At most one active job per document; makes /process and /reprocess race-free.
         Index(
             "uq_processing_job_active_document",
@@ -477,6 +489,13 @@ class ValidationFinding(Base):
         CheckConstraint(_in("provenance", ("rule", "model")), name="provenance"),
         Index("ix_validation_finding_project_id_created_at", "project_id", "created_at"),
         Index("ix_validation_finding_validation_run_id_status", "validation_run_id", "status"),
+        # findings page: WHERE validation_run_id = ? ORDER BY created_at DESC, id DESC
+        Index(
+            "ix_validation_finding_run_created_at_id",
+            "validation_run_id",
+            text("created_at DESC"),
+            text("id DESC"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = _pk()

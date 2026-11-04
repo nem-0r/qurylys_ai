@@ -447,6 +447,8 @@ class LlmCallLedger(Base):
         ),
         Index("ix_llm_call_ledger_is_hosted_created_at", "is_hosted", "created_at"),
         Index("ix_llm_call_ledger_model_call_id", "model_call_id"),
+        # per-run cost sum / attempt timeline (research progress, analysis)
+        Index("ix_llm_call_ledger_run_attempt", "experiment_run_id", "attempt_no", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = _pk()

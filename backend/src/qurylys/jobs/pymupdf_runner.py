@@ -2,7 +2,7 @@
 
 import json
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -11,6 +11,7 @@ from typing import Any
 
 from qurylys.document_processing import pipeline
 from qurylys.document_processing.tables import extract_tables
+from qurylys.document_processing.tables.vocab import header_role, is_header_roles
 from qurylys.extraction.llm.prompt import PROMPT_VERSION as LLM_PROMPT_VERSION
 from qurylys.extraction.llm.resolve import ProviderFactory, default_provider_factory
 from qurylys.extraction.llm.stage import STAGE as LLM_STAGE
@@ -152,17 +153,38 @@ def adapt(result: pipeline.PipelineResult) -> PipelineOutput:
     )
 
 
-def extract_boq(pdf_path: Path, output: PipelineOutput) -> PipelineOutput:
+def _looks_like_boq_header(text: str) -> bool:
+    roles = {r for token in text.split() if (r := header_role(token))}
+    return is_header_roles(roles)
+
+
+def extract_boq(
+    pdf_path: Path, output: PipelineOutput, *, ocr_text: Mapping[int, str] | None = None
+) -> PipelineOutput:
     """Add BoQ lines (stage ``tables``) to ``output``. Never raises: a failure is recorded as a
-    stage error (job becomes PARTIALLY_COMPLETED) and everything else is kept."""
+    stage error (job becomes PARTIALLY_COMPLETED) and everything else is kept.
+
+    Tables are read from the text layer only. A scanned page whose OCR text carries a BoQ header
+    (``ocr_text``: page -> OCR text) therefore contributes no lines: that gap is recorded as a
+    ``tables`` stage error, so a partial BoQ is never presented as a complete one."""
     t0 = time.perf_counter()
     errors = dict(output.stage_errors)
     lines: tuple[BoqLineRecord, ...] = ()
     try:
         found = extract_tables(pdf_path)
         lines = tuple(build_boq_lines(found.tables))
-        if found.errors:
-            errors["tables"] = "; ".join(found.errors)
+        notes = list(found.errors)
+        scanned = [p.page_no for p in output.pages if p.is_probably_scanned]
+        if scanned and (
+            lines
+            or any(_looks_like_boq_header(t) for n, t in (ocr_text or {}).items() if n in scanned)
+        ):
+            notes.append(
+                f"unsupported: scanned page(s) {scanned} not read for tables (OCR table "
+                "geometry is not supported); the BoQ is incomplete"
+            )
+        if notes:
+            errors["tables"] = "; ".join(notes)
     except Exception as exc:  # isolation: reported, not swallowed
         errors["tables"] = f"{type(exc).__name__}: {exc}"
     timings = dict(output.stage_timings)
@@ -288,7 +310,8 @@ class PymupdfPipelineRunner:
 
     def run(self, pdf_path: Path, methods: Sequence[str] | None = None) -> PipelineOutput:
         result = pipeline.run(pdf_path)
-        output = extract_boq(pdf_path, adapt(result))
+        ocr_text = {t.page_no: t.text for t in _page_texts(result) if t.page_no in result.ocr_pages}
+        output = extract_boq(pdf_path, adapt(result), ocr_text=ocr_text)
         if "llm" not in (methods or ("rule",)):
             return output
         from qurylys.core.config import get_settings

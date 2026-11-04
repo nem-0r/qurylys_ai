@@ -376,6 +376,11 @@ def extract_tables(
     deadline = time.monotonic() + max_seconds
     carry: Carry | None = None
     with pdf.open_pdf(pdf_path) as doc:
+        if doc.page_count > max_pages:  # never a silent truncation: the result is incomplete
+            result.errors.append(
+                f"limit_exceeded: only the first {max_pages} of {doc.page_count} pages were "
+                "scanned for tables"
+            )
         for n in range(1, min(doc.page_count, max_pages) + 1):
             if time.monotonic() > deadline:
                 result.errors.append(f"page {n}: limit_exceeded: table time budget exhausted")

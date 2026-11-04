@@ -23,6 +23,15 @@ class ProjectOut(BaseModel):
     created_at: datetime
 
 
+class LatestJobOut(BaseModel):
+    """The document's newest processing job: lets lists show progress without a query per row."""
+
+    id: uuid.UUID
+    kind: str
+    status: str
+    finished_at: datetime | None
+
+
 class DocumentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -35,6 +44,8 @@ class DocumentOut(BaseModel):
     language: str
     page_count: int | None
     status: str
+    index_status: str = "not_indexed"  # vector index: not_indexed | pending | indexed | failed
+    latest_job: LatestJobOut | None = None
     created_at: datetime
 
 

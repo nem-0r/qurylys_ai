@@ -1,5 +1,6 @@
 """Upload pipeline (BP-02): validate while streaming, store, dedupe, create document + job."""
 
+import contextlib
 import hashlib
 import re
 import uuid
@@ -171,6 +172,37 @@ def _store_idempotent_body(session: Session, scope: str, key: str, body: dict[st
     )
 
 
+def _reserve_admission(session: Session) -> None:
+    """Serialise the quota check with the insert that consumes it (until commit/rollback).
+
+    The check-then-insert pair is not atomic without it: N concurrent requests all read "room
+    left" and all insert. The lock is transaction-scoped, global (the job cap is global) and
+    taken late, after the slow PDF inspection, so it is held only for a flush and a commit.
+    """
+    try:
+        session.execute(text("SET LOCAL lock_timeout = 10000"))
+        session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended('qurylys:admission', 0))")
+        )
+    except DBAPIError as exc:
+        session.rollback()
+        if getattr(exc.orig, "sqlstate", None) == "55P03":
+            raise _quota("server is busy admitting work, retry later") from exc
+        raise
+
+
+def _enforce_job_cap(session: Session) -> None:
+    s = get_settings()
+    if s.max_active_jobs:
+        active = session.scalar(
+            select(func.count())
+            .select_from(ProcessingJob)
+            .where(ProcessingJob.status.in_((state.QUEUED, state.PROCESSING, state.RETRYING)))
+        )
+        if (active or 0) >= s.max_active_jobs:
+            raise _quota("processing queue is full, retry later")
+
+
 def _enforce_quotas(session: Session, project_id: uuid.UUID, new_bytes: int) -> None:
     """Global/project caps so a stream of unique PDFs cannot fill disk or the queue (#9)."""
     s = get_settings()
@@ -188,14 +220,7 @@ def _enforce_quotas(session: Session, project_id: uuid.UUID, new_bytes: int) -> 
         )
         if int(used or 0) + new_bytes > s.max_project_storage_bytes:
             raise _quota("project storage quota exceeded")
-    if s.max_active_jobs:
-        active = session.scalar(
-            select(func.count())
-            .select_from(ProcessingJob)
-            .where(ProcessingJob.status.in_((state.QUEUED, state.PROCESSING, state.RETRYING)))
-        )
-        if (active or 0) >= s.max_active_jobs:
-            raise _quota("processing queue is full, retry later")
+    _enforce_job_cap(session)
 
 
 def _quota(detail: str) -> ApiProblem:
@@ -254,6 +279,8 @@ def upload_document(
     doc_id = new_id()
     key = f"{project_id}/{doc_id}/original.pdf"
     promoted = False
+    commit_started = False
+    recovered = False
     try:
         scope = f"upload:{project_id}"
         request_hash = hashlib.sha256(f"{staged.sha256}|{doc_type or ''}".encode()).hexdigest()
@@ -273,6 +300,8 @@ def upload_document(
 
         _enforce_quotas(session, project_id, staged.size_bytes)
         page_count = _inspect_pdf(str(staged.path))
+        _reserve_admission(session)  # the early check above is only a cheap pre-filter
+        _enforce_quotas(session, project_id, staged.size_bytes)
         try:
             storage.promote(staged, "originals", key)
         except StorageError as exc:
@@ -314,8 +343,11 @@ def upload_document(
             ).model_dump(mode="json")
             if idempotency_key:
                 _store_idempotent_body(session, scope, idempotency_key, body)
+            commit_started = True
             session.commit()
+            commit_started = False
         except IntegrityError as exc:
+            commit_started = False  # PostgreSQL answered: the transaction was rolled back
             session.rollback()
             winner = session.scalar(
                 select(Document.id).where(
@@ -326,11 +358,23 @@ def upload_document(
                 raise _duplicate(winner) from exc
             raise
     except BaseException:
-        session.rollback()
+        try:
+            session.rollback()
+        except Exception:  # the connection is gone: nothing more to roll back
+            log.warning("upload.rollback_failed", document_id=str(doc_id))
         storage.discard(staged)
-        if promoted:  # compensating cleanup (BP-02 F5): no orphan blob without a row
-            storage.delete("originals", key)
-        raise
+        keep_blob = False
+        if commit_started:
+            # The COMMIT was sent but its answer never arrived: PostgreSQL may have applied it.
+            # Only a fresh look at the database may decide; a doubt keeps the original.
+            outcome = _commit_outcome(session, doc_id)
+            if outcome is True:
+                recovered = True  # the upload is committed: finish it instead of failing it
+            keep_blob = outcome is not False
+        if not recovered:
+            if promoted and not keep_blob:  # compensating cleanup (BP-02 F5)
+                storage.delete("originals", key)
+            raise
 
     # QUEUED is committed before publishing, so a fast worker never sees PENDING. If publishing
     # fails the job stays QUEUED and the sweeper re-publishes it.
@@ -339,6 +383,26 @@ def upload_document(
     except Exception as exc:
         log.error("upload.enqueue_failed", job_id=str(job.id), error=str(exc))
     return body
+
+
+def _document_row_exists(session: Session, document_id: uuid.UUID) -> bool:
+    return (
+        session.scalar(select(func.count()).select_from(Document).where(Document.id == document_id))
+        or 0
+    ) > 0
+
+
+def _commit_outcome(session: Session, document_id: uuid.UUID) -> bool | None:
+    """True/False when the database says the document row exists/does not exist (read on a fresh
+    connection after the failed COMMIT); None when that cannot be established."""
+    try:
+        return _document_row_exists(session, document_id)
+    except Exception as exc:
+        log.error("upload.commit_outcome_unknown", document_id=str(document_id), error=str(exc))
+        return None
+    finally:
+        with contextlib.suppress(Exception):  # best effort: the connection may be invalid
+            session.rollback()
 
 
 ACTIVE_JOB_STATUSES = (state.PENDING, state.QUEUED, state.PROCESSING, state.RETRYING)
@@ -389,6 +453,12 @@ def start_job(
     if active is not None:
         session.rollback()  # releases the idempotency claim: nothing was answered
         raise _active_conflict(active)
+    try:
+        _reserve_admission(session)
+        _enforce_job_cap(session)  # same queue limit as upload: process/reprocess may not bypass
+    except ApiProblem:
+        session.rollback()
+        raise
 
     try:
         job = ProcessingJob(id=new_id(), document_id=document_id, kind=kind, methods=list(methods))
