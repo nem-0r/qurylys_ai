@@ -1,0 +1,49 @@
+# Mode A (default, CADDYFILE=Caddyfile): edge routing, works with the current browser client.
+#   /api/*, /health*  -> api:8000   (Caddy injects "Authorization: Bearer $QURYLYS_API_TOKEN")
+#   everything else   -> web:3000
+# The whole site is behind HTTP basic auth, so the API token never reaches the browser bundle
+# (build web with an EMPTY NEXT_PUBLIC_API_URL and NO NEXT_PUBLIC_API_TOKEN).
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	basic_auth {
+		{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		-Server
+	}
+
+	# Uploads are capped by the API (QURYLYS_MAX_UPLOAD_BYTES); give the proxy headroom.
+	request_body {
+		max_size 64MB
+	}
+
+	@api path /api/* /docs /openapi.json
+	handle @api {
+		reverse_proxy api:8000 {
+			# basic_auth consumed the browser's Authorization header; replace it with the server token.
+			header_up Authorization "Bearer {$QURYLYS_API_TOKEN}"
+			# Chat answers stream; do not buffer.
+			flush_interval -1
+			transport http {
+				response_header_timeout 300s
+			}
+		}
+	}
+
+	handle /health* {
+		reverse_proxy api:8000
+	}
+
+	handle {
+		reverse_proxy web:3000
+	}
+}

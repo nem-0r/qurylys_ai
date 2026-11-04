@@ -1,0 +1,33 @@
+# Mode B (CADDYFILE=Caddyfile.bff): use once the Next.js server-side BFF is deployed.
+# Everything goes to web:3000; the BFF authenticates the user and calls api:8000 server-to-server
+# with the secret token (API_INTERNAL_URL / API_TOKEN env of the web service). The API is not
+# reachable from the internet at all. Replace basic_auth with the BFF's own login when it exists.
+{
+	email {$ACME_EMAIL}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	basic_auth {
+		{$BASIC_AUTH_USER} {$BASIC_AUTH_HASH}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		-Server
+	}
+
+	request_body {
+		max_size 64MB
+	}
+
+	reverse_proxy web:3000 {
+		flush_interval -1
+		transport http {
+			response_header_timeout 300s
+		}
+	}
+}

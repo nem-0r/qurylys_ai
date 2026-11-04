@@ -78,8 +78,12 @@ jobs:
       - name: Unit tests
         run: uv run --no-sync pytest
 
-      - name: Migrations apply and match models
+      # up -> down -> up proves every revision is reversible and re-appliable on an empty database,
+      # then `alembic check` proves the models match the migrated schema.
+      - name: Migrations up / down / up and match models
         run: |
+          uv run --no-sync alembic upgrade head
+          uv run --no-sync alembic downgrade base
           uv run --no-sync alembic upgrade head
           uv run --no-sync alembic check
 
@@ -115,3 +119,71 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+      # Runs only when the web team defines an `e2e` script; otherwise reported as skipped.
+      - name: Detect e2e script
+        id: e2e
+        run: |
+          if node -e "process.exit(require('./package.json').scripts?.e2e ? 0 : 1)"; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No 'e2e' script in web/package.json - e2e job step skipped"
+          fi
+      - name: Web e2e
+        if: steps.e2e.outputs.present == 'true'
+        run: npm run e2e
+
+      # Advisory until the baseline is clean: surfaces known-vulnerable production dependencies.
+      - name: npm audit (production deps, advisory)
+        run: npm audit --omit=dev --audit-level=high
+        continue-on-error: true
+
+  docker:
+    # Builds the production images exactly as `make prod-up` does (no push) and validates the
+    # production compose file. Catches Dockerfile / lockfile / standalone-output regressions.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Validate production compose
+        run: |
+          cp infra/.env.prod.example infra/.env.prod
+          docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod --profile llm config -q
+
+      - name: Build backend image (CPU torch)
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile
+          push: false
+          load: true
+          tags: qurylys-backend:ci
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+
+      - name: Build web image
+        uses: docker/build-push-action@v6
+        with:
+          context: web
+          file: web/Dockerfile
+          push: false
+          load: true
+          tags: qurylys-web:ci
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+
+      - name: Smoke - backend image imports and runs as non-root
+        run: |
+          docker run --rm qurylys-backend:ci id -u | grep -qx 10001
+          docker run --rm qurylys-backend:ci python -c "import qurylys.api.main, qurylys.jobs.celery_app, torch; print('torch', torch.__version__, 'cuda', torch.cuda.is_available())"
+          docker run --rm qurylys-backend:ci tesseract --list-langs | grep -E '^(rus|kaz|eng)$'
+
+      - name: Image sizes
+        run: docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep qurylys
+
+# NOT covered by CI (see docs/OPERATIONS.md "Known gaps"): a live full-stack smoke (upload -> job ->
+# index -> chat) against Qdrant + real Tesseract data, reboot/crash-recovery drills, restore drill,
+# real E5/Ollama inference, Python dependency audit (pip-audit) and load testing.
