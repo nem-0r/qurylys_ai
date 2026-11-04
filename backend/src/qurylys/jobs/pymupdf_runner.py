@@ -2,6 +2,7 @@
 
 import json
 import time
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -10,8 +11,14 @@ from typing import Any
 
 from qurylys.document_processing import pipeline
 from qurylys.document_processing.tables import extract_tables
+from qurylys.extraction.llm.prompt import PROMPT_VERSION as LLM_PROMPT_VERSION
+from qurylys.extraction.llm.resolve import ProviderFactory, default_provider_factory
+from qurylys.extraction.llm.resolve import requested_methods as requested_methods
+from qurylys.extraction.llm.stage import STAGE as LLM_STAGE
+from qurylys.extraction.llm.stage import LlmField, run_llm_stage
 from qurylys.extraction.models import ExtractedField, FieldStatus
 from qurylys.extraction.rules.boq import BoqLineRecord, build_boq_lines
+from qurylys.extraction.rules.text import PageText
 from qurylys.jobs.runner import (
     EvidenceOutput,
     FieldOutput,
@@ -165,6 +172,116 @@ def extract_boq(pdf_path: Path, output: PipelineOutput) -> PipelineOutput:
     return replace(output, boq_lines=lines, stage_timings=timings, stage_errors=errors)
 
 
+def _page_texts(result: pipeline.PipelineResult) -> list[PageText]:
+    dims = {p.page_no: p for p in (result.inspection.pages if result.inspection else [])}
+    return [
+        PageText.from_blocks(pb.page_no, dims[pb.page_no].width, dims[pb.page_no].height, pb.blocks)
+        for pb in result.pages
+        if pb.page_no in dims
+    ]
+
+
+def _llm_field_output(f: LlmField, ocr_pages: Sequence[int]) -> FieldOutput:
+    evidence: tuple[EvidenceOutput, ...] = ()
+    if f.evidence is not None:
+        e = f.evidence
+        evidence = (
+            EvidenceOutput(
+                page_no=e.page_no,
+                bbox=tuple(Decimal(repr(x)) for x in e.bbox),  # type: ignore[arg-type]
+                text_span=e.text_span,
+                char_start=e.char_start,
+                char_end=e.char_end,
+                source="ocr" if e.page_no in ocr_pages else "text_layer",
+            ),
+        )
+    value_type = f.value_type
+    return FieldOutput(
+        field_name=f.field_name,
+        value_type=value_type,
+        method="llm",
+        raw_value=f.raw_value,
+        normalized_value=_normalized_text(f.normalized_value),
+        normalized_decimal=_decimal(f.normalized_value) if value_type == "decimal" else None,
+        normalized_date=_date(f.normalized_value) if value_type == "date" else None,
+        rule_id=f.rule_id,
+        evidence=evidence,  # empty -> persisted as evidence_status "unlocated"
+    )
+
+
+def apply_llm_stage(
+    result: pipeline.PipelineResult,
+    output: PipelineOutput,
+    pdf_path: Path,
+    factory: ProviderFactory,
+    *,
+    max_chars: int = 30000,
+) -> PipelineOutput:
+    """Fill ONLY fields still not found after rules/OCR. Found fields are never touched.
+    Never raises: problems become stage error ``llm`` (job PARTIALLY_COMPLETED)."""
+    missing = [(f.field_name, f.value_type) for f in output.fields if not f.found]
+    if not missing:
+        return output
+    t0 = time.perf_counter()
+    errors = dict(output.stage_errors)
+    try:
+        provider, why = factory(pdf_path)
+        if provider is None:
+            errors[LLM_STAGE] = why or "provider_unavailable"
+            return replace(output, stage_errors=errors)
+        res = run_llm_stage(missing, _page_texts(result), provider, max_chars=max_chars)
+    except Exception as exc:  # isolation: reported, rule results kept
+        errors[LLM_STAGE] = f"{type(exc).__name__}: {exc}"
+        return replace(output, stage_errors=errors)
+    notes: list[str] = []
+    if res.error:
+        notes.append(res.error)
+    if res.rejected:
+        notes.append("rejected_values: " + ", ".join(f"{k}={v}" for k, v in res.rejected.items()))
+    if notes:
+        errors[LLM_STAGE] = "; ".join(notes)
+    new = {f.field_name: _llm_field_output(f, result.ocr_pages) for f in res.fields}
+    fields = tuple(new.get(f.field_name, f) if not f.found else f for f in output.fields)
+    timings = dict(output.stage_timings)
+    timings[LLM_STAGE] = round((time.perf_counter() - t0) * 1000)
+    cfg = res.model_config_
+    version = output.pipeline_version
+    methods = output.methods
+    if res.called and cfg is not None:
+        version = f"{version}+{LLM_PROMPT_VERSION}:{cfg.provider}/{cfg.model_id}"
+        methods = (*methods, "llm")
+    return replace(
+        output,
+        fields=fields,
+        stage_errors=errors,
+        stage_timings=timings,
+        pipeline_version=version,
+        methods=methods,
+    )
+
+
 class PymupdfPipelineRunner:
+    def __init__(
+        self,
+        *,
+        llm_provider_factory: ProviderFactory | None = None,
+        llm_max_chars: int | None = None,
+    ) -> None:
+        self._llm_factory = llm_provider_factory
+        self._llm_max_chars = llm_max_chars
+
     def run(self, pdf_path: Path) -> PipelineOutput:
-        return extract_boq(pdf_path, adapt(pipeline.run(pdf_path)))
+        result = pipeline.run(pdf_path)
+        output = extract_boq(pdf_path, adapt(result))
+        if "llm" not in requested_methods(pdf_path):
+            return output
+        from qurylys.core.config import get_settings
+
+        settings = get_settings()
+        return apply_llm_stage(
+            result,
+            output,
+            pdf_path,
+            self._llm_factory or default_provider_factory(settings),
+            max_chars=self._llm_max_chars or settings.extraction_llm_max_chars,
+        )

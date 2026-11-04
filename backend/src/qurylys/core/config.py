@@ -54,6 +54,17 @@ class Settings(BaseSettings):
 
     ollama_base_url: str = "http://localhost:11434"
 
+    # LLM fallback for contract fields the rules left not_found (ADR-002). Only runs for jobs
+    # started with methods ["rule", "llm"]. Local Ollama by default; hosted needs
+    # hosted_llm_enabled AND project.allow_hosted_llm.
+    extraction_llm_provider: Literal["ollama", "openai_compatible", "mock"] = "ollama"
+    extraction_llm_model_id: str = "qwen3:4b"
+    extraction_llm_base_url: str | None = None  # openai_compatible only
+    extraction_llm_max_chars: int = Field(default=30000, ge=500)
+    extraction_llm_max_output_tokens: int = Field(default=512, ge=64)
+    extraction_llm_timeout_s: float = Field(default=120.0, gt=0)
+    extraction_llm_seed: int | None = 0
+
     # --- security hardening (docs/SECURITY_HARDENING.md) ---
     # Single-tenant bearer token. Unset = open API (local dev only; loud warning when env != dev).
     api_token: SecretStr | None = None

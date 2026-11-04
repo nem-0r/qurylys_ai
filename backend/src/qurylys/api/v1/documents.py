@@ -1,8 +1,11 @@
 import uuid
-from typing import Annotated
+from collections.abc import Sequence
+from typing import Annotated, Literal
 
+import structlog
 from fastapi import APIRouter, Depends, File, Form, Header, Request, Response, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
@@ -18,7 +21,6 @@ from qurylys.api.schemas import (
     JobOut,
     Page,
     PageOut,
-    ReprocessRequest,
     ReviewCreate,
     ReviewOut,
     UploadAccepted,
@@ -34,16 +36,20 @@ from qurylys.db.models import (
     FieldEvidence,
     FieldReview,
     ProcessingJob,
+    Project,
 )
 from qurylys.db.session import get_db
 from qurylys.documents import review as review_service
 from qurylys.documents.service import start_job, upload_document
+from qurylys.extraction.llm.resolve import write_requested_methods
+from qurylys.inference.endpoint import base_url_is_local
 from qurylys.jobs.dispatch import Enqueuer
 from qurylys.storage import Storage
 
 REVIEWS_INLINE_CAP = 20  # newest reviews embedded per field; older ones via the paged endpoint
 
 router = APIRouter(tags=["documents"])
+log = structlog.get_logger()
 Db = Annotated[Session, Depends(get_db)]
 
 
@@ -171,15 +177,69 @@ def _start(
     return JobOut.model_validate(body)
 
 
+def _with_methods_marker(
+    enqueue: Enqueuer, storage: Storage, document: Document, methods: list[str]
+) -> Enqueuer:
+    """Record the requested methods for the worker right before the job is published.
+
+    Runs only when a job was really created (not on 409 / idempotent replay), so it can never
+    change the methods of a job that is already running. One active job per document."""
+    project_id, doc_id = document.project_id, document.id
+
+    def publish(job_id: uuid.UUID) -> None:
+        try:
+            write_requested_methods(storage, project_id, doc_id, methods)
+        except Exception as exc:  # the job still runs, deterministic methods only
+            log.error("job.methods_marker_failed", job_id=str(job_id), error=type(exc).__name__)
+        enqueue(job_id)
+
+    return publish
+
+
 @router.post("/documents/{document_id}/process", status_code=202, response_model=JobOut)
 def process(
     document_id: uuid.UUID,
     response: Response,
     db: Db,
     enqueue: Annotated[Enqueuer, Depends(get_enqueuer)],
+    storage: Annotated[Storage, Depends(get_storage)],
     idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
 ) -> JobOut:
-    return _start(db, enqueue, response, document_id, "process", ["rule"], idempotency_key)
+    document = get_document_or_404(db, document_id)
+    enq = _with_methods_marker(enqueue, storage, document, ["rule"])
+    return _start(db, enq, response, document_id, "process", ["rule"], idempotency_key)
+
+
+class ReprocessBody(BaseModel):
+    """`rule` always runs; `llm` adds the fallback for fields the rules left not_found."""
+
+    methods: list[Literal["rule", "llm"]] = Field(default=["rule"], min_length=1)
+    provider: str | None = None
+
+
+def _validated_methods(methods: Sequence[str], db: Session, document: Document) -> list[str]:
+    unique = list(dict.fromkeys(methods))
+    if "rule" not in unique:
+        raise ApiProblem(
+            422, "validation-error", "Validation error", "'rule' is required: it always runs first"
+        )
+    if "llm" in unique:
+        settings = get_settings()
+        base = settings.extraction_llm_base_url
+        hosted = settings.extraction_llm_provider == "openai_compatible" and not (
+            base and base_url_is_local(base)
+        )
+        if hosted:
+            project = db.get(Project, document.project_id)
+            if not settings.hosted_llm_enabled or project is None or not project.allow_hosted_llm:
+                raise ApiProblem(
+                    422,
+                    "llm-not-allowed",
+                    "Hosted LLM not allowed",
+                    "hosted extraction needs QURYLYS_HOSTED_LLM_ENABLED and "
+                    "project.allow_hosted_llm",
+                )
+    return [m for m in ("rule", "llm") if m in unique]
 
 
 @router.post("/documents/{document_id}/reprocess", status_code=202, response_model=JobOut)
@@ -188,11 +248,14 @@ def reprocess(
     response: Response,
     db: Db,
     enqueue: Annotated[Enqueuer, Depends(get_enqueuer)],
-    body: ReprocessRequest | None = None,
+    storage: Annotated[Storage, Depends(get_storage)],
+    body: ReprocessBody | None = None,
     idempotency_key: Annotated[str | None, Header(max_length=128)] = None,
 ) -> JobOut:
-    methods = (body or ReprocessRequest()).methods
-    return _start(db, enqueue, response, document_id, "reprocess", list(methods), idempotency_key)
+    document = get_document_or_404(db, document_id)
+    methods = _validated_methods((body or ReprocessBody()).methods, db, document)
+    enq = _with_methods_marker(enqueue, storage, document, methods)
+    return _start(db, enq, response, document_id, "reprocess", methods, idempotency_key)
 
 
 @router.get("/documents/{document_id}/jobs", response_model=list[JobOut])
