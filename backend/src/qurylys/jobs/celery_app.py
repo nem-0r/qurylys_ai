@@ -40,6 +40,11 @@ celery_app.conf.update(
             "task": "qurylys.sweep_stuck_jobs",
             "schedule": float(get_settings().sweeper_interval_s),
             "options": {"expires": float(get_settings().sweeper_interval_s)},
-        }
+        },
+        "purge-idempotency-records": {
+            "task": "qurylys.purge_idempotency_records",
+            "schedule": 3600.0,
+            "options": {"expires": 3600.0},
+        },
     },
 )

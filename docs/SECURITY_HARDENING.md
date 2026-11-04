@@ -26,8 +26,9 @@ Scope: single-tenant MVP. Everything below is configured through `QURYLYS_*` env
 - A hosted call that may have been billed (read timeout, 5xx, unreadable 200, opaque SDK error)
   is ledgered at the pessimistic estimate; connect failures, 4xx and 429 are free.
 - Provider response bodies are no longer copied into errors/ledger for hosted endpoints.
-- **Open:** two OS processes (API + worker) can still race between "read spend" and "ledger row
-  written". Needs a DB reservation row (follow-up file).
+- **Closed (migration 0005):** cross-process reservations in `llm_budget_reservation`, taken under
+  `pg_advisory_xact_lock`; spend = ledger + open unexpired reservations. Verified by a 3-process
+  race test (120 × 0.10 vs 2.00 cap → exactly 20 winners).
 
 ## Resource limits (findings #7, #8, #9)
 - PDF parsing runs in a supervised child (`jobs/isolation.py`): `RLIMIT_AS`, `RLIMIT_CPU`, wall

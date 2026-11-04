@@ -46,3 +46,11 @@ def sweep_stuck_jobs_task() -> dict[str, int]:
         "reclaimed": report.reclaimed,
         "failed": report.failed,
     }
+
+
+@celery_app.task(name="qurylys.purge_idempotency_records")  # type: ignore[untyped-decorator]
+def purge_idempotency_records_task() -> int:
+    """Hourly beat entry: delete idempotency records past their retention window."""
+    from qurylys.db.maintenance import purge_idempotency_records
+
+    return purge_idempotency_records(SessionLocal)

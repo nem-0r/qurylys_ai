@@ -226,6 +226,8 @@ def _persist_results(
         max(document.page_count or 0, getattr(output, "page_count", None) or 0, len(output.pages))
         or None
     )
+    # Pages actually processed in this run (may be fewer than page_count when truncated).
+    document.processed_page_count = len(output.pages)
     if output.doc_type != "unknown":  # never overwrite the uploaded type with "unknown"
         document.doc_type = output.doc_type
     if output.language != "unknown":
