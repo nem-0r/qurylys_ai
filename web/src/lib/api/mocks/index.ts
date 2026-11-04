@@ -4,6 +4,7 @@ import { validationMock } from "./validation";
 import boqFixture from "./boq.json";
 import type {
   BoqLinesResponse,
+  CursorPage,
   DocumentRecord,
   ExtractedField,
   Job,
@@ -217,7 +218,20 @@ export const mockApi = {
       : [];
   },
   async fields(documentId: string) {
-    return copy(fields[documentId] ?? []);
+    return copy((fields[documentId] ?? []).map((field) => ({
+      ...field, reviews: field.reviews.slice(-20), reviews_truncated: field.reviews.length > 20,
+    })));
+  },
+  async fieldReviewsPage(documentId: string, fieldId: string, cursor: string | null = null): Promise<CursorPage<Review>> {
+    const field = fields[documentId]?.find((item) => item.id === fieldId);
+    if (!field) throw new ApiError(404, { status: 404, title: "Field not found" });
+    // Sequence cursors exclude newly appended decisions from subsequent older pages.
+    const before = cursor === null ? Infinity : Number(cursor);
+    if (cursor !== null && (!/^[1-9]\d*$/.test(cursor) || !Number.isSafeInteger(before)))
+      throw new ApiError(400, { status: 400, title: "Invalid review cursor" });
+    const older = field.reviews.filter((review) => review.seq < before).toReversed();
+    const items = older.slice(0, 50);
+    return copy({ items, next_cursor: older.length > items.length ? String(items.at(-1)!.seq) : null });
   },
   async boqLines(documentId: string): Promise<BoqLinesResponse> {
     await this.document(documentId);

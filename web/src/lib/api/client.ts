@@ -181,6 +181,17 @@ export const api = {
           { method: "POST", body: JSON.stringify(input) },
         );
   },
+  fieldReviewsPage: async (
+    documentId: string,
+    fieldId: string,
+    cursor: string | null = null,
+    signal?: AbortSignal,
+  ): Promise<CursorPage<Review>> => {
+    if (USE_MOCKS) return (await mocks()).fieldReviewsPage(documentId, fieldId, cursor);
+    const params = new URLSearchParams({ limit: "50" });
+    if (cursor) params.set("cursor", cursor);
+    return request(`/documents/${key(documentId)}/fields/${key(fieldId)}/reviews?${params}`, { signal });
+  },
   validate: async (id: string): Promise<ValidationRun> =>
     USE_MOCKS
       ? (await mocks()).validate(id)

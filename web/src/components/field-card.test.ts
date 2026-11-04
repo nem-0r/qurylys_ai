@@ -1,0 +1,185 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { api, ApiError } from "@/lib/api/client";
+import type { ExtractedField, Review } from "@/lib/api/types";
+import { dictionaries, type Locale } from "@/lib/locale-store";
+import { LocalePreview } from "./i18n-provider";
+import { FieldCard } from "./field-card";
+
+const original: ExtractedField = {
+  id: "field-a", field_name: "total_amount", value_type: "decimal",
+  current_value: "9007199254740993.01", normalized_value: "9007199254740993.01",
+  raw_value: "9007199254740993.01", candidate_value: null, review_seq: 7,
+  method: "rule", rule_id: "synthetic", uncalibrated_confidence: null,
+  evidence_status: "not_found", evidence: [], validation_status: "unchecked", reviews: [],
+};
+const receipt = { id: "review-a", seq: 8 } as Review;
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+let root: Root, container: HTMLDivElement, client: QueryClient;
+let review: MockInstance<typeof api.review>;
+async function show(field = original, documentId = "doc-a", locale: Locale = "ru") {
+  await act(async () => root.render(createElement(LocalePreview, { locale },
+    createElement(QueryClientProvider, { client }, createElement(FieldCard, { field, documentId, active: false, onSource: () => {} })))));
+}
+function button(text: string) {
+  const found = [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent === text);
+  if (!found) throw new Error(`Missing button: ${text}`);
+  return found;
+}
+async function click(text: string) { await act(async () => button(text).click()); }
+function input() { return document.querySelector<HTMLInputElement>('input[name="value"]')!; }
+function submit() { document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }
+async function flush() { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); }); }
+async function edit() { await click(dictionaries.ru.analyzer.edit); input().value = "9007199254740993.02"; }
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("FormData", window.FormData);
+  client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  review = vi.spyOn(api, "review").mockResolvedValue(receipt);
+  container = document.createElement("div"); document.body.append(container); root = createRoot(container);
+});
+afterEach(async () => {
+  await act(async () => root.unmount()); client.clear(); container.remove();
+  vi.restoreAllMocks(); vi.unstubAllGlobals();
+});
+
+describe("Analyzer field decision lifecycle", () => {
+  it.each(["ru", "kk"] as const)("disables a previously approved field in %s while keeping correction/rejection available", async (locale) => {
+    await show({ ...original, reviews: [{ ...receipt, action: "approve" }] }, "doc-a", locale);
+    expect(button(dictionaries[locale].analyzer.approved).disabled).toBe(true);
+    await click(dictionaries[locale].analyzer.approved); await flush();
+    expect(review).not.toHaveBeenCalled();
+    expect(button(dictionaries[locale].analyzer.edit).disabled).toBe(false);
+    expect(button(dictionaries[locale].ui.reject).disabled).toBe(false);
+  });
+  it("uses the latest action rather than an earlier approval", async () => {
+    await show({ ...original, reviews: [{ ...receipt, id: "old", action: "approve" }, { ...receipt, action: "correct" }] });
+    await click(dictionaries.ru.analyzer.approve); await flush();
+    expect(review).toHaveBeenCalledExactlyOnceWith("doc-a", "field-a", { action: "approve", expected_seq: 7 });
+  });
+  it("keeps a correction draft when a newer review arrives and blocks saving it", async () => {
+    await show(); await edit();
+    await show({ ...original, review_seq: 8, current_value: "100" });
+    expect(input().value).toBe("9007199254740993.02");
+    expect(button(dictionaries.ru.common.save).disabled).toBe(true);
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    await act(async () => submit()); await flush();
+    expect(review).not.toHaveBeenCalled();
+  });
+  it("requires closing and reopening the editor to accept the latest displayed version", async () => {
+    await show(); await edit(); await show({ ...original, review_seq: 8, current_value: "100" });
+    await click(dictionaries.ru.common.cancel); await click(dictionaries.ru.analyzer.edit);
+    expect(input().value).toBe("100"); input().value = "101";
+    await act(async () => submit()); await flush();
+    expect(review).toHaveBeenCalledExactlyOnceWith("doc-a", "field-a", expect.objectContaining({ action: "correct", expected_seq: 8, value: "101" }));
+  });
+  it.each(["ru", "kk"] as const)("retains exact draft, reason and comment across equivalent refresh and %s locale", async (locale) => {
+    await show(); await edit();
+    document.querySelector<HTMLSelectElement>('select[name="reason_code"]')!.value = "ocr_error";
+    document.querySelector<HTMLTextAreaElement>("textarea")!.value = "Synthetic review";
+    await show({ ...original, evidence: [] }, "doc-a", locale);
+    expect(input().value).toBe("9007199254740993.02");
+    await act(async () => submit()); await flush();
+    expect(review).toHaveBeenCalledExactlyOnceWith("doc-a", "field-a", { action: "correct", expected_seq: 7, value: "9007199254740993.02", reason_code: "ocr_error", comment: "Synthetic review" });
+  });
+  it("blocks a changed value/type even if its sequence has not advanced", async () => {
+    await show(); await edit(); await show({ ...original, value_type: "currency", current_value: "KZT" });
+    expect(input().value).toBe("9007199254740993.02");
+    expect(input().type).toBe("text");
+    await act(async () => submit()); await flush(); expect(review).not.toHaveBeenCalled();
+  });
+  it("accepts only one rapid submit before React renders pending state", async () => {
+    const response = deferred<Review>(); review.mockReturnValue(response.promise);
+    await show(); await edit(); await act(async () => { submit(); submit(); }); await flush();
+    expect(review).toHaveBeenCalledTimes(1);
+    expect(button(dictionaries.ru.analyzer.edit).disabled).toBe(true);
+    expect(input().matches(":disabled")).toBe(true);
+    await act(async () => response.resolve(receipt)); await flush();
+  });
+  it("prevents rapid approve/reject actions from issuing competing requests", async () => {
+    const response = deferred<Review>(); review.mockReturnValue(response.promise);
+    await show(); await act(async () => { button(dictionaries.ru.analyzer.approve).click(); button(dictionaries.ru.ui.reject).click(); }); await flush();
+    expect(review).toHaveBeenCalledExactlyOnceWith("doc-a", "field-a", { action: "approve", expected_seq: 7 });
+    await act(async () => response.resolve(receipt)); await flush();
+  });
+  it("cannot reopen or reset a pending correction after closing its dialog", async () => {
+    const response = deferred<Review>(); review.mockReturnValue(response.promise);
+    await show(); await edit(); await act(async () => submit()); await flush();
+    await click(dictionaries.ru.common.cancel); await click(dictionaries.ru.analyzer.edit);
+    expect(document.querySelector("form")).toBeNull();
+    expect(button(dictionaries.ru.analyzer.edit).disabled).toBe(true);
+    await act(async () => response.resolve(receipt)); await flush();
+    await click(dictionaries.ru.analyzer.edit); expect(document.querySelector("form")).not.toBeNull();
+  });
+  it.each(["document", "field"])("isolates a pending review across %s navigation and refreshes its original cache", async (kind) => {
+    const response = deferred<Review>(); review.mockReturnValueOnce(response.promise);
+    const invalidations = vi.spyOn(client, "invalidateQueries");
+    await show(); await edit(); await act(async () => submit()); await flush();
+    await show({ ...original, id: kind === "field" ? "field-b" : original.id }, kind === "document" ? "doc-b" : "doc-a");
+    expect(document.querySelector("form")).toBeNull();
+    await click(dictionaries.ru.analyzer.edit);
+    input().value = "555";
+    await act(async () => response.resolve(receipt)); await flush();
+    expect(input()?.value).toBe("555");
+    expect(invalidations).toHaveBeenCalledWith({ queryKey: ["fields", "doc-a"] });
+    expect(invalidations).not.toHaveBeenCalledWith({ queryKey: ["fields", "doc-b"] });
+  });
+  it("keeps a rejected correction draft while refreshing a 409 and never rebases it", async () => {
+    const response = deferred<Review>(); review.mockReturnValueOnce(response.promise);
+    const invalidations = vi.spyOn(client, "invalidateQueries");
+    await show(); await edit(); await act(async () => submit()); await flush();
+    await act(async () => response.reject(new ApiError(409, { status: 409, title: "Review conflict" }))); await flush();
+    await show({ ...original, review_seq: 8, current_value: "100" });
+    expect(input().value).toBe("9007199254740993.02");
+    expect(button(dictionaries.ru.common.save).disabled).toBe(true);
+    expect(invalidations).toHaveBeenCalledWith({ queryKey: ["fields", "doc-a"] });
+    expect(review).toHaveBeenCalledTimes(1);
+  });
+  it.each(["ru", "kk"] as const)("blocks a server conflict in %s even if the refresh still has the old DTO", async (locale) => {
+    review.mockRejectedValueOnce(new ApiError(409, { status: 409, title: "Review conflict" }));
+    await show(); await edit(); await act(async () => submit()); await flush();
+    await show(original, "doc-a", locale);
+    expect(input().value).toBe("9007199254740993.02");
+    expect(button(dictionaries[locale].common.save).disabled).toBe(true);
+    expect(document.body.textContent).toContain(dictionaries[locale].analyzer.reviewChanged);
+    await act(async () => submit()); await flush(); expect(review).toHaveBeenCalledTimes(1);
+  });
+  it("keeps decisions locked until successful cache refresh completes", async () => {
+    const refresh = deferred<void>(); vi.spyOn(client, "invalidateQueries").mockReturnValue(refresh.promise);
+    await show(); await edit(); await act(async () => submit()); await flush();
+    expect(button(dictionaries.ru.analyzer.edit).disabled).toBe(true);
+    await act(async () => submit()); await flush(); expect(review).toHaveBeenCalledTimes(1);
+    await act(async () => refresh.resolve()); await flush();
+    expect(document.querySelector("form")).toBeNull();
+    expect(button(dictionaries.ru.analyzer.edit).disabled).toBe(false);
+  });
+  it("preserves structured party edits across a competing field update", async () => {
+    const party = { ...original, value_type: "party", current_value: '{"legal_form":"ТОО","name":"Synthetic original"}' };
+    await show(party); await click(dictionaries.ru.analyzer.edit);
+    const name = document.querySelector<HTMLInputElement>('input[name="party_name"]')!;
+    name.value = "Synthetic draft";
+    await show({ ...party, review_seq: 8, current_value: '{"legal_form":"ЖШС","name":"Synthetic competing"}' }, "doc-a", "kk");
+    expect(document.querySelector<HTMLInputElement>('input[name="party_name"]')!.value).toBe("Synthetic draft");
+    expect(document.querySelector<HTMLSelectElement>('select[name="legal_form"]')!.value).toBe("ТОО");
+    expect(button(dictionaries.kk.common.save).disabled).toBe(true);
+  });
+  it("sends the initial sequence zero exactly", async () => {
+    await show({ ...original, review_seq: 0 }); await edit(); await act(async () => submit()); await flush();
+    expect(review).toHaveBeenCalledExactlyOnceWith("doc-a", "field-a", expect.objectContaining({ expected_seq: 0 }));
+  });
+  it("does not replay a failed decision when global mutation retries are enabled", async () => {
+    client.setDefaultOptions({ mutations: { retry: 1, retryDelay: 0 } }); review.mockRejectedValue(new Error("Connection lost"));
+    await show(); await edit(); await act(async () => submit()); await flush();
+    expect(review).toHaveBeenCalledTimes(1);
+    expect(input().value).toBe("9007199254740993.02");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Connection lost");
+  });
+});

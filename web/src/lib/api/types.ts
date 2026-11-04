@@ -121,6 +121,8 @@ export interface ExtractedField {
   evidence: Evidence[];
   validation_status: "ok" | "warning" | "error" | "unchecked";
   reviews: Review[];
+  /** Older API processes may omit the inline-history truncation flag. */
+  reviews_truncated?: boolean;
 }
 export interface FieldsResponse {
   extraction_run_id: string | null;

@@ -457,3 +457,72 @@ locale changes, read errors, size/signature checks and server errors. Transport 
 job display are stubbed in this suite; `npm run smoke:auth` separately verifies a
 real synthetic PDF upload and byte-identical original download on port 8001. These
 checks do not establish native file-dialog, browser drag/drop or worker behavior.
+
+## Analyzer field decisions
+
+Opening a correction captures the displayed value, type and review sequence. An
+equivalent refresh or RU/KK switch preserves the draft, reason and comment. A
+newer sequence/value/type or a server 409 blocks submission and leaves the draft
+in the editor for copying; closing discards it. Reopen after checking the current
+field to start a new correction. The original sequence, including zero, is sent
+as `expected_seq`; the client never silently rebases a draft onto newer data.
+
+Approve, correct and reject share a synchronous request guard and explicitly
+disable automatic retries. Inputs and decision controls stay locked until the
+request and cache refresh settle. Closing a pending dialog cannot reset its
+request or reopen another draft; document/field navigation creates separate form
+state and an old receipt only refreshes the original document. An already approved
+field displays a disabled approval button; correction and rejection remain available.
+
+`npm test -- src/components/field-card.test.ts` mounts the real Radix dialog in
+jsdom and covers version conflicts, exact decimals, structured party drafts,
+rapid events, delayed requests/cache refreshes, navigation and both locales.
+Its API is stubbed, so it does not establish real browser focus/layout behavior.
+
+```sh
+NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:field-reviews
+```
+
+This explicit smoke creates one synthetic project, uploads only the local demo PDF,
+waits up to 30 seconds for the ordinary worker, then exercises real field-review
+HTTP requests. It verifies stale 409 rejection, append-only corrections, exact
+decimal strings and repeated approval retaining the corrected value. Evidence is
+written before the final invariant assertion to `.smoke/field-reviews-api-smoke.json`.
+It uses no inline runner, model calls, external service or backend edits. A backend
+failure remains a failed smoke; this check is separate from the frontend unit gates.
+
+
+## Paginated Analyzer field history
+
+The history summary counts all decisions using the displayed `review_seq`, rather
+than the newest 20 embedded events. Complete embedded histories need no extra
+request. Expanding a truncated history reads the first 50 events from
+`GET /documents/{id}/fields/{field_id}/reviews`; a labelled button requests older
+cursor pages. The UI shows newest decisions first, their real sequence numbers,
+and how many events have been loaded. Demo mode uses only decisions taken in the
+current session and applies the same 20/50 limits.
+
+Document, field and displayed sequence own the history cache. New decisions start
+a new snapshot; late responses cannot populate another document/version. Events
+newer than the displayed sequence are excluded until the field refreshes. A locale
+switch or collapse/reopen preserves already loaded pages. Failed requests retain
+visible events and offer an explicit retry; incomplete or invalid pagination never
+claims an empty or complete history. Dates and exact decimal corrections use the
+selected locale, and comments remain escaped source data.
+
+`npm test -- src/components/field-review-history.test.ts src/lib/api/field-history.test.ts`
+checks mounted React behavior and transport/mock pagination. API calls are stubbed
+in the mounted suite; native browser layout, keyboard and PDF behavior require
+separate browser QA.
+
+```sh
+NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:field-history
+```
+
+This explicit smoke creates one synthetic project, uploads `public/demo-contract.pdf`
+and waits for the ordinary worker. It appends 55 actual corrections, verifies the
+20-event inline cap and both 50-event HTTP pages, appends another correction between
+page reads, and checks stable older-page cursors, exact decimal strings and immutable
+predictions. Evidence: `.smoke/field-history-api-smoke.json`. No inline runner, explicit
+model request, external service or backend source edit is used. It checks HTTP and
+worker output, not browser interactions.

@@ -1,40 +1,64 @@
 "use client";
 import { useI18n } from "./i18n-provider";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api/client";
 import type { ExtractedField, ReviewInput } from "@/lib/api/types";
 import { displayFieldValue } from "@/lib/field-values";
 import { FieldValueInputs, correctionValue } from "./field-value-inputs";
 import { ApiProblem } from "./api-problem";
+import { FieldReviewHistory } from "./field-review-history";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent } from "./ui/dialog";
-export function FieldCard({
-  field,
-  documentId,
-  onSource,
-  active,
-}: {
+interface FieldCardProps {
   field: ExtractedField;
   documentId: string;
   onSource: () => void;
   active: boolean;
-}) {
-  const { t, formatLocale, locale } = useI18n();
-  const [edit, setEdit] = useState(false);
+}
+type EditingSnapshot = Pick<ExtractedField, "review_seq" | "current_value" | "value_type">;
+type FieldDecision = { documentId: string; fieldId: string; input: ReviewInput };
+export function FieldCard(props: FieldCardProps) {
+  // A different document/extraction field owns a separate form and pending receipt.
+  return <FieldCardContent key={`${props.documentId}:${props.field.id}`} {...props} />;
+}
+function FieldCardContent({
+  field,
+  documentId,
+  onSource,
+  active,
+}: FieldCardProps) {
+  const { t, locale } = useI18n();
+  // Freeze the displayed value/type/version for this editing visit, not every query refresh.
+  const [edit, setEdit] = useState<EditingSnapshot | null>(null);
+  const sending = useRef(false);
   const client = useQueryClient();
   const mutation = useMutation({
-    mutationFn: (input: ReviewInput) => api.review(documentId, field.id, input),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["fields", documentId] });
-      setEdit(false);
+    mutationFn: (action: FieldDecision) => api.review(action.documentId, action.fieldId, action.input),
+    retry: false,
+    onSuccess: async (_review, action) => {
+      await client.invalidateQueries({ queryKey: ["fields", action.documentId] });
+      setEdit(null);
     },
-    onError: async (error) => {
+    onError: async (error, action) => {
       if (error instanceof ApiError && error.status === 409)
-        await client.invalidateQueries({ queryKey: ["fields", documentId] });
+        await client.invalidateQueries({ queryKey: ["fields", action.documentId] });
     },
+    onSettled: () => { sending.current = false; },
   });
+  const conflict = mutation.error instanceof ApiError && mutation.error.status === 409;
+  const changed = edit !== null && (
+    conflict || edit.review_seq !== field.review_seq ||
+    edit.current_value !== field.current_value || edit.value_type !== field.value_type
+  );
+  const approved = field.reviews.at(-1)?.action === "approve";
+  function send(input: ReviewInput) {
+    // DOM events can repeat before React renders mutation.isPending.
+    if (sending.current || (input.action === "approve" && approved)) return;
+    sending.current = true;
+    mutation.mutate({ documentId, fieldId: field.id, input });
+  }
   const label =
     t.fields[field.field_name as keyof typeof t.fields] ?? field.field_name;
   const value = (v: string | null) => {
@@ -119,22 +143,24 @@ export function FieldCard({
           <Button
             variant="outline"
             size="sm"
-            disabled={mutation.isPending || field.current_value === null}
+            disabled={mutation.isPending || field.current_value === null || approved}
             onClick={() =>
-              mutation.mutate({
+              send({
                 action: "approve",
                 expected_seq: field.review_seq,
               })
             }
           >
-            {t.analyzer.approve}
+            {approved ? t.analyzer.approved : t.analyzer.approve}
           </Button>
           <Button
             variant="ghost"
             size="sm"
+            disabled={mutation.isPending}
             onClick={() => {
+              if (sending.current) return;
               mutation.reset();
-              setEdit(true);
+              setEdit({ review_seq: field.review_seq, current_value: field.current_value, value_type: field.value_type });
             }}
           >
             {t.analyzer.edit}
@@ -144,7 +170,7 @@ export function FieldCard({
             size="sm"
             disabled={mutation.isPending}
             onClick={() =>
-              mutation.mutate({
+              send({
                 action: "reject",
                 expected_seq: field.review_seq,
                 reason_code: "wrong_value",
@@ -157,48 +183,22 @@ export function FieldCard({
       {mutation.error instanceof ApiError && mutation.error.status === 409 && (
         <p role="status">{t.ui.refreshed}</p>
       )}
-      <details className="review-history">
-        <summary>
-          {t.analyzer.history} ({field.reviews.length.toLocaleString(formatLocale)})
-        </summary>
-        {!field.reviews.length ? (
-          <p>{t.analyzer.noHistory}</p>
-        ) : (
-          <ol>
-            {field.reviews.map((r) => (
-              <li key={r.id}>
-                <strong>
-                  {r.action === "approve"
-                    ? t.analyzer.approved
-                    : r.action === "reject"
-                      ? t.ui.rejected
-                      : t.analyzer.corrected}
-                </strong>{" "}
-                · {r.reviewer} ·{" "}
-                <time>{new Date(r.created_at).toLocaleString(formatLocale)}</time>
-                {r.action === "correct" && <p>{value(r.corrected_value)}</p>}
-                <p>
-                  {r.reason_code} {r.comment}
-                </p>
-              </li>
-            ))}
-          </ol>
-        )}
-      </details>
-      <Dialog open={edit} onOpenChange={setEdit}>
+      <FieldReviewHistory field={field} documentId={documentId} />
+      <Dialog open={edit !== null} onOpenChange={(open) => { if (!open) setEdit(null); }}>
         <DialogContent
           title={t.analyzer.editTitle}
           description={t.analyzer.editHelp}
         >
-          <form
-            key={field.review_seq}
+          {edit && <form
             className="form-stack"
+            aria-busy={mutation.isPending}
             onSubmit={(e) => {
               e.preventDefault();
+              if (changed || sending.current) return;
               const data = new FormData(e.currentTarget);
-              mutation.mutate({
+              send({
                 action: "correct",
-                expected_seq: field.review_seq,
+                expected_seq: edit.review_seq,
                 value: correctionValue(data),
                 reason_code: data.get(
                   "reason_code",
@@ -207,37 +207,40 @@ export function FieldCard({
               });
             }}
           >
-            <FieldValueInputs
-              type={field.value_type}
-              value={field.current_value}
-            />
-            {field.value_type === "decimal" && (
-              <p className="small muted">{t.ui.decimalHint}</p>
-            )}
-            <label>
-              {t.analyzer.reason}
-              <select name="reason_code" required>
-                <option value="wrong_value">{t.ui.wrongValue}</option>
-                <option value="ocr_error">{t.ui.ocrError}</option>
-                <option value="wrong_field">{t.ui.wrongField}</option>
-                <option value="formatting">{t.ui.formatting}</option>
-                <option value="other">{t.ui.other}</option>
-              </select>
-            </label>
-            <label>{t.ui.comment}<textarea name="comment" maxLength={2000} />
-            </label>
+            {changed && <p role="alert">{t.analyzer.reviewChanged}</p>}
+            <fieldset className="form-stack field-edit-inputs" disabled={mutation.isPending}>
+              <FieldValueInputs
+                type={edit.value_type}
+                value={edit.current_value}
+              />
+              {edit.value_type === "decimal" && (
+                <p className="small muted">{t.ui.decimalHint}</p>
+              )}
+              <label>
+                {t.analyzer.reason}
+                <select name="reason_code" required>
+                  <option value="wrong_value">{t.ui.wrongValue}</option>
+                  <option value="ocr_error">{t.ui.ocrError}</option>
+                  <option value="wrong_field">{t.ui.wrongField}</option>
+                  <option value="formatting">{t.ui.formatting}</option>
+                  <option value="other">{t.ui.other}</option>
+                </select>
+              </label>
+              <label>{t.ui.comment}<textarea name="comment" maxLength={2000} />
+              </label>
+            </fieldset>
             <ApiProblem error={mutation.error} />
             <div className="dialog-actions">
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setEdit(false)}
+                onClick={() => setEdit(null)}
               >
                 {t.common.cancel}
               </Button>
-              <Button disabled={mutation.isPending}>{t.common.save}</Button>
+              <Button disabled={mutation.isPending || changed}>{t.common.save}</Button>
             </div>
-          </form>
+          </form>}
         </DialogContent>
       </Dialog>
     </article>
