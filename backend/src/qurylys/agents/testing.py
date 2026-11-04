@@ -11,7 +11,7 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatResult
 from pydantic import Field
 
-from qurylys.agents.data import DocumentMeta, FieldView, RetrievalError
+from qurylys.agents.data import DocumentMeta, FieldView, FindingsView, RetrievalError
 from qurylys.retrieval.store import SearchHit
 
 
@@ -73,7 +73,9 @@ class InMemoryAgentData:
         project_hits: list[SearchHit] | None = None,
         norm_hits: list[SearchHit] | None = None,
         project_index_missing: bool = False,
+        findings: FindingsView | None = None,
     ) -> None:
+        self._findings = findings or FindingsView(validated=False)
         self.project_id = project_id
         self._docs = documents or {}  # project_id -> {document_id -> meta}
         self._fields = fields or {}  # document_id -> fields
@@ -99,3 +101,26 @@ class InMemoryAgentData:
     def search_norms(self, query: str, k: int) -> list[SearchHit]:
         self.queries.append(("norms", query, k))
         return self._nhits[:k]
+
+    def list_findings(
+        self,
+        *,
+        status: str | None = None,
+        severity: str | None = None,
+        category: str | None = None,
+        offset: int = 0,
+        limit: int = 10,
+    ) -> FindingsView:
+        self.queries.append(("findings", f"{status}/{severity}/{category}", limit))
+        if not self._findings.validated:
+            return self._findings
+        rows = [
+            f
+            for f in self._findings.items
+            if (status is None or f.status == status)
+            and (severity is None or f.severity == severity)
+            and (category is None or f.category == category)
+        ]
+        return self._findings.model_copy(
+            update={"total": len(rows), "offset": offset, "items": rows[offset : offset + limit]}
+        )

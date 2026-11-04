@@ -55,7 +55,7 @@ from qurylys.inference.base import (
     StructuredRequest,
 )
 from qurylys.research.errors import ModelIdentityError, ResearchError
-from qurylys.research.experiments import recover_orphans
+from qurylys.research.experiments import DEFAULT_LEASE_S, recover_orphans
 from qurylys.research.freeze import verify_frozen
 from qurylys.research.invocation import (
     invocation_config,
@@ -84,7 +84,9 @@ class RunnerSettings:
     config (`params.retry`), never from here."""
 
     sleep: Callable[[float], None] = time.sleep
-    orphan_timeout_s: float = 1900.0  # lease; > celery task_time_limit; explicit resume ignores it
+    orphan_timeout_s: float = (
+        DEFAULT_LEASE_S  # lease; > celery task_time_limit; explicit resume ignores it
+    )
     chunk_size: int = 50
 
 

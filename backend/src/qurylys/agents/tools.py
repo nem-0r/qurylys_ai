@@ -8,8 +8,6 @@ Document ids are validated against the bound project on every call.
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
 import json
 import re
 import time
@@ -64,6 +62,18 @@ class BoqLineArgs(_Args):
 
 class NoArgs(_Args):
     pass
+
+
+class ListFindingsArgs(_Args):
+    status: Literal["open", "confirmed", "dismissed", "resolved_by_correction"] | None = Field(
+        default=None, description="Filter by finding status."
+    )
+    severity: Literal["error", "warning", "info"] | None = Field(
+        default=None, description="Filter by severity."
+    )
+    category: str | None = Field(default=None, max_length=60, description="Filter by category.")
+    limit: int = Field(default=10, ge=1, le=20, description="Page size (1-20).")
+    offset: int = Field(default=0, ge=0, le=10_000, description="Items to skip (pagination).")
 
 
 # --- result ----------------------------------------------------------------------------------
@@ -216,9 +226,11 @@ class ToolRuntime:
             ),
             ToolSpec(
                 "list_findings",
-                "List validation findings/remarks of the current project (замечания, нарушения; "
-                "валидация ескертулері).",
-                NoArgs,
+                "List validation findings/remarks of the current project's latest validation run "
+                "(замечания, нарушения, расхождения; валидация ескертулері). Paginated "
+                "(limit/offset), optional filters status/severity/category; also returns "
+                "whole-run counts by severity and status.",
+                ListFindingsArgs,
                 self._list_findings,
             ),
         ]
@@ -472,20 +484,48 @@ class ToolRuntime:
             data["difference"] = _fmt(stated_q - computed)
         return ToolResult(status="ok", data=data)
 
-    def _list_findings(self, args: NoArgs) -> ToolResult:
-        unavailable = ToolResult(
-            status="unavailable",
-            message="validation module not available yet",
-            data={"error_code": "validation_unavailable"},
+    def _list_findings(self, args: ListFindingsArgs) -> ToolResult:
+        view = self._data.list_findings(
+            status=args.status,
+            severity=args.severity,
+            category=args.category,
+            offset=args.offset,
+            limit=args.limit,
         )
-        try:
-            if importlib.util.find_spec("qurylys.validation") is None:
-                return unavailable
-            mod = importlib.import_module("qurylys.validation")
-        except ImportError:
-            return unavailable
-        fn = getattr(mod, "list_findings_for_agent", None)
-        if fn is None:
-            return unavailable
-        findings = fn(self._data)  # contract to be defined when validation/ lands
-        return ToolResult(status="ok", data={"items": list(findings)[:20]})
+        if not view.validated:
+            return ToolResult(
+                status="empty",
+                message=f"validation has not been run for this project; {NOT_FOUND_RU}",
+                data={"items": [], "validated": False},
+            )
+        items = [
+            {
+                "finding_id": f.finding_id,
+                "category": f.category,
+                "severity": f.severity,
+                "rule_id": f.rule_id,
+                "status": f.status,
+                "explanation": _trunc(f.explanation, 300),
+                "document_id": f.document_id,
+                "expected": f.expected,
+                "actual": f.actual,
+                "affected_fields": f.affected_fields,
+            }
+            for f in view.items
+        ]
+        data: dict[str, Any] = {
+            "validated": True,
+            "run_id": view.run_id,
+            "run_status": view.run_status,
+            "total_matching": view.total,
+            "offset": view.offset,
+            "has_more": view.offset + len(items) < view.total,
+            "by_severity": view.by_severity,
+            "by_status": view.by_status,
+            "items": items,
+        }
+        if not items:
+            return ToolResult(
+                status="empty", message=f"no findings match; {NOT_FOUND_RU}", data=data
+            )
+        return ToolResult(status="ok", data=data)

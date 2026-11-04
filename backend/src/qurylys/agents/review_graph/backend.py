@@ -20,6 +20,7 @@ from qurylys.api.errors import ApiProblem
 from qurylys.db.models import (
     ExtractedField,
     ExtractionRun,
+    FindingEvent,
     FindingField,
     ValidationFinding,
 )
@@ -195,8 +196,69 @@ class SqlReviewBackend:
             with self._sf() as s:
                 self._apply(s, finding, decision)
         except ApiProblem as exc:
+            if exc.status == 409 and self._already_applied(finding, decision):
+                # Replay after a crash between the business commit and the checkpoint write
+                # (B3 #20): the decision is already in the audit trail; do not re-apply or
+                # report it as rejected.
+                return {"outcome": "applied", "problem": None}
             return {"outcome": "rejected", "problem": _problem(exc)}
         return {"outcome": "applied", "problem": None}
+
+    def _already_applied(self, finding: dict[str, Any], d: dict[str, Any]) -> bool:
+        """True iff the finding's current state/audit trail is exactly the result of this
+        decision (same reviewer, comment and target), i.e. a committed earlier attempt."""
+        try:
+            fid = uuid.UUID(finding["id"])
+            actor = str(d.get("reviewer") or "local")
+            kind = d["decision"]
+            expected_version = int(d["expected_version"])
+            with self._sf() as s:
+                row = s.get(ValidationFinding, fid)
+                last = s.scalar(
+                    select(FindingEvent)
+                    .where(FindingEvent.finding_id == fid)
+                    .order_by(FindingEvent.seq.desc())
+                    .limit(1)
+                )
+                if row is None or last is None or last.actor != actor:
+                    return False
+                if kind in ("confirm", "dismiss"):
+                    target = "confirmed" if kind == "confirm" else "dismissed"
+                    return (
+                        row.status == target
+                        and row.version == expected_version + 1
+                        and last.event_type == "status_changed"
+                        and last.to_status == target
+                        and last.comment == d.get("comment")
+                    )
+                # correct: a comment event written in the same transaction as the field review
+                comment = d.get("comment")
+                if last.event_type != "comment" or not (last.comment or "").startswith(
+                    "correction of "
+                ):
+                    return False
+                if (last.comment or "").endswith(f": {comment}") != bool(comment):
+                    return False
+                field_ids = finding.get("field_ids", [])
+                wanted = d.get("field_id") or (field_ids[0] if len(field_ids) == 1 else None)
+                field = s.get(ExtractedField, uuid.UUID(wanted)) if wanted else None
+                if field is None or d.get("expected_field_seq") is None:
+                    return False
+                run = s.get(ExtractionRun, field.extraction_run_id)
+                latest = (
+                    review_service.latest_review(s, run.document_id, field.field_name)
+                    if run
+                    else None
+                )
+                return bool(
+                    latest is not None
+                    and latest.action == "correct"
+                    and latest.seq == int(d["expected_field_seq"]) + 1
+                    and latest.reviewer == actor
+                    and latest.corrected_value == d.get("corrected_value")
+                )
+        except Exception:
+            return False
 
     def _apply(self, s: Session, finding: dict[str, Any], d: dict[str, Any]) -> None:
         fid = uuid.UUID(finding["id"])

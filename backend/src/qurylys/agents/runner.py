@@ -16,11 +16,12 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, To
 
 from qurylys.agents.answer_checks import (
     RETRY_NUDGE,
+    UNGROUNDED_FALLBACK,
     needs_tool_retry,
     normalize_citations,
     unsupported_fallback,
 )
-from qurylys.agents.grounding import looks_like_injection, ungrounded_numbers
+from qurylys.agents.grounding import looks_like_injection, strip_list_markers, ungrounded_numbers
 from qurylys.agents.guard import GuardedChat, message_text
 from qurylys.agents.prompts import SYSTEM_PROMPT
 from qurylys.agents.schemas import ChatAnswer, Citation, ToolTraceEntry, Usage
@@ -288,11 +289,19 @@ class AgentRunner:
             t.status == "ok" and t.tool != "calculate_boq_line" for t in trace
         ):
             warnings.append("answer_without_citations")
-        bad_numbers = ungrounded_numbers(answer, tool_texts)
+        bad_numbers = ungrounded_numbers(strip_list_markers(answer), tool_texts)
+        verified = True
         if bad_numbers:
+            # A4: a figure that no tool returned (nor the user wrote) is never shown as a fact:
+            # the answer is replaced by a safe fallback and the turn is flagged unverified.
             warnings.append("ungrounded_numbers:" + ",".join(bad_numbers[:10]))
+            warnings.append("answer_replaced_ungrounded_numbers")
+            answer = UNGROUNDED_FALLBACK
+            final_citations = []
+            verified = False
         return ChatAnswer(
             conversation_id=conv,
+            verified=verified,
             answer=answer,
             citations=final_citations,
             tool_trace=trace,

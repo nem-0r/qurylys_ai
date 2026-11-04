@@ -40,3 +40,8 @@ class ChatAnswer(BaseModel):
     model: str
     usage: Usage = Field(default_factory=Usage)
     warnings: list[str] = Field(default_factory=list)
+    verified: bool = Field(
+        default=True,
+        description="False: the model answer contained numbers not found in tool output and "
+        "was replaced by a safe fallback (see warnings).",
+    )

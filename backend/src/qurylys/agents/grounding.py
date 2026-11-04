@@ -27,6 +27,14 @@ def numbers_in(text: str) -> set[str]:
     return out
 
 
+_LIST_MARKER = re.compile(r"(?m)^[ \t]*(?:[-*•]\s*)?\d{1,2}[.)](?=\s)")
+
+
+def strip_list_markers(text: str) -> str:
+    """Enumeration markers ("1.", "2)") are not claims about the data."""
+    return _LIST_MARKER.sub(" ", text)
+
+
 def ungrounded_numbers(answer: str, allowed_sources: list[str]) -> list[str]:
     allowed: set[str] = set()
     for src in allowed_sources:

@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import threading
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol
@@ -64,6 +65,7 @@ class E5Embedder:
         batch_size: int = 8,
         max_seq_length: int = 512,
         on_ledger: LedgerHook | None = None,
+        max_concurrency: int = 2,
     ) -> None:
         self._model_id = model_id
         self._revision = revision
@@ -74,6 +76,8 @@ class E5Embedder:
         self._max_seq_length = max_seq_length
         self._on_ledger = on_ledger
         self._model: SentenceTransformer | None = None
+        self._load_lock = threading.Lock()
+        self._infer_sem = threading.BoundedSemaphore(max_concurrency)
         self.device: str | None = None
 
     @property
@@ -97,33 +101,40 @@ class E5Embedder:
         """unloaded | loading | ready | failed (for readiness reporting)."""
         return self._state
 
+    def _build_model(self) -> SentenceTransformer:
+        import torch
+        from sentence_transformers import SentenceTransformer
+
+        self.device = self._device_pref or ("mps" if torch.backends.mps.is_available() else "cpu")
+        model = SentenceTransformer(self._model_id, device=self.device, revision=self._revision)
+        model.max_seq_length = self._max_seq_length
+        return model
+
     def load(self) -> None:
+        """Single-flight: concurrent callers (warmup, chat, workers' threads) wait for ONE load."""
         if self._model is not None:
             return
-        self._state = "loading"
-        try:
-            import torch
-            from sentence_transformers import SentenceTransformer
-
-            self.device = self._device_pref or (
-                "mps" if torch.backends.mps.is_available() else "cpu"
-            )
-            model = SentenceTransformer(self._model_id, device=self.device, revision=self._revision)
-            model.max_seq_length = self._max_seq_length
-        except Exception as exc:
-            self._state = "failed"
-            self.last_error = type(exc).__name__
-            raise
-        self._model = model
-        self._state = "ready"
-        self.last_error = None
+        with self._load_lock:
+            if self._model is not None:  # loaded by the thread we waited for
+                return
+            self._state = "loading"
+            try:
+                model = self._build_model()
+            except Exception as exc:
+                self._state = "failed"
+                self.last_error = type(exc).__name__
+                raise
+            self._model = model
+            self._state = "ready"
+            self.last_error = None
 
     def unload(self) -> None:
         """Drop the model and release accelerator memory."""
         import gc
 
-        self._model = None
-        self._state = "unloaded"
+        with self._load_lock:
+            self._model = None
+            self._state = "unloaded"
         gc.collect()
         try:
             import torch
@@ -139,7 +150,7 @@ class E5Embedder:
         self.load()
         assert self._model is not None
         started = time.perf_counter()
-        with torch.inference_mode():
+        with self._infer_sem, torch.inference_mode():  # bounded concurrent inference
             arr = self._model.encode(
                 prefixed,
                 batch_size=self._batch_size,

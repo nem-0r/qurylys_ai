@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from functools import lru_cache
 from typing import Annotated, Any, Literal
@@ -31,6 +32,7 @@ from qurylys.db.session import SessionLocal, get_db
 from qurylys.inference.base import LlmCallError
 from qurylys.research.ledger import DbLedgerWriter
 
+log = logging.getLogger(__name__)
 router = APIRouter(tags=["reviews"])
 Db = Annotated[Session, Depends(get_db)]
 
@@ -102,6 +104,8 @@ class ReviewSessionOut(BaseModel):
     session_id: uuid.UUID
     project_id: uuid.UUID
     status: Literal["awaiting_review", "completed", "stalled"]
+    # stalled sessions with a checkpoint to continue from; POST /reviews/{id}/recover
+    resumable: bool = False
     pending: dict[str, Any] | None
     progress: dict[str, Any]
     history: list[dict[str, Any]]
@@ -113,6 +117,17 @@ class ReviewSessionOut(BaseModel):
 
 def _config(session_id: uuid.UUID) -> dict[str, Any]:
     return {"configurable": {"thread_id": str(session_id)}}
+
+
+def _advance(rt: ReviewRuntime, graph_input: Any, session_id: uuid.UUID) -> bool:
+    """Run the graph; a crash inside a node leaves a checkpoint, so it is reported as a
+    stalled (resumable) session by the caller's `_view`, not as an opaque 500."""
+    try:
+        rt.graph.invoke(graph_input, _config(session_id))
+    except Exception:
+        log.exception("review session %s stalled inside a node", session_id)
+        return False
+    return True
 
 
 def _view(rt: ReviewRuntime, session_id: uuid.UUID) -> ReviewSessionOut:
@@ -128,12 +143,13 @@ def _view(rt: ReviewRuntime, session_id: uuid.UUID) -> ReviewSessionOut:
     elif report is not None and not snap.next:
         status = "completed"
     else:
-        status = "stalled"  # interrupted mid-node (process died); not resumable via the API
+        status = "stalled"  # interrupted mid-node (process died); continue via /recover
     history = list(values.get("decisions", []))
     return ReviewSessionOut(
         session_id=session_id,
         project_id=uuid.UUID(values["project_id"]),
         status=status,
+        resumable=status == "stalled" and bool(snap.next),
         pending=pending,
         progress={
             "iteration": values.get("iteration", 0),
@@ -156,12 +172,21 @@ def start_review(
 ) -> ReviewSessionOut:
     get_project_or_404(db, project_id)
     session_id = uuid.uuid4()
-    rt.graph.invoke(
+    ok = _advance(
+        rt,
         {"session_id": str(session_id), "project_id": str(project_id), "decisions": []},
-        _config(session_id),
+        session_id,
     )
     response.headers["Location"] = f"/api/v1/reviews/{session_id}"
-    return _view(rt, session_id)
+    try:
+        return _view(rt, session_id)
+    except ApiProblem:
+        if ok:
+            raise
+        # failed before the first checkpoint: nothing to recover, say so (not a misleading 404)
+        raise ApiProblem(
+            503, "review-start-failed", "Review could not start", "Retry starting the review"
+        ) from None
 
 
 @router.get("/reviews/{session_id}", response_model=ReviewSessionOut)
@@ -191,7 +216,7 @@ def resume_review(session_id: uuid.UUID, body: ResumeBody, rt: Runtime) -> Revie
                 pending_finding_id=pending_id,
             )  # fmt: skip
         payload = body.model_dump(mode="json")
-        rt.graph.invoke(Command(resume=payload), _config(session_id))
+        _advance(rt, Command(resume=payload), session_id)
         out = _view(rt, session_id)
     last = out.history[-1] if out.history else None
     if last is not None and last["outcome"] == "rejected" and last.get("problem"):
@@ -202,3 +227,24 @@ def resume_review(session_id: uuid.UUID, body: ResumeBody, rt: Runtime) -> Revie
             pending_finding_id=(out.pending or {}).get("finding", {}).get("id"),
         )  # fmt: skip
     return out
+
+
+@router.post("/reviews/{session_id}/recover", response_model=ReviewSessionOut)
+def recover_review(session_id: uuid.UUID, rt: Runtime) -> ReviewSessionOut:
+    """Continue a `stalled` session from its last checkpoint (the node that died is re-run; a
+    decision that was already committed is recognised and not applied twice)."""
+    with rt.lock(str(session_id)) as got:
+        if not got:
+            raise ApiProblem(
+                409, "review-in-progress", "Review session busy",
+                "Another request is being processed for this session",
+            )  # fmt: skip
+        current = _view(rt, session_id)  # 404 if unknown
+        if not current.resumable:
+            raise ApiProblem(
+                409, "not-stalled", "Nothing to recover",
+                f"The session is {current.status}; only a stalled session with a checkpoint "
+                "can be recovered",
+            )  # fmt: skip
+        _advance(rt, None, session_id)
+        return _view(rt, session_id)

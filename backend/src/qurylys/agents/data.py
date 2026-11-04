@@ -7,11 +7,14 @@ project id, so a tool cannot be pointed at another project.
 from __future__ import annotations
 
 import uuid
+from collections import Counter
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Literal, Protocol
 
 from pydantic import BaseModel
 from qdrant_client.http.exceptions import UnexpectedResponse
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session, selectinload
 
 from qurylys.db.models import (
@@ -20,12 +23,14 @@ from qurylys.db.models import (
     FieldEvidence,
     FieldReview,
     ProcessingJob,
+    ValidationFinding,
 )
 from qurylys.documents import review as review_service
 from qurylys.retrieval.chunking import Corpus
 from qurylys.retrieval.embedder import Embedder
 from qurylys.retrieval.indexing import current_index_version
 from qurylys.retrieval.store import QdrantIndex, SearchHit
+from qurylys.validation import service as validation_service
 
 
 class RetrievalError(Exception):
@@ -62,6 +67,32 @@ class FieldView(BaseModel):
     evidence: list[EvidenceView]
 
 
+class FindingView(BaseModel):
+    finding_id: str
+    category: str
+    severity: str
+    rule_id: str
+    status: str
+    explanation: str
+    document_id: str | None
+    expected: str | None
+    actual: str | None
+    affected_fields: list[str]
+
+
+class FindingsView(BaseModel):
+    """One page of the project's latest validation run + whole-run summary."""
+
+    validated: bool  # False: validation was never run for the project
+    run_id: str | None = None
+    run_status: str | None = None
+    total: int = 0
+    offset: int = 0
+    by_severity: dict[str, int] = {}
+    by_status: dict[str, int] = {}
+    items: list[FindingView] = []
+
+
 class AgentData(Protocol):
     def get_document(self, document_id: str) -> DocumentMeta | None:
         """None when absent OR belonging to another project (indistinguishable)."""
@@ -73,6 +104,18 @@ class AgentData(Protocol):
 
     def search_norms(self, query: str, k: int) -> list[SearchHit]: ...
 
+    def list_findings(
+        self,
+        *,
+        status: str | None = None,
+        severity: str | None = None,
+        category: str | None = None,
+        offset: int = 0,
+        limit: int = 10,
+    ) -> FindingsView:
+        """Findings of the bound project's latest validation run (paginated, filtered)."""
+        ...
+
 
 def _as_uuid(value: str) -> uuid.UUID | None:
     try:
@@ -82,24 +125,40 @@ def _as_uuid(value: str) -> uuid.UUID | None:
 
 
 class SqlAgentData:
+    """`session` is either a ready Session (tests; the caller owns its lifetime) or a session
+    factory: then every data call opens a SHORT session and closes it before returning, so no
+    connection/transaction is held while the model thinks between tool calls (B3 #17)."""
+
     def __init__(
         self,
-        session: Session,
+        session: Session | Callable[[], Session],
         project_id: uuid.UUID,
         *,
         index: QdrantIndex | None,
         embedder: Embedder | None,
     ) -> None:
-        self._s = session
+        self._session = session
         self._project_id = project_id
         self._index = index
         self._embedder = embedder
 
+    @contextmanager
+    def _db(self) -> Iterator[Session]:
+        if isinstance(self._session, Session):
+            yield self._session
+            return
+        with self._session() as s:
+            yield s
+
     def get_document(self, document_id: str) -> DocumentMeta | None:
+        with self._db() as s:
+            return self._get_document(s, document_id)
+
+    def _get_document(self, s: Session, document_id: str) -> DocumentMeta | None:
         doc_uuid = _as_uuid(document_id)
         if doc_uuid is None:
             return None
-        d = self._s.scalar(
+        d = s.scalar(
             select(Document).where(Document.id == doc_uuid, Document.project_id == self._project_id)
         )
         if d is None:
@@ -115,10 +174,14 @@ class SqlAgentData:
         )
 
     def get_fields(self, document_id: str) -> list[FieldView]:
+        with self._db() as s:
+            return self._get_fields(s, document_id)
+
+    def _get_fields(self, s: Session, document_id: str) -> list[FieldView]:
         doc_uuid = _as_uuid(document_id)
-        if doc_uuid is None or self.get_document(document_id) is None:
+        if doc_uuid is None or self._get_document(s, document_id) is None:
             return []
-        run_id = self._s.scalar(
+        run_id = s.scalar(
             select(ProcessingJob.current_run_id)
             .where(ProcessingJob.document_id == doc_uuid, ProcessingJob.current_run_id.is_not(None))
             .order_by(ProcessingJob.created_at.desc(), ProcessingJob.id.desc())
@@ -127,7 +190,7 @@ class SqlAgentData:
         if run_id is None:
             return []
         fields = list(
-            self._s.scalars(
+            s.scalars(
                 select(ExtractedField)
                 .where(ExtractedField.extraction_run_id == run_id)
                 .options(selectinload(ExtractedField.evidence).selectinload(FieldEvidence.page))
@@ -136,9 +199,7 @@ class SqlAgentData:
         )
         out: list[FieldView] = []
         for f in fields:
-            latest: FieldReview | None = review_service.latest_review(
-                self._s, doc_uuid, f.field_name
-            )
+            latest: FieldReview | None = review_service.latest_review(s, doc_uuid, f.field_name)
             current = review_service.effective_value(f, latest)
             out.append(
                 FieldView(
@@ -195,3 +256,79 @@ class SqlAgentData:
 
     def search_norms(self, query: str, k: int) -> list[SearchHit]:
         return self._search(Corpus.NORMS, query, k)
+
+    def list_findings(
+        self,
+        *,
+        status: str | None = None,
+        severity: str | None = None,
+        category: str | None = None,
+        offset: int = 0,
+        limit: int = 10,
+    ) -> FindingsView:
+        with self._db() as s:
+            run = validation_service.latest_run(s, self._project_id)
+            if run is None:
+                return FindingsView(validated=False)
+            # project_id is bound server side AND required on the row (defense in depth)
+            base = (
+                ValidationFinding.project_id == self._project_id,
+                ValidationFinding.validation_run_id == run.id,
+            )
+            conds = list(base)
+            if status is not None:
+                conds.append(ValidationFinding.status == status)
+            if severity is not None:
+                conds.append(ValidationFinding.severity == severity)
+            if category is not None:
+                conds.append(ValidationFinding.category == category)
+            summary = s.execute(
+                select(ValidationFinding.severity, ValidationFinding.status, func.count())
+                .where(*base)
+                .group_by(ValidationFinding.severity, ValidationFinding.status)
+            ).all()
+            by_sev: Counter[str] = Counter()
+            by_status: Counter[str] = Counter()
+            for sev, st, n in summary:
+                by_sev[sev] += n
+                by_status[st] += n
+            total = s.scalar(select(func.count()).select_from(ValidationFinding).where(*conds)) or 0
+            rows = s.scalars(
+                select(ValidationFinding)
+                .where(*conds)
+                .order_by(
+                    case(
+                        (ValidationFinding.severity == "error", 0),
+                        (ValidationFinding.severity == "warning", 1),
+                        else_=2,
+                    ),
+                    ValidationFinding.created_at,
+                    ValidationFinding.id,
+                )
+                .offset(offset)
+                .limit(limit)
+            ).all()
+            return FindingsView(
+                validated=True,
+                run_id=str(run.id),
+                run_status=run.status,
+                total=total,
+                offset=offset,
+                by_severity=dict(by_sev),
+                by_status=dict(by_status),
+                items=[
+                    FindingView(
+                        finding_id=str(f.id),
+                        category=f.category,
+                        severity=f.severity,
+                        rule_id=f.rule_id,
+                        status=f.status,
+                        explanation=f.explanation,
+                        document_id=str(f.document_id) if f.document_id else None,
+                        expected=format(f.expected, "f") if f.expected is not None else None,
+                        actual=format(f.actual, "f") if f.actual is not None else None,
+                        affected_fields=list(f.affected_fields or []),
+                    )
+                    for f in rows
+                ],
+            )

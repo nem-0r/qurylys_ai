@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import math
 import threading
 from decimal import Decimal
+from functools import lru_cache
 from typing import Any, Protocol, runtime_checkable
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from qurylys.core.config import ModelPrice
 from qurylys.inference.base import (
@@ -20,6 +25,57 @@ from qurylys.inference.base import (
     ModelConfig,
     StructuredRequest,
 )
+
+# --- token accounting (B3 #19 / #23) ------------------------------------------------------------
+#
+# No tokenizer is bundled, so tokens are estimated from characters with ratios CALIBRATED on the
+# real local model (Ollama qwen3:4b-instruct-2507-q4_K_M, `usage.prompt_tokens`, 2026-11-04):
+#
+#   content (this repo's synthetic RU / KZ / mixed contract text)   1.62 - 1.75 chars/token
+#   BoQ-like table rows (numbers, '|', thousands separators)        1.47
+#   prose with many 5-digit numbers (random)                        1.26
+#   digits only                                                     1.00
+#   repeated identical sentence (BPE merges well; not representative) 3.5 - 4.3
+#
+# The old `chars / 3` (and the 30 000-char default cap) therefore undercounted RU/KZ text by
+# ~2x: 30 000 chars of number-heavy text is ~23 500 tokens > the 8 192-token window.
+CHARS_PER_TOKEN_MEASURED_MIN = 1.26  # worst realistic text (digits/prose mix)
+FIT_CHARS_PER_TOKEN = 1.2  # context fitting: a little below the worst measured realistic text
+UPPER_CHARS_PER_TOKEN = 1.0  # digits only: the measured floor
+COST_SAFETY_FACTOR = 1.25  # extra margin on top of the floor for the cost upper bound
+ASTRAL_EXTRA_TOKENS = 3  # emoji/symbols outside the BMP cost several byte-level tokens each
+MESSAGE_OVERHEAD_TOKENS = 64  # chat template, role markers, response_format wrapper
+TRUNCATION_RATIO = 0.95  # prompt_tokens >= 95% of the window => the prompt was cut
+
+
+def _astral(text: str) -> int:
+    return sum(1 for c in text if ord(c) > 0xFFFF)
+
+
+def estimate_tokens_fit(text: str) -> int:
+    """Conservative token count for fitting text into a context window."""
+    return math.ceil(len(text) / FIT_CHARS_PER_TOKEN) + ASTRAL_EXTRA_TOKENS * _astral(text)
+
+
+def estimate_tokens_upper(text: str) -> int:
+    """Upper bound used for spend reservations: floor ratio x safety factor + astral surcharge."""
+    return math.ceil(len(text) * COST_SAFETY_FACTOR / UPPER_CHARS_PER_TOKEN) + (
+        ASTRAL_EXTRA_TOKENS * _astral(text)
+    )
+
+
+class InferenceLimits(BaseSettings):
+    """QURYLYS_LLM_*: the serving context window. 8192 is what the local Ollama reported/enforced
+    when measured; set it to the real `num_ctx` / OLLAMA_CONTEXT_LENGTH of the server."""
+
+    model_config = SettingsConfigDict(env_file=".env", env_prefix="QURYLYS_LLM_", extra="ignore")
+
+    context_tokens: int = 8192
+
+
+@lru_cache
+def get_context_tokens() -> int:
+    return InferenceLimits().context_tokens
 
 
 class InMemoryLedger:
@@ -117,8 +173,17 @@ class BudgetGuard:
         price = self._prices.get(self.config.model_id)
         if price is None:
             raise BudgetExceededError(f"no price for hosted model {self.config.model_id!r}")
-        chars = len(request.system) + len(request.user) + len(str(request.json_schema))
-        in_tok = Decimal(chars) / 3 + 1  # upper bound: >= 1 token per 3 chars is pessimistic
+        # Upper bound of the FULL payload (system + user + schema + template overhead), never
+        # below what the provider can bill: calibrated floor ratio x safety factor, then capped
+        # by the model's context window (a request cannot carry more input than that).
+        payload = (
+            request.system + request.user + json.dumps(request.json_schema, ensure_ascii=False)
+        )
+        in_tokens = estimate_tokens_upper(payload) + MESSAGE_OVERHEAD_TOKENS
+        window = self.config.extra.get("context_tokens")
+        if isinstance(window, int) and window > 0:
+            in_tokens = min(in_tokens, window)
+        in_tok = Decimal(in_tokens)
         out_tok = Decimal(self.config.max_output_tokens)
         return (in_tok * price.input_per_1m + out_tok * price.output_per_1m) / Decimal(1_000_000)
 

@@ -26,11 +26,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import structlog
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy import select
+from qdrant_client.http.exceptions import UnexpectedResponse
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from qurylys.core.config import get_settings
@@ -61,6 +63,7 @@ class IndexSettings(BaseSettings):
     warm_embedder: bool = True  # API lifespan warms E5 only if chat is also configured
     sweep_grace_s: int = Field(default=120, ge=0)
     sweep_batch: int = Field(default=50, ge=1)
+    verify_batch: int = Field(default=20, ge=0)  # indexed docs whose Qdrant count is sampled/sweep
 
 
 @lru_cache
@@ -284,10 +287,24 @@ def gc_old_versions(index: QdrantIndex, keep_version: str | None = None) -> None
     index.delete_other_versions(Corpus.PROJECT_DOCS, keep_version or current_index_version())
 
 
+def _latest_run_subquery() -> Any:
+    return (
+        select(ExtractionRun.id)
+        .where(ExtractionRun.document_id == Document.id)
+        .order_by(ExtractionRun.created_at.desc(), ExtractionRun.id.desc())
+        .limit(1)
+        .correlate(Document)
+        .scalar_subquery()
+    )
+
+
 def find_unindexed(session_factory: SessionFactory) -> list[tuple[uuid.UUID, uuid.UUID]]:
-    """(document_id, latest_run_id) of processed documents whose index is missing, stale (older
-    index_version) or stuck in ``pending`` for longer than the grace period. ``failed`` documents
-    are not retried blindly (that would loop on a permanent error)."""
+    """(document_id, latest_run_id) of processed documents whose index is missing, stale or stuck.
+
+    Selected: ``not_indexed`` / ``pending`` past the grace period; an ``index_version`` other
+    than the current one; and ``indexed`` documents whose ``indexed_run_id`` is not the latest
+    extraction run (a reprocess whose enqueue was lost). ``failed`` documents are not retried
+    blindly (that would loop on a permanent error)."""
     cfg = get_index_settings()
     cutoff = datetime.now(UTC) - timedelta(seconds=cfg.sweep_grace_s)
     out: list[tuple[uuid.UUID, uuid.UUID]] = []
@@ -298,7 +315,11 @@ def find_unindexed(session_factory: SessionFactory) -> list[tuple[uuid.UUID, uui
                 Document.status == "PROCESSED",
                 Document.updated_at < cutoff,
                 Document.index_status.in_(("not_indexed", "pending"))
-                | (Document.index_version.is_distinct_from(cfg.project_index_version)),
+                | (Document.index_version.is_distinct_from(cfg.project_index_version))
+                | (
+                    (Document.index_status == "indexed")
+                    & Document.indexed_run_id.is_distinct_from(_latest_run_subquery())
+                ),
             )
             .order_by(Document.updated_at)
             .limit(cfg.sweep_batch)
@@ -310,15 +331,92 @@ def find_unindexed(session_factory: SessionFactory) -> list[tuple[uuid.UUID, uui
     return out
 
 
+def _missing_in_index(
+    session_factory: SessionFactory, index: QdrantIndex
+) -> list[tuple[uuid.UUID, uuid.UUID]]:
+    """Randomly sampled `indexed` documents whose Qdrant point count differs from the recorded
+    chunk count (points lost, or the collection was wiped / restored empty). They are reset to
+    ``pending`` so the normal grace/enqueue path re-indexes them. If Qdrant is unreachable
+    nothing is reset (an outage must not trigger a mass re-index)."""
+    cfg = get_index_settings()
+    cutoff = datetime.now(UTC) - timedelta(seconds=cfg.sweep_grace_s)
+    lost: list[tuple[uuid.UUID, uuid.UUID]] = []
+    with session_factory() as s:
+        sample = s.execute(
+            select(Document.id, Document.indexed_chunk_count)
+            .where(
+                Document.status == "PROCESSED",
+                Document.index_status == "indexed",
+                Document.index_version == cfg.project_index_version,
+                Document.updated_at < cutoff,
+            )
+            .order_by(func.random())
+            .limit(cfg.verify_batch)
+        ).all()
+        runs = {doc_id: latest_run_id(s, doc_id) for doc_id, _ in sample}
+    for doc_id, expected in sample:
+        try:
+            found = index.count(Corpus.PROJECT_DOCS, doc_id=str(doc_id))
+        except UnexpectedResponse as exc:
+            if exc.status_code != 404:  # 404 = collection is gone
+                log.warning("index.verify_unavailable", status=exc.status_code)
+                return lost
+            found = 0
+        except Exception as exc:
+            log.warning("index.verify_unavailable", exc_type=type(exc).__name__)
+            return lost
+        run = runs[doc_id]
+        if found != (expected or 0) and run is not None:
+            log.warning("index.lost_points", document_id=str(doc_id), found=found)
+            _set_state(session_factory, doc_id, index_status="pending")
+            lost.append((doc_id, run))
+    return lost
+
+
 def sweep_unindexed(
-    session_factory: SessionFactory, enqueue: Callable[[uuid.UUID, uuid.UUID], None]
+    session_factory: SessionFactory,
+    enqueue: Callable[[uuid.UUID, uuid.UUID], None],
+    *,
+    index: QdrantIndex | None = None,
+    verify: bool = True,
 ) -> int:
-    """Re-enqueue lost / outdated index work. Returns the number enqueued."""
+    """Re-enqueue lost / outdated / vanished index work. Returns the number enqueued."""
+    todo = find_unindexed(session_factory)
+    if verify:
+        try:
+            todo += _missing_in_index(session_factory, index or get_index())
+        except Exception as exc:  # verification is best effort; never block the sweep
+            log.warning("index.verify_failed", exc_type=type(exc).__name__)
     n = 0
-    for doc_id, run_id in find_unindexed(session_factory):
+    for doc_id, run_id in todo:
         try:
             enqueue(doc_id, run_id)
             n += 1
         except Exception as exc:
             log.error("index.sweep_enqueue_failed", document_id=str(doc_id), error=str(exc))
+    return n
+
+
+def rebuild_all(
+    session_factory: SessionFactory,
+    enqueue: Callable[[uuid.UUID, uuid.UUID], None],
+    *,
+    project_id: uuid.UUID | None = None,
+) -> int:
+    """Operator rebuild of the whole index from the originals (e.g. after Qdrant data loss):
+    resets every processed document to ``not_indexed`` and enqueues its latest run."""
+    with session_factory() as s:
+        stmt = select(Document.id).where(Document.status == "PROCESSED")
+        if project_id is not None:
+            stmt = stmt.where(Document.project_id == project_id)
+        ids = list(s.scalars(stmt))
+        todo = [(d, r) for d in ids if (r := latest_run_id(s, d)) is not None]
+    n = 0
+    for doc_id, run_id in todo:
+        _set_state(session_factory, doc_id, index_status="not_indexed", index_error=None)
+        try:
+            enqueue(doc_id, run_id)
+            n += 1
+        except Exception as exc:
+            log.error("index.rebuild_enqueue_failed", document_id=str(doc_id), error=str(exc))
     return n

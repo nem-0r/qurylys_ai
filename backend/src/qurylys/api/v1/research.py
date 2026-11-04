@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import logging
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -36,6 +37,7 @@ from qurylys.research import experiments as svc
 from qurylys.research.errors import ResearchError
 from qurylys.research.freeze import FreezeInputs, freeze_config
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/research", tags=["research"])
 Db = Annotated[Session, Depends(get_db)]
 
@@ -374,12 +376,17 @@ def pause_run(run_id: uuid.UUID, db: Db) -> RunOut:
 
 
 @router.post("/runs/{run_id}/resume", status_code=202, response_model=RunOut)
-def resume_run(run_id: uuid.UUID, db: Db, enqueue: RunEnqueuer) -> RunOut:
+def resume_run(run_id: uuid.UUID, db: Db, enqueue: RunEnqueuer, force: bool = False) -> RunOut:
+    """Resume re-queues only claims whose lease expired; `force=true` is the operator override
+    that treats every started call as orphaned (use only when no worker is alive)."""
     _run_or_404(db, run_id)
     with _problems():
-        run = svc.resume_run(db, run_id)
+        run = svc.resume_run(db, run_id, force=force)
         db.commit()
-    enqueue(run.id)
+    try:
+        enqueue(run.id)
+    except Exception:  # state is durable; the beat-scheduled reconciler republishes
+        log.exception("research resume: enqueue failed for %s; reconciler will retry", run.id)
     return _run_out(run)
 
 

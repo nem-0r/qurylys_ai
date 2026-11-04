@@ -29,6 +29,7 @@ from qurylys.inference.base import (
     ModelConfig,
     StructuredRequest,
 )
+from qurylys.inference.budget import TRUNCATION_RATIO, get_context_tokens
 from qurylys.inference.endpoint import base_url_is_local, validate_extra_body
 
 
@@ -179,6 +180,7 @@ class OpenAICompatibleLlm:
         usage = data.get("usage") or {}
         in_tok = usage.get("prompt_tokens")
         out_tok = usage.get("completion_tokens")
+        self._check_not_truncated(in_tok)
         cost: Decimal | None = None
         if not self._is_hosted:
             cost = Decimal(0)
@@ -198,6 +200,29 @@ class OpenAICompatibleLlm:
             schema_fallback_used=fallback,
         )
 
+    def _context_tokens(self) -> int | None:
+        """Serving window: config.extra['context_tokens'], else the local default (hosted
+        windows are only checked when configured)."""
+        configured = self._config.extra.get("context_tokens")
+        if isinstance(configured, int) and configured > 0:
+            return configured
+        return None if self._is_hosted else get_context_tokens()
+
+    def _check_not_truncated(self, prompt_tokens: object) -> None:
+        """A prompt that fills >= 95% of the window was (or may have been) cut by the server:
+        the answer is based on partial input, so it is an error, not a result (B3 #19)."""
+        window = self._context_tokens()
+        if window is None or not isinstance(prompt_tokens, int):
+            return
+        if prompt_tokens >= window * TRUNCATION_RATIO:
+            raise LlmCallError(
+                f"context_truncated: prompt_tokens {prompt_tokens} >= "
+                f"{int(TRUNCATION_RATIO * 100)}% of the {window}-token context; "
+                "the input was truncated",
+                kind=FailureKind.MODEL,
+                possibly_billed=self._is_hosted,
+            )
+
     @staticmethod
     def _raise_for_status(resp: httpx.Response, *, hosted: bool = True) -> None:
         code = resp.status_code
@@ -210,6 +235,11 @@ class OpenAICompatibleLlm:
         if code >= 500:
             raise LlmCallError(f"provider error ({code}){snippet}", possibly_billed=True)
         if code in (400, 422):
+            if "context size" in resp.text.lower() or "context length" in resp.text.lower():
+                raise LlmCallError(
+                    f"context_overflow: the prompt does not fit the model context window{snippet}",
+                    kind=FailureKind.MODEL,
+                )
             raise LlmCallError(
                 f"request rejected ({code}), check schema/params{snippet}",
                 kind=FailureKind.MODEL,

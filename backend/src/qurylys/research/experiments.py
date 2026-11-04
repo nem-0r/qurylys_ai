@@ -311,10 +311,17 @@ def recover_orphans(session: Session, run_id: Any, *, older_than_s: float = 0.0)
     return int(result.rowcount)  # type: ignore[attr-defined]
 
 
-def resume_run(session: Session, run_id: Any) -> ExperimentRun:
-    """Operator resume: assumes no worker is alive, so every 'started' call is an orphan (A4)."""
+DEFAULT_LEASE_S = 1900.0  # claim lease; > celery task_time_limit (runner.RunnerSettings)
+
+
+def resume_run(
+    session: Session, run_id: Any, *, force: bool = False, lease_s: float = DEFAULT_LEASE_S
+) -> ExperimentRun:
+    """Resume a run. Only claims whose lease has expired are returned to 'pending': a live
+    worker's call is never re-issued (it would be a second billed request). `force=True` is the
+    explicit operator override that assumes no worker is alive (every 'started' call = orphan)."""
     run = _transition(session, run_id, ("paused", "incomplete", "in_progress"), "in_progress")
-    recover_orphans(session, run_id)
+    recover_orphans(session, run_id, older_than_s=0.0 if force else lease_s)
     return run
 
 

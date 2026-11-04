@@ -379,7 +379,7 @@ def test_kill_mid_run_and_resume_gives_exactly_90_terminal(sf: sessionmaker[Sess
 
     # operator resumes: the in-flight call is an orphan and is retried once (BP-09 A4)
     with sf.begin() as s:
-        svc.resume_run(s, run)
+        svc.resume_run(s, run, force=True)
     second = StubLlm()
     summary = execute_run(
         sf, run, provider_factory=second, ledger=DbLedgerWriter(sf), settings=NO_SLEEP
@@ -486,7 +486,7 @@ def test_pause_resume_and_cancel(sf: sessionmaker[Session]) -> None:
         80,
     )
     with sf.begin() as s:
-        svc.resume_run(s, run)
+        svc.resume_run(s, run, force=True)
     rest = StubLlm()
     assert (
         execute_run(sf, run, provider_factory=rest, ledger=DbLedgerWriter(sf)).status == "completed"
@@ -572,7 +572,7 @@ def test_hosted_requires_opt_in_and_budget_stop_leaves_run_incomplete(
     # a provider whose model does not match the config is refused before any call
     other = StubLlm(hosted=True, model_id="different")
     with sf.begin() as s:
-        svc.resume_run(s, run)
+        svc.resume_run(s, run, force=True)
     bad = execute_run(sf, run, provider_factory=other, ledger=DbLedgerWriter(sf))
     assert bad.status == "failed" and other.n_calls == 0
 

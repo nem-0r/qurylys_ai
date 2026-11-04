@@ -308,7 +308,7 @@ def test_review2_stale_worker_cannot_finish_a_reclaimed_call(sf: sessionmaker[Se
         with sf() as s:
             cid = s.scalars(select(ModelCall.id).where(ModelCall.status == "started")).one()
         with sf.begin() as s:  # operator resumes while A's request is in flight
-            svc.resume_run(s, run)
+            svc.resume_run(s, run, force=True)
         execute_call(sf, cid, config, provider_factory=b_llm, ledger=ledger, settings=NO_SLEEP)
         return _marked("A", req)
 
@@ -358,7 +358,7 @@ def test_review8_crash_before_commit_keeps_attempt_and_recorded_failure_is_final
         assert call.attempts == 1  # persisted before the request
         assert not s.scalar(select(func.count()).where(LlmCallLedger.model_call_id == call.id))
     with sf.begin() as s:
-        svc.resume_run(s, run)
+        svc.resume_run(s, run, force=True)
     execute_run(sf, run, provider_factory=bad, ledger=ledger, settings=NO_SLEEP, max_calls=1)
     with sf() as s:
         call = s.get(ModelCall, call.id)  # type: ignore[assignment]
@@ -370,7 +370,7 @@ def test_review8_crash_before_commit_keeps_attempt_and_recorded_failure_is_final
     # a recorded model failure is terminal: resume never asks the model again
     with sf.begin() as s:
         svc.pause_run(s, run)
-        svc.resume_run(s, run)
+        svc.resume_run(s, run, force=True)
     again = StubLlm()
     execute_run(sf, run, provider_factory=again, ledger=ledger, settings=NO_SLEEP)
     with sf() as s:
@@ -399,7 +399,7 @@ def test_review21_resume_does_not_reset_the_retry_budget(sf: sessionmaker[Sessio
         )  # fmt: skip
     assert first.n_calls == 2
     with sf.begin() as s:
-        svc.resume_run(s, run)
+        svc.resume_run(s, run, force=True)
     second = StubLlm(infra)
     execute_run(sf, run, provider_factory=second, ledger=ledger, settings=NO_SLEEP, max_calls=1)
     assert second.n_calls == 1  # 3 attempts in total under the frozen 3-attempt policy

@@ -164,10 +164,10 @@ def test_boq_rejects_non_decimal_inputs(args: dict[str, Any]) -> None:
     assert ex.result.data["error_code"] in {"invalid_arguments", "invalid_number"}
 
 
-def test_list_findings_unavailable_until_validation_exists() -> None:
+def test_list_findings_without_validation_run_is_explicitly_empty() -> None:
     ex = rt().execute("list_findings", {})
-    assert ex.result.status == "unavailable"
-    assert ex.result.message == "validation module not available yet"
+    assert ex.result.status == "empty"
+    assert ex.result.data["validated"] is False
 
 
 def test_tool_output_is_size_capped_and_delimited() -> None:

@@ -53,17 +53,44 @@ def test_routes_to_tool_and_cites_from_tool_output_only() -> None:
     assert {e.purpose.value for e in ledger.entries} == {"chat"}
 
 
-def test_unknown_citation_and_ungrounded_number_are_flagged_not_invented() -> None:
+def test_unknown_citation_is_never_invented() -> None:
     runner, *_ = make(
         [
             ai("", [("get_extracted_fields", {"document_id": DOC_P})]),
-            ai("Сумма 13 000 000 [S1], см. также [S9]."),
+            ai("Дата 2026-03-15 [S1], см. также [S9]."),
+        ]
+    )
+    res = runner.run("дата?")
+    assert [c.ref for c in res.citations] == ["S1"]  # S9 never becomes a citation
+    assert "unknown_citation_ref:S9" in res.warnings
+    assert res.verified is True
+
+
+def test_ungrounded_number_replaces_the_answer_and_marks_it_unverified() -> None:
+    """A4: a figure no tool returned must never reach the user as a fact."""
+    runner, *_ = make(
+        [
+            ai("", [("get_extracted_fields", {"document_id": DOC_P})]),
+            ai("Сумма 13 000 000 [S1]."),
         ]
     )
     res = runner.run("сумма?")
-    assert [c.ref for c in res.citations] == ["S1"]  # S9 never becomes a citation
-    assert "unknown_citation_ref:S9" in res.warnings
+    assert res.verified is False
+    assert "13" not in res.answer and "не найдено в документах" in res.answer
+    assert res.citations == []
     assert any(w.startswith("ungrounded_numbers:") and "13000000" in w for w in res.warnings)
+    assert "answer_replaced_ungrounded_numbers" in res.warnings
+
+
+def test_list_markers_and_grounded_numbers_do_not_trigger_the_block() -> None:
+    runner, *_ = make(
+        [
+            ai("", [("get_extracted_fields", {"document_id": DOC_P})]),
+            ai("1. Дата договора 2026-03-15 [S1].\n2. Сумма 12500000.00 [S2]."),
+        ]
+    )
+    res = runner.run("дата и сумма?")
+    assert res.verified is True and "ungrounded" not in " ".join(res.warnings)
 
 
 def test_answer_without_refs_gets_warning_and_no_citations() -> None:

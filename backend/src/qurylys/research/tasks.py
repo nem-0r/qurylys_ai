@@ -6,6 +6,7 @@ Without an explicitly registered factory the worker uses the production factory
 Per-call seeds and parameters come from the frozen config via the runner's provider factory.
 """
 
+import logging
 import uuid
 from collections.abc import Callable
 
@@ -19,6 +20,7 @@ from qurylys.research.runner import RunnerSettings, RunSummary, execute_run
 
 ConfigProviderFactory = Callable[[uuid.UUID], ProviderFactory]
 _provider_factory: ConfigProviderFactory | None = None
+log = logging.getLogger(__name__)
 BATCH_SIZE = 25
 LEASE_MARGIN_S = 60.0
 
@@ -59,14 +61,20 @@ def run_batch(run_id: str, batch_size: int = BATCH_SIZE) -> dict[str, object]:
             raise ValueError(f"run {run_id} not found")
         config_id = run.config_id
     settings = RunnerSettings()
-    summary = execute_run(
-        SessionLocal,
-        uuid.UUID(run_id),
-        provider_factory=get_provider_factory()(config_id),
-        ledger=_ledger(),
-        settings=settings,
-        max_calls=batch_size,
-    )
+    try:
+        summary = execute_run(
+            SessionLocal,
+            uuid.UUID(run_id),
+            provider_factory=get_provider_factory()(config_id),
+            ledger=_ledger(),
+            settings=settings,
+            max_calls=batch_size,
+        )
+    except Exception:
+        # No continuation is published here: the run stays in_progress in PostgreSQL and the
+        # beat-scheduled reconciler republishes it once it is idle (B3 #9).
+        log.exception("research batch failed for run %s", run_id)
+        raise
     countdown = continuation_countdown(summary, settings)
     if countdown is not None:
         run_batch.apply_async(args=[run_id, batch_size], countdown=countdown)
@@ -75,3 +83,22 @@ def run_batch(run_id: str, batch_size: int = BATCH_SIZE) -> dict[str, object]:
 
 def enqueue_run(run_id: uuid.UUID) -> None:
     run_batch.delay(str(run_id))
+
+
+RECONCILE_INTERVAL_S = 120.0
+
+
+@celery_app.task(name="qurylys.research_reconcile")  # type: ignore[untyped-decorator]
+def reconcile() -> list[str]:
+    """Beat task: republish in-progress runs whose continuation message was lost."""
+    from qurylys.research.reconciler import reconcile_runs
+
+    return [str(r) for r in reconcile_runs(SessionLocal, enqueue_run)]
+
+
+# Registered here (this module is in celery_app's `include`, which beat imports at start-up).
+celery_app.conf.beat_schedule["research-reconcile"] = {
+    "task": "qurylys.research_reconcile",
+    "schedule": RECONCILE_INTERVAL_S,
+    "options": {"expires": RECONCILE_INTERVAL_S},
+}

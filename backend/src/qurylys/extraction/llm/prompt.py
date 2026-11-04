@@ -9,6 +9,12 @@ from typing import Any
 
 from qurylys.extraction.rules.text import PageText
 from qurylys.inference.base import StructuredRequest
+from qurylys.inference.budget import (
+    FIT_CHARS_PER_TOKEN,
+    MESSAGE_OVERHEAD_TOKENS,
+    estimate_tokens_fit,
+    get_context_tokens,
+)
 
 PROMPT_VERSION = "llmx-v2"
 
@@ -103,16 +109,30 @@ def document_text(pages: Sequence[PageText], max_chars: int) -> tuple[str, bool]
     return "\n".join(parts), False
 
 
+DEFAULT_OUTPUT_RESERVE_TOKENS = 512
+
+
 def build_request(
-    fields: Sequence[str], pages: Sequence[PageText], max_chars: int
+    fields: Sequence[str],
+    pages: Sequence[PageText],
+    max_chars: int,
+    *,
+    context_tokens: int | None = None,
+    output_tokens: int = DEFAULT_OUTPUT_RESERVE_TOKENS,
 ) -> tuple[StructuredRequest, bool]:
+    """The document text is capped by BOTH `max_chars` and the token budget of the context
+    window (window - output reserve - system/schema/instructions - template overhead), using the
+    conservative RU/KZ-calibrated estimate. `truncated` is True if either cap cut the text."""
     schema = build_schema(fields)
-    text, truncated = document_text(pages, max_chars)
     system = _SYSTEM + json.dumps(schema, sort_keys=True, ensure_ascii=False, indent=2) + "\n"
-    user = (
-        f"Extract these fields: {', '.join(fields)}.\n"
-        f"{_DELIM_OPEN}\n{text}\n{_DELIM_CLOSE}\nReturn the JSON object only."
-    )
+    head = f"Extract these fields: {', '.join(fields)}.\n{_DELIM_OPEN}\n"
+    tail = f"\n{_DELIM_CLOSE}\nReturn the JSON object only."
+    window = context_tokens or get_context_tokens()
+    fixed = estimate_tokens_fit(system + head + tail) + MESSAGE_OVERHEAD_TOKENS + output_tokens
+    # Page tags and delimiters stripped by _clean() never add tokens beyond the char estimate.
+    budget_chars = max(0, int((window - fixed) * FIT_CHARS_PER_TOKEN))
+    text, truncated = document_text(pages, min(max_chars, budget_chars))
+    user = f"{head}{text}{tail}"
     return StructuredRequest(
         system=system, user=user, json_schema=schema, schema_name="contract_fields"
     ), truncated

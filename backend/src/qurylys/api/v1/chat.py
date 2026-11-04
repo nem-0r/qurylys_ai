@@ -10,7 +10,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field, StringConstraints
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from qurylys.agents.data import SqlAgentData
 from qurylys.agents.guard import GuardedChat
@@ -107,6 +107,11 @@ def chat(
     trace: Annotated[TraceSink, Depends(get_trace_sink)],
 ) -> ChatAnswer:
     project = get_project_or_404(db, project_id)
+    hosted_ok = project.allow_hosted_llm
+    engine = db.get_bind()
+    # B3 #17: the request session is only needed for this lookup. Release its connection NOW so
+    # the (slow) model turn holds no DB transaction; tool calls open short sessions of their own.
+    db.close()
     config = cs.model_config_or_none()
     if config is None:
         raise ApiProblem(
@@ -116,12 +121,16 @@ def chat(
             "Set QURYLYS_CHAT_PROVIDER and QURYLYS_CHAT_MODEL_ID",
         )
     try:
-        chat_model = factory(config, settings, ledger, str(project_id), project.allow_hosted_llm)
+        chat_model = factory(config, settings, ledger, str(project_id), hosted_ok)
     except (LlmCallError, ValueError) as e:
         raise ApiProblem(503, "model-not-configured", "Chat model unavailable", str(e)) from e
-    # Own session: an abandoned (timed-out) turn keeps running after the request's `db` is closed.
-    agent_db = Session(bind=db.get_bind())
-    data = SqlAgentData(agent_db, project_id, index=index, embedder=embedder)
+    # Short session per tool call (an abandoned, timed-out turn keeps running after the request).
+    data = SqlAgentData(
+        sessionmaker(bind=engine, expire_on_commit=False),
+        project_id,
+        index=index,
+        embedder=embedder,
+    )
     runner = AgentRunner(
         chat_model,
         ToolRuntime(data),
@@ -132,17 +141,10 @@ def chat(
     )
     # The slot belongs to the computation, not to the request: after a deadline the client gets
     # its partial answer but the slot is freed only when the worker thread really ends.
-    try:
-        release_slot = acquire_heavy_slot("chat", settings.max_concurrent_chats)
-    except BaseException:
-        agent_db.close()
-        raise
+    release_slot = acquire_heavy_slot("chat", settings.max_concurrent_chats)
 
     def finished() -> None:
-        try:
-            agent_db.close()
-        finally:
-            release_slot()
+        release_slot()
 
     try:
         return runner.run(body.message, conversation_id=body.conversation_id, on_finished=finished)
