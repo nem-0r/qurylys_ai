@@ -52,8 +52,12 @@ def qdrant() -> Iterator[tuple[QdrantIndex, FixedEmbedder, dict[str, Any]]]:
         pts, _ = client.scroll("norms", limit=1, with_vectors=True, with_payload=True)
     except Exception as exc:
         pytest.skip(f"Qdrant not available: {exc}")
-    assert pts and isinstance(pts[0].vector, list)
-    yield QdrantIndex(client), FixedEmbedder(list(pts[0].vector)), dict(pts[0].payload or {})
+    assert pts
+    raw = pts[0].vector
+    # Collection uses named vectors since hybrid retrieval ({"dense": [...], "bm25": sparse}).
+    dense = raw.get("dense") if isinstance(raw, dict) else raw
+    assert isinstance(dense, list)
+    yield QdrantIndex(client), FixedEmbedder(list(dense)), dict(pts[0].payload or {})
 
 
 def wire(

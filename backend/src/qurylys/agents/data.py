@@ -168,10 +168,13 @@ class SqlAgentData:
             vector = self._embedder.embed_query(query)
             if corpus is Corpus.PROJECT_DOCS:
                 # build_filter makes project_id mandatory; the filter is server-side only.
-                hits = self._index.search(corpus, vector, limit=k, project_id=str(self._project_id))
+                hits = self._index.search(
+                    corpus, vector, limit=k, project_id=str(self._project_id), query_text=query
+                )
                 # defense in depth: drop anything that is not ours
                 return [h for h in hits if h.project_id == str(self._project_id)]
-            return self._index.search(corpus, vector, limit=k)
+            # query_text enables the default hybrid (dense + BM25, RRF) retrieval mode.
+            return self._index.search(corpus, vector, limit=k, query_text=query)
         except UnexpectedResponse as e:
             if e.status_code == 404:
                 raise RetrievalError("not_indexed", f"collection {corpus.value} missing") from e

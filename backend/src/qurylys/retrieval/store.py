@@ -8,15 +8,23 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel
 from qdrant_client import QdrantClient, models
 
-from qurylys.retrieval.chunking import Chunk, Corpus
+from qurylys.retrieval import bm25
+from qurylys.retrieval.chunking import Chunk, Corpus, detect_language
+from qurylys.retrieval.hybrid import RRF_K, rrf_fuse
 
 _NAMESPACE = uuid.UUID("6f1c7a52-0b1e-4c7e-9a43-5d0f2f6c8e11")
 _BATCH = 64
+DENSE = "dense"  # named vectors: collection layout v2 (dense + sparse BM25)
+SPARSE = "bm25"
+Mode = Literal["dense", "sparse", "hybrid"]
+# Set from the held-out evaluation, see README "Hybrid retrieval results".
+DEFAULT_MODE: Mode = "hybrid"
+PREFETCH = 50  # candidates taken from each ranker before fusion
 
 
 def point_id(doc_id: str, chunk_id: str, index_version: str) -> str:
@@ -89,6 +97,8 @@ class VectorIndex(Protocol):
         project_id: str | None = None,
         doc_ids: Sequence[str] | None = None,
         languages: Sequence[str] | None = None,
+        query_text: str | None = None,
+        mode: Mode | None = None,
     ) -> list[SearchHit]: ...
 
 
@@ -100,11 +110,18 @@ class QdrantIndex:
         url: str = "http://localhost:6333",
         prefix: str = "",
         store_text: bool = True,
+        avgdl: float = bm25.DEFAULT_AVGDL,
+        lang_weights: dict[str, tuple[float, float]] | None = None,
+        rrf_k: int = RRF_K,
     ) -> None:
         """store_text=False keeps text only in Postgres (ADR-006); norms have no DB, so True."""
         self._client = client or QdrantClient(url=url)
         self._prefix = prefix
         self._store_text = store_text
+        self._avgdl = avgdl
+        # OFF by default. {"kk": (dense_w, sparse_w)}: per-query-language RRF weights.
+        self._lang_weights = lang_weights
+        self._rrf_k = rrf_k
 
     def ensure_collection(self, corpus: Corpus, dim: int) -> None:
         name = collection_name(corpus, self._prefix)
@@ -112,10 +129,10 @@ class QdrantIndex:
             return
         self._client.create_collection(
             name,
-            vectors_config=models.VectorParams(size=dim, distance=models.Distance.COSINE),
+            vectors_config={DENSE: models.VectorParams(size=dim, distance=models.Distance.COSINE)},
+            # IDF is applied by the server at query time (collection-wide statistics).
+            sparse_vectors_config={SPARSE: models.SparseVectorParams(modifier=models.Modifier.IDF)},
         )
-        # HYBRID HOOK: add sparse_vectors_config (BM25/SPLADE) here and a fused query in
-        # search() only if the retrieval eval shows benefit (ADR-006).
         for field in ("project_id", "doc_id", "language", "index_version"):
             self._client.create_payload_index(
                 name, field_name=field, field_schema=models.PayloadSchemaType.KEYWORD
@@ -135,7 +152,10 @@ class QdrantIndex:
             by_corpus.setdefault(ch.corpus, []).append(
                 models.PointStruct(
                     id=point_id(ch.doc_id, ch.chunk_id, ch.index_version),
-                    vector=list(vec),
+                    vector={
+                        DENSE: list(vec),
+                        SPARSE: self._sparse(bm25.encode_document(ch.text, avgdl=self._avgdl)),
+                    },
                     payload=payload,
                 )
             )
@@ -159,6 +179,10 @@ class QdrantIndex:
     def count(self, corpus: Corpus) -> int:
         return self._client.count(collection_name(corpus, self._prefix), exact=True).count
 
+    @staticmethod
+    def _sparse(enc: tuple[list[int], list[float]]) -> models.SparseVector:
+        return models.SparseVector(indices=enc[0], values=enc[1])
+
     def search(
         self,
         corpus: Corpus,
@@ -168,13 +192,46 @@ class QdrantIndex:
         project_id: str | None = None,
         doc_ids: Sequence[str] | None = None,
         languages: Sequence[str] | None = None,
+        query_text: str | None = None,
+        mode: Mode | None = None,
     ) -> list[SearchHit]:
+        """dense | sparse (BM25) | hybrid (RRF of both). The same filter, built once by
+        ``build_filter`` (project boundary mandatory for project_docs), is applied to every
+        sub-query, so fusion can never widen the scope."""
+        if mode is None:
+            # default mode; a caller that passes only a vector keeps working (dense)
+            mode = DEFAULT_MODE if query_text else "dense"
         flt = build_filter(corpus, project_id=project_id, doc_ids=doc_ids, languages=languages)
-        res = self._client.query_points(
-            collection_name(corpus, self._prefix),
-            query=list(vector),
-            query_filter=flt,
-            limit=limit,
-            with_payload=True,
+        name = collection_name(corpus, self._prefix)
+        if mode != "dense" and not query_text:
+            raise ValueError(f"mode={mode!r} needs query_text")
+        depth = limit if mode != "hybrid" else max(limit, PREFETCH)
+
+        def run(query: Any, using: str) -> list[SearchHit]:
+            res = self._client.query_points(
+                name,
+                query=query,
+                using=using,
+                query_filter=flt,
+                limit=depth,
+                with_payload=True,
+            )
+            return [SearchHit(id=str(p.id), score=p.score, **(p.payload or {})) for p in res.points]
+
+        dense = run(list(vector), DENSE) if mode in ("dense", "hybrid") else []
+        sparse: list[SearchHit] = []
+        if mode in ("sparse", "hybrid"):
+            assert query_text is not None
+            sparse = run(self._sparse(bm25.encode_query(query_text)), SPARSE)
+        if mode == "dense":
+            return dense[:limit]
+        if mode == "sparse":
+            return sparse[:limit]
+        weights = None
+        if self._lang_weights:
+            weights = self._lang_weights.get(detect_language(query_text or ""))
+        by_id = {h.id: h for h in [*sparse, *dense]}
+        fused = rrf_fuse(
+            [[h.id for h in dense], [h.id for h in sparse]], k=self._rrf_k, weights=weights
         )
-        return [SearchHit(id=str(p.id), score=p.score, **(p.payload or {})) for p in res.points]
+        return [by_id[i].model_copy(update={"score": s}) for i, s in fused[:limit]]

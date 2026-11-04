@@ -97,3 +97,22 @@ def test_delete_document_scoped_to_project(index: QdrantIndex) -> None:
     index.upsert([a, b], emb.embed_documents([a.text, b.text]))
     index.delete_document(Corpus.PROJECT_DOCS, "same", project_id="pA")
     assert index.count(Corpus.PROJECT_DOCS) == 1
+
+
+def test_hybrid_finds_exact_clause_number_and_respects_project_boundary(
+    index: QdrantIndex,
+) -> None:
+    emb = HashingEmbedder()
+    a = _proj("pA", "docA", 0, "пункт 5.2.1 гарантийный срок двадцать четыре месяца")
+    b = _proj("pB", "docB", 0, "пункт 5.2.1 гарантийный срок двадцать четыре месяца")
+    c = _proj("pA", "docA", 1, "сметная прибыль учитывается отдельно")
+    index.upsert([a, b, c], emb.embed_documents([x.text for x in (a, b, c)]))
+    q = "гарантийный срок 5.2.1"
+    for mode in ("sparse", "hybrid"):
+        hits = index.search(
+            Corpus.PROJECT_DOCS, emb.embed_query(q), project_id="pA", query_text=q, mode=mode
+        )  # type: ignore[arg-type]
+        assert hits and hits[0].chunk_id == "w:00000"
+        assert {h.project_id for h in hits} == {"pA"}
+    with pytest.raises(ValueError):
+        index.search(Corpus.PROJECT_DOCS, emb.embed_query(q), query_text=q, mode="hybrid")

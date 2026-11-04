@@ -13,6 +13,7 @@ import resource
 import time
 from pathlib import Path
 
+from qurylys.retrieval import bm25
 from qurylys.retrieval.chunking import Corpus, chunk_norm_pages
 from qurylys.retrieval.embedder import E5Embedder
 from qurylys.retrieval.store import QdrantIndex
@@ -39,7 +40,9 @@ def main() -> None:
     print(f"{len(chunks)} chunks from {len(list(NORMS_DIR.glob('*.json')))} documents")
 
     emb = E5Embedder(device=args.device, batch_size=args.batch_size)
-    index = QdrantIndex(url=args.url)
+    avgdl = bm25.avg_doc_length(c.text for c in chunks)
+    print(f"BM25 avgdl={avgdl:.1f} tokens")
+    index = QdrantIndex(url=args.url, avgdl=avgdl)
     if args.recreate:
         with contextlib.suppress(Exception):
             index.drop_collection(Corpus.NORMS)

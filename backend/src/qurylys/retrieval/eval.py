@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 from qurylys.retrieval.chunking import Corpus
 from qurylys.retrieval.embedder import Embedder
-from qurylys.retrieval.store import VectorIndex
+from qurylys.retrieval.store import Mode, VectorIndex
 
 KS = (1, 3, 5)
 ClauseKey = tuple[str, str]
@@ -75,11 +75,14 @@ def evaluate(
     *,
     corpus: Corpus = Corpus.NORMS,
     fetch: int = 30,
+    mode: Mode | None = None,
 ) -> dict[str, Any]:
     """Run all queries; returns overall, per-language metrics and per-query ranks."""
     per_query: list[dict[str, Any]] = []
     for q in queries:
-        hits = index.search(corpus, embedder.embed_query(q.query), limit=fetch)
+        hits = index.search(
+            corpus, embedder.embed_query(q.query), limit=fetch, query_text=q.query, mode=mode
+        )
         ranking = dedupe_ranking([(h.doc_id, h.clause_id) for h in hits])
         rel = {(r["doc_id"], r["clause_id"]) for r in q.relevant}
         m = score_query(ranking, rel)
@@ -108,14 +111,28 @@ def main() -> None:
     from qurylys.retrieval.store import QdrantIndex
 
     root = Path(__file__).resolve().parents[4]
+    norms = root / "datasets" / "norms"
     ap = argparse.ArgumentParser()
-    ap.add_argument(
-        "--queries", type=Path, default=root / "datasets" / "norms" / "eval_queries.json"
-    )
+    ap.add_argument("--queries", type=Path, nargs="+", default=[norms / "eval_queries.json"])
     ap.add_argument("--url", default="http://localhost:6333")
+    ap.add_argument(
+        "--modes",
+        nargs="+",
+        default=["dense", "sparse", "hybrid"],
+        choices=["dense", "sparse", "hybrid"],
+    )
+    ap.add_argument("--full", action="store_true", help="print per-query rows too")
     args = ap.parse_args()
-    res = evaluate(load_queries(args.queries), E5Embedder(), QdrantIndex(url=args.url))
-    print(json.dumps(res, ensure_ascii=False, indent=2))
+    emb, index = E5Embedder(), QdrantIndex(url=args.url)
+    out: dict[str, Any] = {}
+    for qpath in args.queries:
+        queries = load_queries(qpath)
+        for mode in args.modes:
+            res = evaluate(queries, emb, index, mode=mode)
+            if not args.full:
+                res.pop("per_query")
+            out[f"{qpath.stem}/{mode}"] = res
+    print(json.dumps(out, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
