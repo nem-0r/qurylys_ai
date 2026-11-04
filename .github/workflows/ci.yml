@@ -184,6 +184,13 @@ jobs:
           docker run --rm qurylys-backend:ci python -c "import qurylys.api.main, qurylys.jobs.celery_app, torch; print('torch', torch.__version__, 'cuda', torch.cuda.is_available())"
           docker run --rm qurylys-backend:ci tesseract --list-langs | grep -E '^(rus|kaz|eng)$'
 
+      - name: Smoke - norms dir writable by service user, web env contract
+        run: |
+          docker run --rm qurylys-backend:ci sh -c 'touch /var/norms/.w && rm /var/norms/.w'
+          cp infra/.env.prod.example infra/.env.prod
+          docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod config --format json \
+            | python3 -c "import json,sys;c=json.load(sys.stdin)['services'];w=c['web']['environment'];assert w['QURYLYS_API_URL']=='http://api:8000' and w['QURYLYS_API_TOKEN'];assert 'internal' not in c['caddy']['networks'];assert not c['api'].get('ports')"
+
       - name: Image sizes
         run: docker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep qurylys
 

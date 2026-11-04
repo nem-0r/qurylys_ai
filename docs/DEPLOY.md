@@ -46,7 +46,6 @@ Edit `infra/.env.prod`:
 | `POSTGRES_PASSWORD` | `python3 -c "import secrets;print(secrets.token_urlsafe(24))"` |
 | `QURYLYS_API_TOKEN` | `python3 -c "import secrets;print(secrets.token_urlsafe(32))"` - the API refuses requests without it |
 | `BASIC_AUTH_USER` / `BASIC_AUTH_HASH` | `docker run --rm caddy:2-alpine caddy hash-password --plaintext 'PASSWORD'`; paste the hash **single-quoted** |
-| `CADDYFILE` | `Caddyfile` (default) or `Caddyfile.bff`, see section 5 |
 | `QURYLYS_HOSTED_LLM_*` | leave disabled unless the owner authorised sending documents to a hosted model |
 
 `infra/.env.prod` is gitignored (`.env.*`). Never commit it.
@@ -56,7 +55,10 @@ Edit `infra/.env.prod`:
 ```sh
 make prod-up               # builds both images, runs `alembic upgrade head`, starts everything
 make prod-ps               # all services should be running / healthy
-curl -fsS https://$DOMAIN/health/ready -u staff:PASSWORD
+# the API is internal-only (not routable from the internet); check readiness from the server:
+docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod exec api \
+  python -c "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8000/health/ready').read().decode())"
+curl -fsS -o /dev/null -w '%{http_code}\n' -u staff:PASSWORD https://$DOMAIN/    # UI through Caddy + basic auth
 ```
 
 The first build downloads CPU torch and compiles the web bundle (10-20 min on 4 vCPU). The embedding
@@ -66,9 +68,15 @@ OCR data (rus, kaz, eng) is baked into the backend image.
 ### Build the Qdrant index (norms)
 
 ```sh
-docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod run --rm worker-pipeline \
-  sh -c "python scripts/fetch_norms.py && python scripts/build_index.py --recreate"
+docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod run --rm norms
 ```
+
+`norms` is a one-shot service (profile `tools`, never started by `up`). It downloads the norm PDFs
+(needs outbound internet), writes them to the persistent `norms` volume (`/var/norms`, owned by uid
+10001 in the image), then embeds them into Qdrant at `http://qdrant:6333` (the scripts default to
+`localhost:6333`, wrong inside a container, so the URL is passed explicitly). The embedding model is
+cached in the `hfcache` volume. Re-run it any time; `build_index.py --recreate` rebuilds the corpus.
+Do **not** run the scripts through `worker-pipeline` with `sh -c`: that fails on the image layout.
 
 (Project documents are indexed automatically by the worker; norms are the shared corpus.)
 
@@ -106,21 +114,27 @@ Total with Ollama about 14 GB of limits; typical use is well below. Do not raise
 API or add worker containers without budgeting another ~1-4 GB each (finding #16: every process
 loads its own embedder).
 
-## 5. Routing options (web <-> API)
+## 5. Routing (BFF only)
 
-The browser must never hold the API token. Two supported topologies:
+There is exactly one production topology; it is not switchable:
 
-**A. Edge routing (default, works with today's browser client).** `CADDYFILE=Caddyfile`. Caddy
-protects the whole site with basic auth, sends `/api/*` to the API and **replaces** the
-`Authorization` header with `Bearer $QURYLYS_API_TOKEN`; everything else goes to the web container.
-Build the web image with an **empty** `NEXT_PUBLIC_API_URL` (same origin) and **no**
-`NEXT_PUBLIC_API_TOKEN` (the compose file already does this). Basic auth is a stop-gap: it is one
-shared credential, not per-user identity.
+```
+internet -> Caddy (TLS, basic auth) -> web:3000 (Next.js, BFF at /api/v1/*) -> api:8000 (internal)
+```
 
-**B. Next.js BFF (when the frontend ships it).** `CADDYFILE=Caddyfile.bff`. All traffic goes to the
-web container; its server side calls `http://api:8000` (env `API_INTERNAL_URL`, `API_TOKEN` are
-already passed to the container) with the token. The API is then unreachable from the internet.
-Switch with: edit `CADDYFILE`, `make prod-up`. Replace basic auth with the BFF's login once it exists.
+* The `api`, workers, Postgres, Redis, Ollama live on the `internal` Docker network. Caddy is only on
+  the `edge` network (shared with `web`), so it cannot reach the API and nothing routes `/api` to it.
+* Every browser request to `/api/v1/*` is handled by the BFF (`web/src/app/api/[...path]/route.ts`),
+  which rejects cross-origin/cross-site requests (Origin vs the `Host` header, `Sec-Fetch-Site`) and
+  only then calls the API with the server-only token. A routing mode that sends `/api` straight to
+  FastAPI would bypass those CSRF checks; do not add one.
+* The web container is configured by `QURYLYS_API_URL=http://api:8000` and `QURYLYS_API_TOKEN`
+  (from `.env.prod`); both are read at runtime and never reach the browser bundle. Caddy does not
+  receive the token. Build web with an **empty** `NEXT_PUBLIC_API_URL` (same origin).
+* Basic auth is a shared credential, a stop-gap until per-user login. Caddy forwards `Host`
+  unchanged and sets `X-Forwarded-Proto`; the BFF's origin check depends on both.
+* `/docs`, `/openapi.json`, `/metrics` and `/health*` are not published. Use
+  `docker compose ... exec api ...` (section 3) or scrape on the internal network.
 
 ## 6. Upgrades
 

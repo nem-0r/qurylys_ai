@@ -1,8 +1,10 @@
-# Mode A (default, CADDYFILE=Caddyfile): edge routing, works with the current browser client.
-#   /api/*, /health*  -> api:8000   (Caddy injects "Authorization: Bearer $QURYLYS_API_TOKEN")
-#   everything else   -> web:3000
-# The whole site is behind HTTP basic auth, so the API token never reaches the browser bundle
-# (build web with an EMPTY NEXT_PUBLIC_API_URL and NO NEXT_PUBLIC_API_TOKEN).
+# BFF-only edge (the only production routing mode). Caddy sees ONLY the web container:
+#   everything -> web:3000. /api/v1/* is served by the Next.js BFF (web/src/app/api/[...path]/route.ts),
+#   which enforces same-origin (Origin / Sec-Fetch-Site) checks against the Host header, then calls
+#   the API server-to-server (http://api:8000) with the server-only bearer token.
+# The API is on the `internal` Docker network only; Caddy is not attached to it and holds no token.
+# Do not add a reverse_proxy to api: that would bypass the BFF's CSRF checks.
+# The whole site is behind HTTP basic auth (shared credential; stop-gap until per-user login).
 {
 	email {$ACME_EMAIL}
 }
@@ -26,24 +28,12 @@
 		max_size 64MB
 	}
 
-	@api path /api/* /docs /openapi.json
-	handle @api {
-		reverse_proxy api:8000 {
-			# basic_auth consumed the browser's Authorization header; replace it with the server token.
-			header_up Authorization "Bearer {$QURYLYS_API_TOKEN}"
-			# Chat answers stream; do not buffer.
-			flush_interval -1
-			transport http {
-				response_header_timeout 300s
-			}
+	# API readiness is not exposed publicly: see docs/DEPLOY.md (docker compose exec api ...).
+	reverse_proxy web:3000 {
+		# Host is forwarded unchanged (the BFF derives the browser origin from Host + X-Forwarded-Proto).
+		flush_interval -1
+		transport http {
+			response_header_timeout 300s
 		}
-	}
-
-	handle /health* {
-		reverse_proxy api:8000
-	}
-
-	handle {
-		reverse_proxy web:3000
 	}
 }

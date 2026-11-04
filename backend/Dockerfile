@@ -49,7 +49,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system --gid 10001 qurylys \
  && useradd --system --uid 10001 --gid 10001 --home-dir /home/qurylys --create-home qurylys \
- && mkdir -p /data/storage /data/hf && chown -R qurylys:qurylys /data
+ && mkdir -p /data/storage /data/hf /var/norms /var/research_exports && chown -R qurylys:qurylys /data /var/norms /var/research_exports
 COPY --from=builder --chown=qurylys:qurylys /app /app
 WORKDIR /app
 ENV PATH="/app/.venv/bin:$PATH" \
@@ -60,6 +60,9 @@ ENV PATH="/app/.venv/bin:$PATH" \
     HF_HOME=/data/hf
 USER qurylys
 EXPOSE 8000
+# API-only check. Worker/beat/migrate/norms services override or disable it in docker-compose.prod.yml
+# (workers use a Redis heartbeat-key check).
+# /var/norms: scripts/fetch_norms.py + build_index.py resolve "<repo>/var/norms" from /app/scripts => /var/norms.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=5 \
   CMD python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4).status==200 else 1)"
 CMD ["uvicorn", "qurylys.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips", "*"]

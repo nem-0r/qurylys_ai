@@ -31,6 +31,9 @@ x-backend: &backend
   volumes:
     - storage:/data/storage
     - hfcache:/data/hf
+    # Research CLI exports default to /var/research_exports (REPO_ROOT is / in the image). Persistent + backed up.
+    - research_exports:/var/research_exports
+  networks: [internal]
   restart: unless-stopped
   logging: &logging
     driver: json-file
@@ -49,6 +52,7 @@ services:
               "-c", "log_min_duration_statement=1000"]
     volumes: [pgdata:/var/lib/postgresql/data]
     mem_limit: 1536m
+    networks: [internal]
     restart: unless-stopped
     logging: *logging
     healthcheck:
@@ -64,6 +68,7 @@ services:
               "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
     volumes: [redisdata:/data]
     mem_limit: 320m
+    networks: [internal]
     restart: unless-stopped
     logging: *logging
     healthcheck:
@@ -77,6 +82,7 @@ services:
     volumes: [qdrantdata:/qdrant/storage]
     ports: ["127.0.0.1:6333:6333"]   # loopback only: backup.sh uses the snapshot API from the host
     mem_limit: 1536m
+    networks: [internal]
     restart: unless-stopped
     logging: *logging
 
@@ -91,6 +97,7 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
     mem_limit: 512m
+    healthcheck: { disable: true }
 
   api:
     <<: *backend
@@ -119,6 +126,14 @@ services:
     mem_limit: 256m
     cpus: 0.5
     stop_grace_period: 30s
+    healthcheck:
+      # Redis heartbeat key (written by the worker's heartbeat thread / the beat task), NOT the API
+      # HTTP check inherited from the image and NOT `celery inspect ping` (blocks on a busy solo worker).
+      test: ["CMD", "python", "-c", "import os,sys,redis;r=redis.Redis.from_url(os.environ['QURYLYS_REDIS_URL'],socket_timeout=3);sys.exit(0 if any(True for _ in r.scan_iter('qurylys:heartbeat:worker:control@*',count=100)) else 1)"]
+      interval: 30s
+      timeout: 8s
+      start_period: 90s
+      retries: 3
 
   worker-pipeline:
     <<: *backend
@@ -131,8 +146,14 @@ services:
     mem_limit: 4g        # PDF child process is capped separately (QURYLYS_PIPELINE_MEMORY_LIMIT_MB)
     cpus: 2
     stop_grace_period: 60s
-    # No container healthcheck: `celery inspect ping` blocks while a solo worker runs a long task and
-    # would flap. Liveness = Redis heartbeat thread, reported by /health/ready (workers: ok).
+    healthcheck:
+      # Redis heartbeat key (written by the worker's heartbeat thread / the beat task), NOT the API
+      # HTTP check inherited from the image and NOT `celery inspect ping` (blocks on a busy solo worker).
+      test: ["CMD", "python", "-c", "import os,sys,redis;r=redis.Redis.from_url(os.environ['QURYLYS_REDIS_URL'],socket_timeout=3);sys.exit(0 if any(True for _ in r.scan_iter('qurylys:heartbeat:worker:pipeline@*',count=100)) else 1)"]
+      interval: 30s
+      timeout: 8s
+      start_period: 90s
+      retries: 3
 
   worker-index:
     <<: *backend
@@ -146,6 +167,14 @@ services:
     mem_limit: 1536m
     cpus: 2
     stop_grace_period: 60s
+    healthcheck:
+      # Redis heartbeat key (written by the worker's heartbeat thread / the beat task), NOT the API
+      # HTTP check inherited from the image and NOT `celery inspect ping` (blocks on a busy solo worker).
+      test: ["CMD", "python", "-c", "import os,sys,redis;r=redis.Redis.from_url(os.environ['QURYLYS_REDIS_URL'],socket_timeout=3);sys.exit(0 if any(True for _ in r.scan_iter('qurylys:heartbeat:worker:index@*',count=100)) else 1)"]
+      interval: 30s
+      timeout: 8s
+      start_period: 90s
+      retries: 3
 
   beat:
     <<: *backend
@@ -157,6 +186,14 @@ services:
       migrate: { condition: service_completed_successfully }
       redis: { condition: service_healthy }
     mem_limit: 320m
+    healthcheck:
+      # Redis heartbeat key (written by the worker's heartbeat thread / the beat task), NOT the API
+      # HTTP check inherited from the image and NOT `celery inspect ping` (blocks on a busy solo worker).
+      test: ["CMD", "python", "-c", "import os,sys,redis;r=redis.Redis.from_url(os.environ['QURYLYS_REDIS_URL'],socket_timeout=3);sys.exit(0 if r.exists('qurylys:heartbeat:beat') else 1)"]
+      interval: 30s
+      timeout: 8s
+      start_period: 120s
+      retries: 3
 
   web:
     image: qurylys-web:${QURYLYS_VERSION:-latest}
@@ -164,13 +201,15 @@ services:
       context: ../web
       dockerfile: Dockerfile
       args:
-        # Empty = same origin (browser calls /api/v1/... on the public domain; Caddy routes it).
+        # Empty = same origin: the browser calls /api/v1/... on the public domain, which Caddy sends
+        # to this container's Next.js BFF (the ONLY public path to the API).
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
         NEXT_PUBLIC_USE_MOCKS: "false"
     environment:
-      # Server-side only (used by the BFF when it lands; harmless before that).
-      API_INTERNAL_URL: http://api:8000
-      API_TOKEN: ${QURYLYS_API_TOKEN:-}
+      # Read at runtime by web/src/app/api/[...path]/route.ts. Server-side only, never in the bundle.
+      QURYLYS_API_URL: http://api:8000
+      QURYLYS_API_TOKEN: ${QURYLYS_API_TOKEN:?set QURYLYS_API_TOKEN in .env.prod}
+    networks: [edge, internal]
     restart: unless-stopped
     logging: *logging
     security_opt: ["no-new-privileges:true"]
@@ -180,15 +219,16 @@ services:
 
   caddy:
     image: caddy:2-alpine
-    # CADDYFILE selects the routing mode: Caddyfile (default, edge routes /api to the API and injects
-    # the bearer token) or Caddyfile.bff (everything goes to web; the Next.js BFF talks to the API).
-    command: ["caddy", "run", "--config", "/etc/caddy/${CADDYFILE:-Caddyfile}", "--adapter", "caddyfile"]
+    # BFF-only edge: everything goes to web (Next.js). The BFF enforces same-origin (Origin /
+    # Sec-Fetch-Site) checks and attaches the server-only API token. Caddy is NOT on the `internal`
+    # network, so it cannot reach the API even by misconfiguration.
+    command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN in .env.prod}
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env.prod}
       BASIC_AUTH_USER: ${BASIC_AUTH_USER:?set BASIC_AUTH_USER in .env.prod}
       BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:?set BASIC_AUTH_HASH in .env.prod}
-      QURYLYS_API_TOKEN: ${QURYLYS_API_TOKEN:-}
+    networks: [edge]
     ports: ["80:80", "443:443", "443:443/udp"]
     volumes:
       - ./caddy:/etc/caddy:ro
@@ -196,12 +236,32 @@ services:
       - caddyconfig:/config
     restart: unless-stopped
     logging: *logging
-    depends_on: [web, api]
+    depends_on: [web]
     mem_limit: 192m
+
+  # One-shot norms corpus bootstrap (profile `tools`, never started by `up`):
+  #   docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod run --rm norms
+  # fetch_norms.py / build_index.py resolve paths relative to /app/scripts, i.e. /var/norms; that dir
+  # is a persistent volume pre-created with uid 10001 ownership in the image. Needs internet egress
+  # (downloads the PDFs) and the qdrant service.
+  norms:
+    <<: *backend
+    profiles: ["tools"]
+    restart: "no"
+    command: ["sh", "-c", "python scripts/fetch_norms.py && python scripts/build_index.py --recreate --url http://qdrant:6333"]
+    volumes:
+      - storage:/data/storage
+      - hfcache:/data/hf
+      - norms:/var/norms
+    depends_on:
+      qdrant: { condition: service_started }
+    healthcheck: { disable: true }
+    mem_limit: 3g
 
   ollama:
     image: ollama/ollama:0.12.6
     profiles: ["llm"]
+    networks: [internal]
     environment:
       # Default 4096 silently truncates our prompts (up to ~30k chars of RU/KZ text).
       OLLAMA_CONTEXT_LENGTH: "8192"
@@ -216,7 +276,13 @@ services:
     # Use the *instruct* tag, not the default thinking variant (it burns the output budget on <think>).
     # GPU: add `deploy.resources.reservations.devices` (driver: nvidia, count: all) - docs/DEPLOY.md.
 
+networks:
+  edge: {}      # caddy <-> web only
+  internal: {}  # api, workers, datastores, web (BFF upstream). Nothing here is published except qdrant on loopback.
+
 volumes:
+  norms:
+  research_exports:
   pgdata:
   redisdata:
   qdrantdata:

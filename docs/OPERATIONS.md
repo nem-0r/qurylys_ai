@@ -44,7 +44,7 @@ Drill (safe, never touches live data) - do monthly:
 
 ```sh
 make backup
-make restore BACKUP=backups/<latest>      # creates database qurylys_restore + restored_storage/ + qdrant *_restore
+make restore BACKUP=backups/<latest>      # creates database qurylys_restore + restored_storage/ (uid 10001) + qdrant *_restore
 dc exec postgres psql -U qurylys -d qurylys_restore -c 'select count(*) from document'
 # clean up: dc exec postgres psql -U qurylys -d postgres -c 'DROP DATABASE qurylys_restore'
 #           curl -X DELETE localhost:6333/collections/<name>_restore
@@ -54,17 +54,21 @@ Real recovery on a fresh/broken server:
 
 1. Follow `DEPLOY.md` sections 1-3 on the new server (do not start api/workers/beat yet: `dc up -d postgres redis qdrant`).
 2. Copy the backup directory to the server and verify: `cd backups/<ts> && shasum -a 256 -c MANIFEST.sha256`.
-3. `dc stop api worker-control worker-pipeline worker-index beat web`; then
-   `CONFIRM=yes TARGET_DB=qurylys QDRANT_SUFFIX= TARGET_STORAGE=/tmp/restored infra/scripts/restore.sh backups/<ts>`.
-4. Put the originals into the volume:
-   `docker run --rm -v qurylys-prod_storage:/dst -v /tmp/restored:/src alpine sh -c 'cp -a /src/. /dst/'`.
+3. `dc stop api worker-control worker-pipeline worker-index beat web`; then restore straight into the
+   service volume (extraction runs as root in a container, so files end up owned by uid/gid 10001
+   with the archived modes 0400/0600/0700; the script chowns and verifies, and fails otherwise):
+   `CONFIRM=yes TARGET_DB=qurylys QDRANT_SUFFIX= TARGET_STORAGE=volume:qurylys-prod_storage infra/scripts/restore.sh backups/<ts>`.
+   Never extract `storage.tar.gz` with a plain host `tar` as an ordinary user: the service user could not
+   read its 0400 originals.
+4. (Step 4 is now part of step 3.) Check: `dc run --rm --no-deps api sh -c 'ls -ln /data/storage | head'` shows `10001 10001`.
 5. `make prod-up`; verify `/health/ready`; open a document; run an assistant query.
 6. If Qdrant snapshots were missing or stale, see "Qdrant re-index". Objectives: RPO 24 h, RTO 4 h.
 
 What the backup contains: Postgres (documents, extractions, reviews, findings, research ledger,
 LangGraph checkpoints), originals (`storage` volume), Qdrant snapshots, optional `EXTRA_PATHS`
-(research exports live in `var/research_exports` on dev; mount a volume and pass it in `EXTRA_PATHS`
-if you keep exports on the server). Redis is intentionally excluded (transient queue).
+(research exports: the prod stack mounts the `research_exports` volume at `/var/research_exports`, the CLI's
+default output dir; `backup.sh` archives it as `volume_qurylys-prod_research_exports.tar.gz`. On dev they
+live in `var/research_exports`: pass that in `EXTRA_PATHS`). Redis is intentionally excluded (transient queue).
 
 ### Qdrant re-index (lost or stale index)
 
@@ -73,7 +77,7 @@ The index is derived data; Postgres + originals are the source of truth.
 1. Document indexes: set `QURYLYS_INDEX_PROJECT_INDEX_VERSION` to a new value (e.g. `pd2`), `dc up -d api worker-control worker-pipeline worker-index beat`.
    The beat task `sweep-unindexed-documents` (every 5 min, batch `sweep_batch=50`) re-enqueues every
    document whose indexed version differs. Watch progress: `dc logs -f worker-index | grep index.`
-2. Norms corpus: `dc run --rm worker-pipeline sh -c "python scripts/build_index.py --recreate"`.
+2. Norms corpus: `dc run --rm norms   # fetch + rebuild (DEPLOY.md "Build the Qdrant index")`.
 3. Known gap (Codex finding #13): if the Qdrant volume is wiped but the DB still says `indexed` at the
    current version, the sweeper does not notice. Bump the version as in step 1 (this forces a rebuild).
 4. Restore from snapshot instead (faster): `infra/scripts/restore.sh` with `QDRANT_SUFFIX=` and `CONFIRM=yes`.
@@ -219,7 +223,7 @@ worker runs a long task).
 1. **Retention jobs**: archive/delete superseded extraction runs, old checkpoints, reservations, research traces
    beyond N days; orphan/temp file cleanup; global disk-budget admission (finding #21).
 2. **`output: "standalone"`** in `web/next.config.ts` (the Dockerfile injects it at build time if missing).
-3. **Next.js BFF** that proxies `/api/v1/*` server-side with `API_INTERNAL_URL`/`API_TOKEN` (routing mode B).
+3. ~~Next.js BFF~~ done: it is the only production routing (DEPLOY.md section 5). Open: per-user login instead of basic auth.
 4. `web` `e2e` npm script (CI runs it automatically once defined).
 5. Missing Qdrant detection when the volume is lost but DB says indexed (finding #13) is partly covered by the index
    sweeper's sampled count check; a full audit command is still open.

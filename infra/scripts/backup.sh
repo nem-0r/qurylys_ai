@@ -16,6 +16,7 @@
 # Env:    BACKUP_DIR (default ./backups)  RETENTION_DAYS (default 14)  QDRANT_URL
 #         STORAGE_SRC  path, or volume:<name> (default volume:qurylys-prod_storage)
 #         EXTRA_PATHS  space separated paths added to the archive
+#         EXTRA_VOLUMES docker volumes archived too (default: qurylys-prod_research_exports if it exists)
 #         OFFSITE_CMD  command run with the backup dir as $1, e.g. 'rclone copy "$1" b2:qurylys/'
 set -euo pipefail
 
@@ -48,10 +49,10 @@ log "2/4 originals ($STORAGE_SRC)"
 case "$STORAGE_SRC" in
   volume:*)
     docker run --rm -v "${STORAGE_SRC#volume:}":/src:ro -v "$OUT":/out alpine \
-      tar -C /src -czf /out/storage.tar.gz . ;;
+      tar -C /src -czpf /out/storage.tar.gz . ;;
   *)
     src="$STORAGE_SRC"; [ "${src#/}" = "$src" ] && src="$ROOT/$src"
-    mkdir -p "$src"; tar -C "$src" -czf "$OUT/storage.tar.gz" . ;;
+    mkdir -p "$src"; tar -C "$src" --numeric-owner -czpf "$OUT/storage.tar.gz" . ;;
 esac
 
 log "3/4 qdrant snapshots ($QDRANT_URL)"
@@ -73,6 +74,14 @@ if [ -n "$EXTRA_PATHS" ]; then
   # shellcheck disable=SC2086
   tar -czf "$OUT/extra.tar.gz" $EXTRA_PATHS
 fi
+
+# Docker volumes with non-regenerable files, e.g. EXTRA_VOLUMES="qurylys-prod_research_exports"
+for v in ${EXTRA_VOLUMES-qurylys-prod_research_exports}; do
+  if docker volume inspect "$v" >/dev/null 2>&1; then
+    log "   volume $v -> volume_$v.tar.gz"
+    docker run --rm -v "$v":/src:ro -v "$OUT":/out alpine tar -C /src -czpf "/out/volume_$v.tar.gz" .
+  fi
+done
 
 ( cd "$OUT" && find . -type f ! -name MANIFEST.sha256 -print0 | sort -z | xargs -0 shasum -a 256 > MANIFEST.sha256 )
 printf 'created_utc=%s\npg_db=%s\nstorage_src=%s\nalembic_head=%s\n' "$TS" "$PG_DB" "$STORAGE_SRC" \
