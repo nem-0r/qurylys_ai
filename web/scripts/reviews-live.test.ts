@@ -17,6 +17,10 @@ it("starts, restores, rejects stale decisions, corrects a real field and finishe
   expect(USE_MOCKS).toBe(false);
   expect(API_URL).toBe("http://localhost:8001");
   const asgi = process.env.WEB_REVIEW_SMOKE_ASGI === "true";
+  if (!asgi) {
+    const schema = await (await fetch(`${API_URL}/openapi.json`)).json();
+    expect(schema.components.schemas.ResumeBody.properties, "Shared HTTP API is stale: update/restart it to expose expected_field_seq").toHaveProperty("expected_field_seq");
+  }
   if (asgi) {
     // Explicit verification of current backend code when the shared HTTP process is stale.
     // This is not HTTP/browser evidence for /reviews and never a production fallback.
@@ -67,13 +71,32 @@ it("starts, restores, rejects stale decisions, corrects a real field and finishe
       await mkdir(tmp, { recursive: true });
       const backend = fileURLToPath(new URL("../../backend/", import.meta.url));
       const code = [
-        "import sys, uuid",
+        "import sys, uuid, time",
         "from pathlib import Path",
         "from qurylys.db.session import SessionLocal",
         "from qurylys.jobs.service import run_job",
-        "from qurylys.jobs.runner import get_runner",
+        "from qurylys.jobs.pymupdf_runner import PymupdfPipelineRunner",
+        "from qurylys.documents.service import start_job",
+        "from qurylys.db.models import ProcessingJob",
         "from qurylys.storage import LocalStorage",
-        "print(run_job(uuid.UUID(sys.argv[1]), session_factory=SessionLocal, storage=LocalStorage(Path(sys.argv[2])), runner=get_runner()).value)",
+        "job_id = uuid.UUID(sys.argv[1])",
+        "result = run_job(job_id, session_factory=SessionLocal, storage=LocalStorage(Path(sys.argv[2])), runner=PymupdfPipelineRunner()).value",
+        "if result == 'skipped':",
+        "    deadline = time.monotonic() + 30",
+        "    while True:",
+        "        with SessionLocal() as s:",
+        "            job = s.get_one(ProcessingJob, job_id)",
+        "            terminal = job.status in ('COMPLETED', 'PARTIALLY_COMPLETED', 'FAILED', 'CANCELLED')",
+        "            doc_id = job.document_id",
+        "        if terminal: break",
+        "        if time.monotonic() > deadline: raise TimeoutError('Shared worker did not release synthetic job')",
+        "        time.sleep(0.1)",
+        // A shared worker may already have consumed the upload with older code.
+        // Create a real, unpublished reprocess job for this new synthetic document only.
+        "    with SessionLocal() as s:",
+        "        body = start_job(s, lambda _: None, document_id=doc_id, kind='reprocess', methods=['rule'], idempotency_key=None)",
+        "    result = run_job(uuid.UUID(body['id']), session_factory=SessionLocal, storage=LocalStorage(Path(sys.argv[2])), runner=PymupdfPipelineRunner()).value",
+        "print(result)",
       ].join("\n");
       const result = await promisify(execFile)(`${backend}.venv/bin/python`, ["-B", "-c", code, uploaded.job_id, fileURLToPath(storage)], {
         cwd: backend, timeout: 30_000,
@@ -98,6 +121,7 @@ it("starts, restores, rejects stale decisions, corrects a real field and finishe
   expect(session.history).toEqual([]);
   expect(session.pending!.finding.rule_id).toBe("boq.line_arithmetic.v1");
   expect(session.pending!.model_suggestion).toBeNull();
+  expect(session.pending!.finding.field_seqs).toBeDefined();
   expect(await api.reviewSession(session.session_id)).toEqual(session);
   const f = session.pending!.finding;
   const sources = findingSources({ ...f, affected_field_ids: f.field_ids, evidence: session.pending!.evidence });
@@ -109,18 +133,34 @@ it("starts, restores, rejects stale decisions, corrects a real field and finishe
   session = await api.resumeReview(session.session_id, sessionDecision(session.pending!, "dismiss", "Synthetic arithmetic case"));
   expect(session.pending!.finding.category).toBe("requires_review");
   expect(session.pending!.model_suggestion).toBeNull();
-  const correctionPending = structuredClone(session.pending!);
+  let correctionPending = structuredClone(session.pending!);
   expect(correctionPending.finding.field_ids.length).toBeGreaterThan(0);
   const fields = (await Promise.all(documentIds.map(async (id) => (await api.fields(id)).map((field) => ({ ...field, documentId: id }))))).flat();
   const field = fields.find((item) => correctionPending.finding.field_ids.includes(item.id) && item.value_type === "decimal")!;
   expect(field.value_type).toBe("decimal");
   const corrected = "100.01";
-  session = await resumeReviewedSession(project.id, session.session_id, sessionDecision(correctionPending, "correct", "Synthetic correction via review graph", { fieldId: field.id, value: corrected }), { documentId: field.documentId, reviewSeq: field.review_seq });
+  const initialInput = sessionDecision(correctionPending, "correct", "Synthetic stale checkpoint test", { fieldId: field.id, value: corrected });
+  expect(initialInput.expected_field_seq).toBe(field.review_seq);
+  // Missing precondition is rejected by the schema without advancing the graph.
+  await expect(api.resumeReview(session.session_id, { ...initialInput, expected_field_seq: undefined })).rejects.toMatchObject({ status: 422 });
+  expect(await api.reviewSession(session.session_id)).toEqual(session);
+  const competing = await api.review(field.documentId, field.id, { action: "correct", value: "200.02", expected_seq: field.review_seq, reason_code: "wrong_value", comment: "Synthetic competing reviewer" });
+  await expect(resumeReviewedSession(project.id, session.session_id, initialInput, { documentId: field.documentId, reviewSeq: field.review_seq })).rejects.toMatchObject({ status: 409 });
+  // The server must also reject a stale version if a concurrent update beats preflight.
+  await expect(api.resumeReview(session.session_id, initialInput)).rejects.toMatchObject({ status: 409 });
+  const competingField = (await api.fields(field.documentId)).find((item) => item.id === field.id)!;
+  expect(competingField.current_value).toBe("200.02");
+  expect(competingField.review_seq).toBe(competing.seq);
+  session = await api.reviewSession(session.session_id);
+  expect(session.history.at(-1)?.outcome).toBe("rejected");
+  correctionPending = structuredClone(session.pending!);
+  expect(correctionPending.finding.field_seqs?.[field.id]).toBe(competing.seq);
+  session = await resumeReviewedSession(project.id, session.session_id, sessionDecision(correctionPending, "correct", "Synthetic correction via review graph", { fieldId: field.id, value: corrected }), { documentId: field.documentId, reviewSeq: competing.seq });
   const afterFields = (await Promise.all(documentIds.map((id) => api.fields(id)))).flat();
   const after = afterFields.find((item) => item.id === field.id)!;
   expect(after.current_value).toBe(corrected);
   expect(after.normalized_value).toBe(field.normalized_value);
-  expect(after.review_seq).toBe(field.review_seq + 1);
+  expect(after.review_seq).toBe(competing.seq + 1);
   expect(after.reviews.at(-1)?.corrected_value).toBe(corrected);
   for (let step = 0; step < 5 && session.pending; step++) {
     session = await api.resumeReview(session.session_id, sessionDecision(session.pending, "confirm", "Synthetic remaining finding"));

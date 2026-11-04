@@ -340,9 +340,13 @@ Corrections select an actually linked field and use its real type/current value;
 structured party/deadline inputs reuse the Analyzer editor. Corrected values stay
 strings, limited to the backend's 500 characters. The client checks the latest
 validation run, finding version and displayed field review sequence immediately
-before correcting. **This preflight is not atomic.** The backend still needs to
-check superseded findings and the field's expected review sequence inside its write
-transaction; the iteration audit reproduced both unsafe cases. Confirmation/dismissal
+before correcting. Each correction sends `expected_field_seq` from the pending
+finding's `field_seqs[field_id]` checkpoint, including zero. A newer field version
+never replaces this checkpoint. Changed fields and older saved sessions without
+sequence metadata disable correction and explain how to start a fresh session;
+confirmation/dismissal remain available. **This preflight is not atomic.** The current
+backend also enforces the sequence and rejects superseded findings in its write
+transaction. Confirmation/dismissal
 use the backend's finding-version check. Every resume error refreshes session and
 project data; decisions are never automatically replayed.
 
@@ -360,9 +364,15 @@ NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
 ```
 
 This creates synthetic contract/BoQ and empty projects, verifies sources, rejected
-stale versions, append-only corrections, checkpoint restoration and final reports.
+stale versions, mandatory correction sequences (422 without advancing the session),
+competing field reviews (409 preserving the competing value), append-only corrections,
+checkpoint restoration and final reports. Ordinary HTTP mode first verifies that
+the running API exposes `expected_field_seq`; an outdated process fails explicitly.
 Inline processing has the same limitations as the validation smoke: no Celery
-verification, no backend edits, scratch files only under `web/`. The shared server
+verification, no backend edits, scratch files only under `web/`. If a shared worker
+already claimed an upload, inline mode waits for it, then uses the production job
+service to create a new unpublished reprocess job for that synthetic document and
+executes the real deterministic runner. It preserves earlier snapshots. The shared server
 must expose the review routes and have no chat model configured for this check.
 
 If the HTTP server is stale, the explicit `WEB_REVIEW_SMOKE_ASGI=true` test-only
@@ -372,7 +382,7 @@ upload/reads still use HTTP on 8001. It asserts that no chat model is configured
 This is **ASGI/database evidence, not successful HTTP delivery of `/reviews`** and
 is never a frontend fallback. Evidence: `.smoke/review-api-smoke.json`.
 
-The separate `scripts/review-defects.py` is an explicit audit of the synthetic smoke
-project only. It reproduces competing-field-review and superseded-finding correction
-failures through the production ASGI app, writes `.smoke/review-defects.json`, and
-must be updated after the orchestrator fixes the backend. It is not part of `npm test`.
+The separate `scripts/review-defects.py` is an explicit regression check of a synthetic
+smoke project only. It sends the checkpoint sequence and requires 409 for both competing
+field reviews and superseded findings, with unchanged effective values/history. It uses
+the production ASGI app, writes `.smoke/review-regression.json`, and is not part of `npm test`.

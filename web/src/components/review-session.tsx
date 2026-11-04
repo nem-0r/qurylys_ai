@@ -8,7 +8,7 @@ import type { ModelSuggestion, PendingReview, ReviewDecision, ReviewSession, Ses
 import { publicAnswer } from "@/lib/chat";
 import { citationHref } from "@/lib/chat";
 import { ru } from "@/lib/i18n";
-import { resumeReviewedSession, reviewDecisions, reviewRoutesUnavailable, sessionDecision, type CorrectionSnapshot } from "@/lib/reviews";
+import { correctionFieldSeq, resumeReviewedSession, reviewDecisions, reviewRoutesUnavailable, sessionDecision, type CorrectionSnapshot } from "@/lib/reviews";
 import { ApiProblem } from "./api-problem";
 import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
 import { FieldValueInputs, correctionValue } from "./field-value-inputs";
@@ -68,7 +68,7 @@ export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
   </>;
 }
 
-function ReviewDecisionForm({ pending, projectId, busy, submit }: { pending: PendingReview; projectId: string; busy: boolean; submit: (input: SessionDecisionInput, snapshot?: CorrectionSnapshot) => void }) {
+export function ReviewDecisionForm({ pending, projectId, busy, submit }: { pending: PendingReview; projectId: string; busy: boolean; submit: (input: SessionDecisionInput, snapshot?: CorrectionSnapshot) => void }) {
   const options = reviewDecisions(pending);
   const [decision, setDecision] = useState<ReviewDecision>(options[0]);
   const [fieldId, setFieldId] = useState(pending.finding.field_ids[0] ?? "");
@@ -85,6 +85,9 @@ function ReviewDecisionForm({ pending, projectId, busy, submit }: { pending: Pen
     enabled: decision === "correct", staleTime: 0,
   });
   const field = fields.data?.find((f) => f.id === fieldId);
+  const expectedSeq = correctionFieldSeq(pending, fieldId);
+  const correctionProblem = expectedSeq === undefined ? text.correctionSnapshotUnavailable : field && field.review_seq !== expectedSeq ? text.correctionSnapshotChanged : null;
+  const correctionBlocked = !field || fields.isFetching || fields.isError || !!correctionProblem;
   return <section className="review-pending" aria-label={text.pending}>
     <h3 ref={heading} tabIndex={-1}>{text.pending}</h3>
     <FindingSummary finding={{ ...pending.finding, evidence: pending.evidence, affected_field_ids: pending.finding.field_ids }} />
@@ -92,7 +95,7 @@ function ReviewDecisionForm({ pending, projectId, busy, submit }: { pending: Pen
     {!pending.finding.field_ids.length && <p className="small muted">{text.noCorrection}</p>}
     <form className="form-stack" onSubmit={(event) => {
       event.preventDefault();
-      if (busy || (decision === "correct" && (!field || fields.isFetching || fields.isError))) return;
+      if (busy || (decision === "correct" && correctionBlocked)) return;
       const data = new FormData(event.currentTarget);
       try {
         const input = sessionDecision(pending, decision, String(data.get("comment") ?? ""), decision === "correct" ? { fieldId, value: correctionValue(data) } : undefined);
@@ -111,12 +114,12 @@ function ReviewDecisionForm({ pending, projectId, busy, submit }: { pending: Pen
               return <option key={id} value={id}>{candidate ? (ru.fields[candidate.field_name as keyof typeof ru.fields] ?? candidate.field_name) : id}</option>;
             })}
           </select></label>
-          {fields.isPending ? <Loading /> : fields.isError ? <ErrorState error={fields.error} retry={fields.refetch} /> : field ? <FieldValueInputs key={`${field.id}:${field.review_seq}`} type={field.value_type} value={field.current_value} /> : <p role="alert" className="error">{text.invalidCorrection}</p>}
+          {correctionProblem ? <p role="alert" className="error">{correctionProblem}</p> : fields.isPending ? <Loading /> : fields.isError ? <ErrorState error={fields.error} retry={fields.refetch} /> : field ? <FieldValueInputs key={`${field.id}:${field.review_seq}`} type={field.value_type} value={field.current_value} /> : <p role="alert" className="error">{text.invalidCorrection}</p>}
           <p className="small muted">{text.correctionNote}</p>
         </>}
         <label>{text.comment}<textarea name="comment" maxLength={2000} rows={3} /></label>
         <ApiProblem error={error ?? null} />
-        <Button type="submit" disabled={!options.length || (decision === "correct" && (!field || fields.isFetching || fields.isError))}>{busy ? text.saving : text.save}</Button>
+        <Button type="submit" disabled={!options.length || (decision === "correct" && correctionBlocked)}>{busy ? text.saving : text.save}</Button>
       </fieldset>
     </form>
   </section>;
@@ -178,7 +181,7 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
       <ApiProblem error={resume.error} />
       {resume.error && <p role="alert">{text.reloadError}</p>}
       {query.data.pending && query.data.status === "awaiting_review" && <ReviewDecisionForm
-        key={`${query.data.pending.finding.id}:${query.data.pending.finding.version}:${query.data.history.length}`}
+        key={`${query.data.pending.finding.id}:${query.data.pending.finding.version}:${JSON.stringify(query.data.pending.finding.field_seqs)}:${query.data.history.length}`}
         pending={query.data.pending} projectId={projectId} busy={busy} submit={(input, snapshot) => resume.mutate({ input, snapshot })}
       />}
     </>)}

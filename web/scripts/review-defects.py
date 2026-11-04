@@ -1,4 +1,4 @@
-"""Explicit review-backend audit on this iteration's synthetic smoke project only.
+"""Explicit stale-correction regression on a synthetic review smoke project only.
 
 Run from backend with its existing Python, -B, and a project ID from review-api-smoke.json.
 No backend files, external services or models are used. Evidence stays under web/.smoke.
@@ -53,6 +53,7 @@ with TestClient(app, headers=headers) as client:
         return client.post(f"/api/v1/reviews/{session['session_id']}/resume", json={
             "decision": "correct", "finding_id": finding["id"], "expected_version": finding["version"],
             "field_id": field_id, "corrected_value": value, "comment": "Explicit stale-correction audit on synthetic data",
+            "expected_field_seq": finding["field_seqs"][field_id],
         })
 
     # A different review changes the effective field after the session interrupt.
@@ -70,10 +71,10 @@ with TestClient(app, headers=headers) as client:
         "competing_review_seq": external["seq"], "resume_status": response.status_code,
         "effective_value_after_stale_resume": after["current_value"], "final_review_seq": after["review_seq"],
     }
-    assert response.status_code == 200 and after["current_value"] == "300.03", lost_update
+    assert response.status_code == 409 and after["current_value"] == "200.02", lost_update
+    assert after["review_seq"] == external["seq"], lost_update
 
-    # An intervening validation supersedes the pending finding; confirm refuses it,
-    # but the correction branch still accepts the same superseded finding/version.
+    # An intervening validation supersedes the pending finding. Correction must reject it.
     session = open_session()
     document_id, field = field_for(session)
     new_run = request("POST", f"/projects/{project_id}/validate")
@@ -85,9 +86,10 @@ with TestClient(app, headers=headers) as client:
         "intervening_validation_run_id": new_run["id"], "resume_status": response.status_code,
         "effective_value_after_stale_resume": after["current_value"],
     }
-    assert response.status_code == 200 and after["current_value"] == "400.04", superseded
+    assert response.status_code == 409 and after["current_value"] == field["current_value"], superseded
+    assert after["review_seq"] == field["review_seq"], superseded
 
     evidence = {"project_id": project_id, "transport": "production ASGI TestClient, real database", "lost_field_update": lost_update, "superseded_correction": superseded}
-    output = Path(__file__).resolve().parents[1] / ".smoke" / "review-defects.json"
+    output = Path(__file__).resolve().parents[1] / ".smoke" / "review-regression.json"
     output.write_text(json.dumps(evidence, indent=2) + "\n")
     print(json.dumps(evidence, indent=2))

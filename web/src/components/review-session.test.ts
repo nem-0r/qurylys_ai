@@ -1,8 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { ReviewSession } from "@/lib/api/review-types";
-import { ReviewSessionSummary, ReviewSuggestion } from "./review-session";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { PendingReview, ReviewSession } from "@/lib/api/review-types";
+import { ReviewDecisionForm, ReviewSessionSummary, ReviewSuggestion } from "./review-session";
+import { ru } from "@/lib/i18n";
 
 const base: ReviewSession = {
   session_id: "s", project_id: "p", status: "awaiting_review", pending: null, report: null, history: [],
@@ -41,5 +43,43 @@ describe("review session presentation", () => {
     expect(html).not.toContain("private-reasoning");
     expect(html).toContain("Public suggestion");
     expect(suggestion.text).toContain("private-reasoning");
+  });
+});
+
+describe("checkpoint-bound correction form", () => {
+  function form(field_seqs: Record<string, number> | undefined, review_seq: number, busy = false) {
+    const pending: PendingReview = {
+      type: "finding_review", session_id: "s", evidence: [], model_suggestion: null,
+      finding: { id: "f", subject_key: "key", rule_id: "rule", category: "requires_review", severity: "warning", explanation: "Review synthetic amount", expected: null, actual: null, details: {}, affected_fields: ["total_amount"], affected_lines: [], document_id: "d", status: "open", version: 1, field_ids: ["amount"], field_seqs },
+      allowed_decisions: ["correct"], suggested_action: { decision: "confirm", source: "rule" }, progress: { decisions_made: 0, open_in_queue: 1 },
+    };
+    const client = new QueryClient();
+    client.setQueryData(["review-fields", "p", "f", 1], [{ id: "amount", field_name: "total_amount", documentId: "d", value_type: "decimal", current_value: "9007199254740993.02", review_seq }]);
+    const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(ReviewDecisionForm, { pending, projectId: "p", busy, submit: () => {} })));
+    client.clear();
+    return html;
+  }
+  it.each([0, 7])("shows the real editable value when checkpoint and field sequence are both %i", (seq) => {
+    const html = form({ amount: seq }, seq);
+    expect(html).toContain('value="9007199254740993.02"');
+    // staleTime=0 schedules a freshness read; submission waits for it in the browser.
+    expect(html).toContain('type="submit" disabled');
+    expect(html).not.toContain(ru.reviewSession.correctionSnapshotChanged);
+    expect(html).not.toContain(ru.reviewSession.correctionSnapshotUnavailable);
+  });
+  it("blocks an intervening field review and explains recovery", () => {
+    const html = form({ amount: 0 }, 1);
+    expect(html).toContain(ru.reviewSession.correctionSnapshotChanged);
+    expect(html).toContain('type="submit" disabled');
+    expect(html).not.toContain('name="value"');
+  });
+  it.each([undefined, {}])("keeps older sessions readable but disables corrections without a checkpoint: %o", (seqs) => {
+    const html = form(seqs, 0);
+    expect(html).toContain(ru.reviewSession.correctionSnapshotUnavailable);
+    expect(html).toContain('type="submit" disabled');
+    expect(html).toContain("Review synthetic amount");
+  });
+  it("disables the whole form during a resume or session refetch", () => {
+    expect(form({ amount: 0 }, 0, true)).toContain('<fieldset disabled="">');
   });
 });

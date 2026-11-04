@@ -4,7 +4,7 @@ import type { ExtractedField, Finding, FindingsPage } from "./api/types";
 import type { ReviewSession, SessionDecisionInput } from "./api/review-types";
 import { resumeReviewedSession, reviewRoutesUnavailable } from "./reviews";
 
-const input: SessionDecisionInput = { decision: "correct", finding_id: "finding", expected_version: 1, field_id: "field", corrected_value: "9007199254740993.02" };
+const input: SessionDecisionInput = { decision: "correct", finding_id: "finding", expected_version: 1, field_id: "field", corrected_value: "9007199254740993.02", expected_field_seq: 3 };
 const finding = { id: "finding", project_id: "project", validation_run_id: "run", version: 1, status: "open" } as Finding;
 const snapshot = { documentId: "doc", reviewSeq: 3 };
 beforeEach(() => {
@@ -48,6 +48,16 @@ describe("session correction preflight", () => {
     await resumeReviewedSession("project", "session", confirm);
     expect(api.finding).not.toHaveBeenCalled();
     expect(api.resumeReview).toHaveBeenCalledWith("session", confirm);
+  });
+  it("never upgrades the checkpoint version to a newer displayed field version", async () => {
+    await expect(resumeReviewedSession("project", "session", input, { ...snapshot, reviewSeq: 4 })).rejects.toMatchObject({ status: 409 });
+    expect(api.finding).not.toHaveBeenCalled();
+    expect(api.resumeReview).not.toHaveBeenCalled();
+  });
+  it.each([undefined, -1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])("rejects an invalid expected field sequence before transport: %s", async (expected_field_seq) => {
+    await expect(resumeReviewedSession("project", "session", { ...input, expected_field_seq }, snapshot)).rejects.toThrow("нет версии");
+    expect(api.finding).not.toHaveBeenCalled();
+    expect(api.resumeReview).not.toHaveBeenCalled();
   });
   it("distinguishes missing runtime routes from a nonexistent saved session", () => {
     expect(reviewRoutesUnavailable(new ApiError(404, { status: 404, title: "Not found", type: "https://qurylys.local/errors/http-404" }))).toBe(true);

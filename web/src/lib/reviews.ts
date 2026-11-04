@@ -12,6 +12,8 @@ export interface CorrectionSnapshot { documentId: string; reviewSeq: number }
 export async function resumeReviewedSession(projectId: string, sessionId: string, input: SessionDecisionInput, snapshot?: CorrectionSnapshot) {
   if (input.decision === "correct") {
     if (!snapshot || !input.field_id) throw new Error(ru.reviewSession.invalidCorrection);
+    if (typeof input.expected_field_seq !== "number" || !Number.isSafeInteger(input.expected_field_seq) || input.expected_field_seq < 0) throw new Error(ru.reviewSession.correctionSnapshotUnavailable);
+    if (input.expected_field_seq !== snapshot.reviewSeq) throw new ApiError(409, { status: 409, title: ru.reviewSession.correctionChanged });
     const [finding, latest, fields] = await Promise.all([
       api.finding(input.finding_id), api.findingsPage(projectId), api.fields(snapshot.documentId),
     ]);
@@ -21,6 +23,12 @@ export async function resumeReviewedSession(projectId: string, sessionId: string
     }
   }
   return api.resumeReview(sessionId, input);
+}
+
+/** Never substitute a freshly loaded field version for the session's checkpoint. */
+export function correctionFieldSeq(pending: PendingReview, fieldId: string): number | undefined {
+  const seq = pending.finding.field_seqs?.[fieldId];
+  return typeof seq === "number" && Number.isSafeInteger(seq) && seq >= 0 ? seq : undefined;
 }
 
 export function reviewDecisions(pending: PendingReview): ReviewDecision[] {
@@ -39,8 +47,11 @@ export function sessionDecision(pending: PendingReview, decision: ReviewDecision
   if (decision === "correct") {
     if (!correction || !pending.finding.field_ids.includes(correction.fieldId) || !correction.value.trim()) throw new Error(ru.reviewSession.invalidCorrection);
     if (correction.value.length > 500) throw new Error(ru.reviewSession.valueLimit);
+    const seq = correctionFieldSeq(pending, correction.fieldId);
+    if (seq === undefined) throw new Error(ru.reviewSession.correctionSnapshotUnavailable);
     result.field_id = correction.fieldId;
     result.corrected_value = correction.value.trim();
+    result.expected_field_seq = seq;
   }
   return result;
 }

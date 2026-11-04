@@ -4,17 +4,28 @@ import { reviewDecisions, sessionDecision } from "../reviews";
 
 export const pendingFixture: PendingReview = {
   type: "finding_review", session_id: "session", evidence: [], model_suggestion: null,
-  finding: { id: "finding", subject_key: "subject", rule_id: "rule.v1", category: "requires_review", severity: "warning", explanation: "Review", expected: "9007199254740993.01", actual: "0", details: {}, affected_fields: ["total_amount"], affected_lines: [], document_id: "doc", status: "open", version: 3, field_ids: ["field"] },
+  finding: { id: "finding", subject_key: "subject", rule_id: "rule.v1", category: "requires_review", severity: "warning", explanation: "Review", expected: "9007199254740993.01", actual: "0", details: {}, affected_fields: ["total_amount"], affected_lines: [], document_id: "doc", status: "open", version: 3, field_ids: ["field"], field_seqs: { field: 0 } },
   suggested_action: { decision: "correct", corrected_value: "9007199254740993.01", source: "rule" },
   allowed_decisions: ["confirm", "dismiss", "correct"], progress: { decisions_made: 0, open_in_queue: 1 },
 };
+const invalidCheckpointSeqs: (Record<string, number> | undefined)[] = [undefined, {}, { field: -1 }, { field: 1.5 }, { field: NaN }, { field: Infinity }, { field: Number.MAX_SAFE_INTEGER + 1 }];
 beforeEach(() => vi.resetModules());
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("session decisions", () => {
   it("uses the displayed finding/version and only the human's explicit correction", () => {
     expect(sessionDecision(pendingFixture, "confirm", "  checked  ")).toEqual({ decision: "confirm", finding_id: "finding", expected_version: 3, comment: "checked" });
-    expect(sessionDecision(pendingFixture, "correct", "", { fieldId: "field", value: "9007199254740993.02" })).toEqual({ decision: "correct", finding_id: "finding", expected_version: 3, comment: null, field_id: "field", corrected_value: "9007199254740993.02" });
+    expect(sessionDecision(pendingFixture, "correct", "", { fieldId: "field", value: "9007199254740993.02" })).toEqual({ decision: "correct", finding_id: "finding", expected_version: 3, comment: null, field_id: "field", corrected_value: "9007199254740993.02", expected_field_seq: 0 });
+  });
+  it("uses the selected field's checkpoint sequence, including nonzero revisions", () => {
+    const pending = { ...pendingFixture, finding: { ...pendingFixture.finding, field_ids: ["field", "other"], field_seqs: { field: 0, other: 7 } } };
+    expect(sessionDecision(pending, "correct", "", { fieldId: "other", value: "2" }).expected_field_seq).toBe(7);
+  });
+  it.each(invalidCheckpointSeqs)("fails closed for absent or invalid checkpoint sequences: %o", (field_seqs) => {
+    const pending = { ...pendingFixture, finding: { ...pendingFixture.finding, field_seqs } };
+    expect(() => sessionDecision(pending, "correct", "", { fieldId: "field", value: "2" })).toThrow("нет версии");
+    expect(sessionDecision(pending, "confirm", "")).not.toHaveProperty("expected_field_seq");
+    expect(sessionDecision(pending, "dismiss", "")).not.toHaveProperty("expected_field_seq");
   });
   it("never offers a correction without a linked field or a decision outside allowed_decisions", () => {
     expect(reviewDecisions({ ...pendingFixture, finding: { ...pendingFixture.finding, field_ids: [] } })).toEqual(["confirm", "dismiss"]);
@@ -41,6 +52,7 @@ describe("review API transport", () => {
     await api.startReview("p/a"); await api.reviewSession("s/a");
     const input = sessionDecision(pendingFixture, "correct", "По оригиналу", { fieldId: "field", value: "9007199254740993.02" });
     await api.resumeReview("s/a", input);
+    expect(JSON.parse(fetch.mock.calls[2][1].body).expected_field_seq).toBe(0);
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(["http://localhost:8001/api/v1/projects/p%2Fa/reviews", "http://localhost:8001/api/v1/reviews/s%2Fa", "http://localhost:8001/api/v1/reviews/s%2Fa/resume"]);
     expect(fetch.mock.calls[0][1].method).toBe("POST");
     expect(fetch.mock.calls[2][1]).toMatchObject({ method: "POST", body: JSON.stringify(input), redirect: "error" });

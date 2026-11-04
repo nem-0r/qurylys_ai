@@ -21,7 +21,7 @@ async function advance(session: ReviewSession) {
   const finding = queue[0];
   session.pending = finding ? {
     type: "finding_review", session_id: session.session_id,
-    finding: { ...finding, field_ids: finding.affected_field_ids }, evidence: finding.evidence,
+    finding: { ...finding, field_ids: finding.affected_field_ids, field_seqs: {} }, evidence: finding.evidence,
     suggested_action: { decision: "confirm", source: "rule" }, model_suggestion: null,
     allowed_decisions: ["confirm", "dismiss"],
     progress: { decisions_made: session.history.length, open_in_queue: queue.length },

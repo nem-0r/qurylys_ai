@@ -8,10 +8,13 @@ export interface SessionDecisionInput {
   comment?: string | null;
   corrected_value?: string | null;
   field_id?: string | null;
+  expected_field_seq?: number;
   reviewer?: string;
 }
 export interface SessionFinding extends Pick<Finding, "id" | "subject_key" | "rule_id" | "category" | "severity" | "explanation" | "expected" | "actual" | "details" | "affected_fields" | "affected_lines" | "document_id" | "status" | "version"> {
   field_ids: string[];
+  /** Snapshot at the session interrupt; absent in older saved sessions. */
+  field_seqs?: Record<string, number>;
 }
 export interface ModelSuggestion {
   label: "model_assisted";
