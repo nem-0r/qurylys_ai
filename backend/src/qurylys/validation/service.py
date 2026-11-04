@@ -413,15 +413,46 @@ def update_finding_status(
             422, "validation-error", "Validation error",
             "status must be one of open, confirmed, dismissed",
         )  # fmt: skip
-    finding = session.get(ValidationFinding, finding_id)
+    finding = lock_and_refresh_finding(session, finding_id)
+    try:
+        return _apply_status(session, finding, status, comment, expected_version, actor)
+    except ApiProblem:
+        session.rollback()  # release the project lock promptly
+        raise
+
+
+def lock_and_refresh_finding(session: Session, finding_id: uuid.UUID) -> ValidationFinding:
+    """Take the project validation lock, re-read the finding and require its run to be the latest.
+
+    The lock is transaction-scoped: it is held until the caller commits or rolls back, so a
+    concurrent ``run_validation`` either runs entirely before (-> 409 here) or entirely after
+    (-> it carries this change forward). 404 unknown finding, 409 superseded.
+    """
+    probe = session.get(ValidationFinding, finding_id)
+    if probe is None:
+        raise ApiProblem(404, "not-found", "Finding not found")
+    _lock_project(session, probe.project_id)
+    finding = session.get(ValidationFinding, finding_id, populate_existing=True)
     if finding is None:
         raise ApiProblem(404, "not-found", "Finding not found")
     latest = latest_run(session, finding.project_id)
     if latest is None or latest.id != finding.validation_run_id:
+        session.rollback()
         raise ApiProblem(
             409, "finding-superseded", "Finding superseded",
             "The finding belongs to an older validation run; reload the findings",
         )  # fmt: skip
+    return finding
+
+
+def _apply_status(
+    session: Session,
+    finding: ValidationFinding,
+    status: str,
+    comment: str | None,
+    expected_version: int,
+    actor: str,
+) -> ValidationFinding:
     if finding.version != expected_version:
         raise ApiProblem(
             409, "finding-conflict", "Finding conflict",

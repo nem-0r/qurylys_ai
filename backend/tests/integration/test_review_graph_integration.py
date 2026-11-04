@@ -142,7 +142,11 @@ def test_correction_resolves_finding_through_review_service(
     fid = pend["finding"]["id"]
 
     assert resume(rc, sid, fid, "correct").status_code == 422  # no corrected_value
-    done = resume(rc, sid, fid, "correct", corrected_value="15/СМР-2025", comment="латиница")
+    seq = pend["finding"]["field_seqs"][pend["finding"]["field_ids"][0]]
+    done = resume(
+        rc, sid, fid, "correct", corrected_value="15/СМР-2025", comment="латиница",
+        expected_field_seq=seq,
+    )  # fmt: skip
     assert done.status_code == 200, done.text
     rep = done.json()["report"]
     assert (

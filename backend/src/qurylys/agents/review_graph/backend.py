@@ -51,7 +51,9 @@ def _problem(exc: ApiProblem) -> dict[str, Any]:
     return {"status": exc.status, "slug": exc.slug, "detail": exc.detail or exc.title}
 
 
-def finding_view(f: ValidationFinding, field_ids: list[str]) -> dict[str, Any]:
+def finding_view(
+    f: ValidationFinding, field_ids: list[str], field_seqs: dict[str, int] | None = None
+) -> dict[str, Any]:
     return {
         "id": str(f.id),
         "subject_key": f.subject_key,
@@ -66,6 +68,9 @@ def finding_view(f: ValidationFinding, field_ids: list[str]) -> dict[str, Any]:
         "affected_fields": list(f.affected_fields),
         "affected_lines": list(f.affected_lines),
         "field_ids": field_ids,
+        # latest field_review.seq the reviewer sees per field (0 = never reviewed); a correction
+        # must echo it back as expected_field_seq so a stale view cannot overwrite another review
+        "field_seqs": field_seqs or {},
         "document_id": None if f.document_id is None else str(f.document_id),
         "status": f.status,
         "version": f.version,
@@ -141,7 +146,26 @@ class SqlReviewBackend:
                 )
             )
             fields = self._field_ids(s, [f.id for f in rows])
-            return [finding_view(f, fields.get(f.id, [])) for f in rows]
+            seqs = self._field_seqs(s, {x for ids in fields.values() for x in ids})
+            return [
+                finding_view(
+                    f, fields.get(f.id, []), {x: seqs.get(x, 0) for x in fields.get(f.id, [])}
+                )
+                for f in rows
+            ]
+
+    def _field_seqs(self, s: Session, field_ids: set[str]) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for xid in field_ids:
+            field = s.get(ExtractedField, uuid.UUID(xid))
+            if field is None:
+                continue
+            run = s.get(ExtractionRun, field.extraction_run_id)
+            if run is None:
+                continue
+            latest = review_service.latest_review(s, run.document_id, field.field_name)
+            out[xid] = latest.seq if latest else 0
+        return out
 
     def snapshot(self, project_id: str) -> dict[str, Any]:
         with self._sf() as s:
@@ -191,9 +215,9 @@ class SqlReviewBackend:
             return
         # correct: append-only field review through the existing review service; the finding
         # is then closed by the revalidation node (resolved_by_correction) if the data now pass.
-        row = s.get(ValidationFinding, fid)
-        if row is None:
-            raise ApiProblem(404, "not-found", "Finding not found")
+        # Same project validation lock as run_validation / PATCH: refresh the finding under it,
+        # require its run to be the latest, then do checks + correction in ONE transaction.
+        row = service.lock_and_refresh_finding(s, fid)
         if row.version != int(d["expected_version"]):
             raise ApiProblem(
                 409, "finding-conflict", "Finding conflict",
@@ -224,7 +248,11 @@ class SqlReviewBackend:
             raise ApiProblem(404, "not-found", "Field not found")
         run = s.get(ExtractionRun, field.extraction_run_id)
         assert run is not None
-        latest = review_service.latest_review(s, run.document_id, field.field_name)
+        if d.get("expected_field_seq") is None:
+            raise ApiProblem(
+                422, "validation-error", "Validation error",
+                "expected_field_seq is required for a correction",
+            )  # fmt: skip
         review_service.add_review(
             s,
             field,
@@ -234,7 +262,8 @@ class SqlReviewBackend:
             reason_code=REASON_CODE,
             comment=comment,
             reviewer=actor,
-            expected_seq=latest.seq if latest else 0,
+            expected_seq=int(d["expected_field_seq"]),
+            commit=False,
         )
         service.add_event(
             s, fid, service._next_seq(s, fid), "comment", row.status, row.status, actor,

@@ -85,12 +85,16 @@ class ResumeBody(BaseModel):
     comment: str | None = Field(default=None, max_length=2000)
     corrected_value: str | None = Field(default=None, max_length=500)
     field_id: uuid.UUID | None = None
+    # latest field_review.seq of the corrected field as shown in the interrupt payload
+    expected_field_seq: int | None = Field(default=None, ge=0)
     reviewer: str = Field(default="local", min_length=1, max_length=120)
 
     @model_validator(mode="after")
     def _correct_needs_value(self) -> ResumeBody:
         if self.decision == "correct" and not (self.corrected_value or "").strip():
             raise ValueError("corrected_value is required for decision=correct")
+        if self.decision == "correct" and self.expected_field_seq is None:
+            raise ValueError("expected_field_seq is required for decision=correct")
         return self
 
 

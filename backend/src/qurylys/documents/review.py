@@ -99,11 +99,15 @@ def add_review(
     comment: str | None,
     reviewer: str,
     expected_seq: int,
+    commit: bool = True,
 ) -> tuple[FieldReview, bool]:
     """Return (review, created).
 
     `expected_seq` is the latest seq the client saw for (document, field_name), 0 if none.
     A mismatch is 409 and nothing is written. Re-approving an approved value is a no-op.
+
+    With ``commit=False`` the review is only flushed (inside a savepoint) so the caller can make
+    further changes and commit everything in one transaction; the caller owns commit/rollback.
     """
     latest = latest_review(session, document_id, field.field_name)
     latest_seq = latest.seq if latest else 0
@@ -166,9 +170,14 @@ def add_review(
     )
     session.add(review)
     try:
-        session.commit()
+        if commit:
+            session.commit()
+        else:
+            with session.begin_nested():
+                session.flush()
     except IntegrityError as exc:  # concurrent review took this seq
-        session.rollback()
+        if commit:
+            session.rollback()
         raise ApiProblem(409, "review-conflict", "Review conflict", "Concurrent review") from exc
     session.refresh(review)
     return review, True
