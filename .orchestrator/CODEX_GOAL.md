@@ -14,7 +14,14 @@ you can find. Read CLAUDE.md, README.md, docs/DECISIONS.md, .orchestrator/BOARD.
 3. Never commit, never push, never run destructive git commands. Never fabricate metrics/results.
    Never send real documents to external services. Do not download models.
 
-## OWNER PRIORITY (do this first, may take several iterations)
+## PRODUCTION-READINESS PRIORITY (supersedes design items; from reviews .orchestrator/CODEX_REVIEW_system.md #1 and the AI/frontend review)
+1. B1/#1 API token must NOT be in the browser bundle: add a Next.js server-side BFF (route handlers under web/src/app/api/[...path]/route.ts or middleware proxy) that attaches `Authorization: Bearer` from a server-only env var (QURYLYS_API_TOKEN), streams request/response bodies (uploads, PDF file with Range headers), preserves status/headers (Location, ETag, X-Request-ID, Accept-Ranges), and remove NEXT_PUBLIC_API_TOKEN everywhere. Browser calls same-origin /api/*. Tests for the proxy.
+2. B2 Playwright e2e (dev dependency, pinned): one happy path against the real local stack (backend 8001, mock or real LLM): create project → upload synthetic contract PDF → wait job → analyzer shows field + bbox overlay → approve field → validation page → assistant question renders tool trace. Plus axe accessibility checks on 5 main pages. Script `npm run e2e`; document how to run. (Browser control in your sandbox may be denied — then make it runnable and verify by HTTP+jsdom, and say so.)
+3. B3 documents list N+1: use the backend's project-level latest-job data (the orchestrator is adding `latest_job` to the documents list payload — check backend/src/qurylys/api/schemas.py; until it exists keep current behaviour) and poll once per project while any job is live; virtualize tables > 100 rows.
+4. B10 upload Idempotency-Key created once per file selection (retries reuse it); client-side size/type checks; upload progress (XHR).
+5. B6 error boundaries (global-error.tsx, boundaries around PdfViewer and chat), B12 chat abort button.
+
+## OWNER PRIORITY (design — mostly done)
 Visual design pass on status communication, in the calm enterprise style of construction-tech
 products like armeta.ai (general design language only — never copy their assets/colors/text):
 - One semantic status color system as design tokens (light + dark): success/verified, info/processing,
