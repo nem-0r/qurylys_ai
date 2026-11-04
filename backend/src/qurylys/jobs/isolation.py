@@ -11,20 +11,35 @@ The result travels back as JSON through a private temp file. Never pickle: the c
 parsed hostile input, so the parent must not deserialize arbitrary objects from it. Only the
 dataclasses of the allowlist below are rebuilt.
 
+Upload inspection ("inspect") reuses a small pool of long-lived workers (inspect_worker.py,
+stdlib + PyMuPDF only) instead of paying interpreter + import cost per upload. Reuse trade-off:
+state could leak between two tasks of one worker (a PyMuPDF/MuPDF heap corrupted by a hostile
+file, or a memory leak). Mitigations: every limit is still enforced per task (wall timeout
+by the parent with SIGKILL of the process group, CPU budget re-armed per task, RLIMIT_AS on
+Linux); a worker is discarded after ANY error, timeout, cancel, crash, malformed reply or
+oversized reply, and after MAX_TASKS_PER_WORKER successful tasks; the worker never sees anything
+but a path and returns only two scalars; the parent only accepts a strict {bool, int} reply. A
+hostile file that corrupts the heap without crashing can still influence the NEXT inspection of
+the same worker (e.g. a wrong page count); the pipeline job itself (the real parser) keeps a
+fresh child per run and re-opens the file there. Full pipeline runs are NOT pooled.
+
 Disable with QURYLYS_PIPELINE_ISOLATION=false (falls back to in-process, e.g. debugging).
 """
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import dataclasses
 import json
 import os
+import select
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Sequence
 from datetime import date
@@ -47,6 +62,11 @@ log = structlog.get_logger()
 
 MAX_RESULT_BYTES = 256 * 1024 * 1024
 POLL_S = 0.25
+MAX_TASKS_PER_WORKER = int(os.environ.get("QURYLYS_INSPECT_WORKER_MAX_TASKS", "50"))
+MAX_IDLE_WORKERS = 2
+IDLE_TTL_S = 120.0
+MAX_REPLY_BYTES = 4096
+_WORKER_SCRIPT = Path(__file__).with_name("inspect_worker.py")
 
 
 class IsolationError(Exception):
@@ -217,6 +237,14 @@ def run_isolated(
     Raises IsolationError (limits/crash), PipelineCancelled, PipelineError (child-side
     pipeline errors, rebuilt with their category), or RuntimeError("child_exception:<Type>").
     """
+    if target == "inspect":
+        return _run_inspect_pooled(
+            str(path),
+            memory_mb=memory_mb,
+            cpu_s=cpu_s,
+            wall_timeout_s=wall_timeout_s,
+            cancel_check=cancel_check,
+        )
     workdir = tempfile.mkdtemp(prefix="qurylys-iso-")
     out_path = os.path.join(workdir, "result.json")
     err_path = os.path.join(workdir, "stderr.txt")
@@ -296,6 +324,161 @@ def _kill(proc: subprocess.Popen[bytes]) -> None:
     with contextlib.suppress(ProcessLookupError):
         proc.kill()
     proc.wait()
+
+
+# --------------------------------------------------------------------------- inspect worker pool
+
+
+class _Worker:
+    """One supervised inspect_worker.py process (own session, JSON lines over pipes)."""
+
+    def __init__(self, memory_mb: int) -> None:
+        self.memory_mb = memory_mb
+        self.tasks = 0
+        self.idle_since = time.monotonic()
+        self.proc = subprocess.Popen(
+            [sys.executable, "-I", str(_WORKER_SCRIPT), str(memory_mb)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,  # own process group: killed as a unit
+        )
+        self._buf = b""
+
+    def alive(self) -> bool:
+        return self.proc.poll() is None
+
+    def kill(self) -> None:
+        _kill(self.proc)
+        for fh in (self.proc.stdin, self.proc.stdout):
+            if fh is not None:
+                with contextlib.suppress(OSError):
+                    fh.close()
+
+    def call(
+        self,
+        path: str,
+        cpu_s: int,
+        deadline: float,
+        cancel_check: Callable[[], bool] | None,
+    ) -> dict[str, Any]:
+        assert self.proc.stdin is not None and self.proc.stdout is not None
+        request = json.dumps({"path": path, "cpu_s": cpu_s}) + "\n"
+        try:
+            self.proc.stdin.write(request.encode())
+            self.proc.stdin.flush()
+        except OSError as exc:
+            raise IsolationError("crashed", "inspect worker is gone") from exc
+        fd = self.proc.stdout.fileno()
+        while b"\n" not in self._buf:
+            now = time.monotonic()
+            if now > deadline:
+                raise IsolationError("timeout", "wall-clock limit of inspection")
+            if cancel_check is not None and cancel_check():
+                raise PipelineCancelled
+            ready, _, _ = select.select([fd], [], [], min(POLL_S, deadline - now))
+            if not ready:
+                continue
+            chunk = os.read(fd, 4096)
+            if not chunk:  # EOF: worker died (SIGXCPU, OOM kill, crash)
+                rc = self.proc.wait()
+                if rc == -signal.SIGXCPU:
+                    raise IsolationError("cpu", "CPU limit exceeded")
+                raise IsolationError("crashed", f"inspect worker exited with status {rc}")
+            self._buf += chunk
+            if len(self._buf) > MAX_REPLY_BYTES:
+                raise IsolationError("no_result", "inspect reply too large")
+        line, _, self._buf = self._buf.partition(b"\n")
+        try:
+            reply = json.loads(line)
+        except ValueError as exc:
+            raise IsolationError("no_result", "malformed inspect reply") from exc
+        if not isinstance(reply, dict):
+            raise IsolationError("no_result", "malformed inspect reply")
+        return reply
+
+
+_pool_lock = threading.Lock()
+_idle: list[_Worker] = []
+_pool_pid = os.getpid()
+
+
+def _acquire_worker(memory_mb: int) -> _Worker:
+    global _pool_pid
+    now = time.monotonic()
+    stale: list[_Worker] = []
+    with _pool_lock:
+        if _pool_pid != os.getpid():  # forked (prefork worker): never share the parent's pipes
+            _idle.clear()
+            _pool_pid = os.getpid()
+        chosen: _Worker | None = None
+        while _idle:
+            w = _idle.pop()
+            if w.alive() and w.memory_mb == memory_mb and now - w.idle_since < IDLE_TTL_S:
+                chosen = w
+                break
+            stale.append(w)
+    for w in stale:
+        w.kill()
+    return chosen if chosen is not None else _Worker(memory_mb)
+
+
+def _release_worker(w: _Worker) -> None:
+    keep = w.alive() and w.tasks < MAX_TASKS_PER_WORKER
+    if keep:
+        w.idle_since = time.monotonic()
+        with _pool_lock:
+            if len(_idle) < MAX_IDLE_WORKERS:
+                _idle.append(w)
+                return
+    w.kill()
+
+
+def shutdown_inspect_workers() -> None:
+    """Kill every idle worker (atexit, tests)."""
+    with _pool_lock:
+        workers = list(_idle)
+        _idle.clear()
+    for w in workers:
+        w.kill()
+
+
+atexit.register(shutdown_inspect_workers)
+
+
+def _run_inspect_pooled(
+    path: str,
+    *,
+    memory_mb: int,
+    cpu_s: int,
+    wall_timeout_s: float,
+    cancel_check: Callable[[], bool] | None,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + wall_timeout_s
+    worker = _acquire_worker(memory_mb)
+    try:
+        reply = worker.call(path, cpu_s, deadline, cancel_check)
+    except BaseException:
+        worker.kill()  # recycle after any error / timeout / cancel
+        raise
+    worker.tasks += 1
+    ok = reply.get("ok")
+    if (
+        isinstance(ok, dict)
+        and isinstance(ok.get("encrypted"), bool)
+        and isinstance(ok.get("page_count"), int)
+        and not isinstance(ok.get("page_count"), bool)
+    ):
+        _release_worker(worker)
+        return {"encrypted": ok["encrypted"], "page_count": ok["page_count"]}
+    worker.kill()  # any error reply: do not reuse a worker that just saw a bad file
+    err = reply.get("err")
+    kind = err.get("kind") if isinstance(err, dict) else None
+    if kind == "memory":
+        raise IsolationError("memory", "memory limit exceeded")
+    if kind == "exception" and isinstance(err, dict):
+        raise RuntimeError(f"child_exception:{str(err.get('type', 'unknown'))[:64]}")
+    raise IsolationError("no_result", "unexpected inspect reply")
 
 
 def _tail(path: str, limit: int = 600) -> str:

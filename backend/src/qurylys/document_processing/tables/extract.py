@@ -165,7 +165,12 @@ def _rulings_in(page: pymupdf.Page, box: BBox) -> int:
 def _grid_tables(
     page: pymupdf.Page, page_no: int, words: list[Word], carry: Carry | None
 ) -> list[ExtractedTable]:
-    found = page.find_tables()
+    # use_layout=False: PyMuPDF >= 1.27 otherwise calls page.get_layout(), which lazily imports
+    # pymupdf.layout (shipped by pymupdf-layout/pymupdf4llm) and with it onnxruntime plus the
+    # layout model (+~200 MB RSS, hundreds of ms per fresh process), and which may drop
+    # candidate tables the model does not see. The 'lines' strategy below does not need it, and
+    # it makes results independent of whether the optional layout package is installed.
+    found = page.find_tables(use_layout=False)
     out: list[ExtractedTable] = []
     for table in found.tables:
         tb0 = table.bbox

@@ -351,3 +351,97 @@ number below has been measured, and none should be read as a prediction.
   worker (0.3 to 0.7 GB measured) is what would bound the number of workers per node.
 * **A quiet, larger machine** would remove the swap pressure noted in section 2 and make the
   mps/cpu and RSS rows easier to interpret; re-running this script there is a one-line change.
+
+## 8. After optimisation (B1 upload inspection, B2 onnxruntime)
+
+Method identical to sections 1 to 4: `backend/scripts/benchmark_pipeline.py --only pipeline,inspect,api`,
+5 repetitions (20 for inspect and HTTP), fresh child per pipeline sample, medians. "Before" was
+re-measured on the unmodified code immediately before the change (same machine state, same session),
+not copied from section 1, because the machine is memory-saturated and absolute numbers drift
+(e.g. isolated inspect was 262.9 ms in section 3 and 279 ms to 302 ms in this re-run). Raw output
+of both runs was kept outside the repo; `docs/PERFORMANCE.json` was not overwritten.
+
+### 8.1 What changed
+
+* **B1, upload inspection.** `run_isolated("inspect", ...)` now uses a small pool (at most 2 idle)
+  of long-lived workers (`jobs/inspect_worker.py`, started as `python -I inspect_worker.py`). The
+  worker imports only the standard library and PyMuPDF (verified by a test: no `qurylys`,
+  `onnxruntime`, `torch`, `pydantic`). Protocol: one JSON line each way; the reply travels over a
+  private dup of stdout (fd 1 is redirected to stderr), the parent accepts only a strict
+  `{encrypted: bool, page_count: int}` (4 KiB cap) and rejects anything else. The caller
+  (`documents.service._inspect_pdf`) is unchanged. Full **pipeline** runs are not pooled: each job
+  still gets a fresh child.
+* **B2, onnxruntime.** Cause established with `sys.modules` before/after and the PyMuPDF source:
+  `import pymupdf` does not load it; `page.find_tables()` (default `use_layout=True`) calls
+  `page.get_layout()`, which lazily imports `pymupdf.layout` (installed as a dependency of
+  `pymupdf-layout`/`pymupdf4llm`), which loads onnxruntime and the layout model. With
+  `use_layout=True` PyMuPDF also returns an empty table finder when the layout model sees no table.
+  `tables/extract.py` now calls `page.find_tables(use_layout=False)`. Equivalence check: table
+  objects (`repr` of `extract_tables(...).tables`, 18,723 characters in total) were compared for all
+  16 non-corrupt synthetic documents with layout on and off: identical. BoQ golden tests pass
+  unchanged. Caveat: only synthetic documents were compared; on real ruled tables the layout model
+  could have added or dropped candidates, and extraction is now also independent of whether the
+  optional layout package is installed (previously it was not).
+
+### 8.2 Security trade-off of worker reuse
+
+Isolation properties kept per task: wall-clock timeout enforced by the parent with SIGKILL of the
+worker's process group; CPU budget (RLIMIT_CPU soft limit re-armed per task as CPU used so far plus
+`cpu_s`, SIGXCPU kills the worker); RLIMIT_AS set once at start (enforced on Linux, not on macOS,
+same as before); cancel poll. New risk: state leakage between two tasks served by one process (a
+heap corrupted by a hostile file without crashing, or a leak). Mitigations: the worker is killed
+and replaced after any error reply, timeout, cancel, crash, malformed or oversized reply, and
+after every 50 successful tasks (`QURYLYS_INSPECT_WORKER_MAX_TASKS`); idle workers expire after
+120 s and at process exit; a forked parent never reuses inherited pipes; the worker holds no
+secrets and receives only a path. Residual risk, stated plainly: a file that silently corrupts the
+worker could skew the page count of the next upload handled by the same worker (at most 49 more).
+The real parse of the document still happens in a fresh child during the job and the upload path
+only uses the count for admission checks.
+
+### 8.3 Numbers (median ms; before -> after; p95 in brackets where useful)
+
+Upload inspection (`section_inspect`, n=20): isolated call, `contract_ru` 279.4 -> 0.3 (p95
+290.7 -> 4.0, the 4.0 is the first call spawning the worker); `boq_ru_grid` 301.6 -> 0.3 (313.1 ->
+0.3). In-process call is 1.0 and 1.1 -> 0.6 and 0.7 (noise). First call on a cold pool measured
+at about 69 ms (spawn plus pymupdf import) against about 263 ms for the old fresh child.
+
+HTTP (n=20) `POST upload (contract_ru.pdf)`: 282.5 -> 7.9 (p95 320.7 -> 22.3). Other endpoints
+unchanged within noise (`GET /health` 0.6 -> 0.6, `GET fields` 8.8 -> 9.9).
+
+Job end to end, upload to terminal state (n=5), isolation on: `contract_ru` 879.3 -> 613.2;
+`boq_ru_grid` 1276.1 -> 608.0 (tables stage 372 -> 15); `scan_ru` 2347.2 -> 2021.9 (OCR bound).
+Isolation off: `contract_ru` 354.4 -> 81.2; `boq_ru_grid` 516.2 -> 75.2 (tables stage 107 ->
+14); `scan_ru` 1923.4 -> 1508.3.
+
+Pipeline, fresh process per sample (n=5), wall of the second (warm) run, and RSS of the process
+tree peak:
+
+| document | mode | wall before -> after | first call before -> after | tree RSS MB before -> after |
+|---|---|---|---|---|
+| contract_ru | in-process | 13.1 -> 12.2 | 18.3 -> 17.4 | 125.9 -> 125.9 |
+| contract_ru | isolated | 528.0 -> 523.0 | 524.8 -> 524.9 | 198.9 -> 212.6 |
+| contract_mixed | in-process | 87.9 -> 17.3 | 339.9 -> 24.4 | 455.7 -> 126.8 |
+| contract_mixed | isolated | 929.8 -> 522.2 | 917.5 -> 524.7 | 386.0 -> 207.5 |
+| boq_ru_grid | in-process | 143.7 -> 22.5 | 397.4 -> 30.8 | 495.6 -> 128.4 |
+| boq_ru_grid | isolated | 1017.9 -> 523.1 | 1013.9 -> 524.6 | 417.1 -> 214.9 |
+| boq_ru_borderless | in-process | 130.2 -> 18.5 | 381.1 -> 26.0 | 494.0 -> 127.5 |
+| boq_ru_borderless | isolated | 979.2 -> 520.0 | 966.8 -> 524.6 | 414.2 -> 214.1 |
+| scan_ru | isolated | 1989.1 -> 1893.7 | 1948.8 -> 1903.7 | 478.4 -> 540.7 |
+| scan_kk | isolated | 1638.5 -> 1552.8 | 1623.2 -> 1560.6 | 519.4 -> 492.9 |
+
+Reading: the onnxruntime import was the whole difference between plain and table-bearing
+documents; in-process BoQ went from 130 to 144 ms down to 18 to 23 ms and about 495 MB down to
+about 128 MB. Isolated pipeline now costs a flat about 520 ms for every text document, which is
+the fresh-child cost (B1 for the pipeline) that this change deliberately does not touch.
+Scanned documents are OCR bound and moved by 3 to 5 % (within run-to-run noise of this machine).
+
+### 8.4 Caveats
+
+* Same single, memory-saturated machine; 5-sample p95 is close to the maximum.
+* The tree-RSS sample for `contract_ru` isolated rose by about 14 MB and `scan_ru` by 62 MB; those
+  documents were not changed by B2 and the difference is within the spread of this machine, not a
+  claim of regression. `api_rss_mb_after_http` went 189 to 292 MB in this run; that figure
+  includes the idle inspect worker process tree and was not investigated further.
+* The saving applies to the upload request only while a warm worker exists (idle expiry 120 s);
+  the first upload after idle pays about 69 ms for the spawn.
+* The remaining B1 cost (about 520 ms fresh child per pipeline run) is not addressed.
