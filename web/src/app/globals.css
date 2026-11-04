@@ -547,6 +547,13 @@ pre {
 .table-scroll {
   overflow-x: auto;
 }
+.documents-virtual-scroll { max-height: 560px; overflow: auto; overflow-anchor: none; }
+.documents-virtual-scroll thead { position: sticky; top: 0; z-index: 1; }
+.document-spacer td { padding: 0; border: 0; }
+.document-index { margin-top: 8px; }
+.document-row-actions, .documents-navigation { display: flex; align-items: center; gap: 12px; }
+.documents-navigation { padding: 12px 24px; flex-wrap: wrap; }
+.document-job-details { padding: 16px 24px; border-top: 1px solid var(--border); }
 table {
   border-collapse: collapse;
   width: 100%;

@@ -35,7 +35,9 @@ describe("mock cancellation workflow", () => {
       expect(cancelled).toMatchObject({ status: "CANCELLED", cancel_requested: true });
       expect(cancelled.finished_at).not.toBeNull();
       expect(await api.job(uploaded.job_id)).toEqual(cancelled);
-      expect(await api.document(uploaded.document_id)).toEqual(before);
+      expect(await api.document(uploaded.document_id)).toEqual({ ...before, latest_job: {
+        id: cancelled.id, kind: cancelled.kind, status: cancelled.status, finished_at: cancelled.finished_at,
+      } });
       expect(await api.fields(uploaded.document_id)).toEqual([]);
       const demoJob = (await api.jobs("demo-contract"))[0];
       await expect(api.cancelJob(demoJob.id)).rejects.toMatchObject({ status: 409 });

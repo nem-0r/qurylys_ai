@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./client";
-import type { Job } from "./types";
+import type { DocumentRecord, Job } from "./types";
 export function jobPollInterval(
   job: Job | undefined,
   updates: number,
@@ -14,15 +14,19 @@ export function jobPollInterval(
     return false;
   return Math.min(1000 * 2 ** Math.min(Math.max(updates - 1, 0), 5), 30000);
 }
-export function useJob(id?: string, initialData?: Job) {
-  return useQuery({
+export function useJob(id?: string, initialData?: Job, projectId?: string) {
+  // An upload receipt observes the list's aggregate without creating another timer.
+  const documents = useQuery<DocumentRecord[]>({ queryKey: ["documents", projectId], queryFn: () => api.documents(projectId!), enabled: false });
+  const aggregate = projectId ? documents.data?.find((document) => document.latest_job?.id === id)?.latest_job : undefined;
+  const query = useQuery({
     queryKey: ["job", id],
     queryFn: () => api.job(id!),
-    enabled: !!id,
+    enabled: !!id && !aggregate,
     initialData,
     refetchInterval: (q) =>
-      jobPollInterval(q.state.data, q.state.dataUpdateCount),
+      aggregate ? false : jobPollInterval(q.state.data, q.state.dataUpdateCount),
     retry: 2,
     retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 30000),
   });
+  return { ...query, data: aggregate && query.data ? { ...query.data, status: aggregate.status, finished_at: aggregate.finished_at } : query.data, error: aggregate ? null : query.error };
 }

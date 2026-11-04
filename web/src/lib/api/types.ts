@@ -50,6 +50,9 @@ export interface DocumentRecord {
   status: string;
   created_at: string;
   file_url?: string;
+  /** Missing means an older API; null explicitly means this document has no job. */
+  latest_job?: Pick<Job, "id" | "kind" | "status" | "finished_at"> | null;
+  index_status?: string;
 }
 export interface DocumentPage {
   page_no: number;

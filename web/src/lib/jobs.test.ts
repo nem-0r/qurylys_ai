@@ -1,7 +1,7 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "./api/client";
-import { JOB_STATUSES, type Job } from "./api/types";
+import { JOB_STATUSES, type DocumentRecord, type Job } from "./api/types";
 import { cacheJob, canCancelJob, cancelDocumentJob } from "./jobs";
 
 const job: Job = {
@@ -71,6 +71,26 @@ describe("document job cancellation", () => {
     await cacheJob(client, next, true);
     expect(client.getQueryData(["jobs", "doc"])).toEqual([next, job]);
     expect(client.getQueryData(["job", "next"])).toEqual(next);
+    client.clear();
+  });
+
+  it("updates the project aggregate after reprocessing without rewriting a different or legacy document", async () => {
+    const client = new QueryClient();
+    client.setQueryData(["documents", "project"], [{ id: "doc", latest_job: job }, { id: "legacy" }, { id: "other", latest_job: null }]);
+    await cacheJob(client, { ...job, id: "next" }, true);
+    const documents = client.getQueryData<DocumentRecord[]>(["documents", "project"])!;
+    expect(documents[0].latest_job?.id).toBe("next");
+    expect(documents[1]).not.toHaveProperty("latest_job");
+    expect(documents[2].latest_job).toBeNull();
+    expect(client.getQueryState(["documents", "project"])?.isInvalidated).toBe(true);
+    client.clear();
+  });
+
+  it("does not replace a newer aggregate job when an older receipt completes", async () => {
+    const client = new QueryClient();
+    client.setQueryData(["documents", "project"], [{ id: "doc", latest_job: { ...job, id: "newer" } }]);
+    await cacheJob(client, { ...job, status: "CANCELLED" });
+    expect(client.getQueryData<DocumentRecord[]>(["documents", "project"])![0].latest_job?.id).toBe("newer");
     client.clear();
   });
 });

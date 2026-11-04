@@ -8,8 +8,9 @@ import { StatusSummary, type StatusCount } from "./ui/status-summary";
 
 export function ProjectStatusSummary({ documents }: { documents: DocumentRecord[] }) {
   const { t } = useI18n();
-  // Same query keys as the document rows: one shared request/cache per document.
-  const histories = useQueries({ queries: documents.map((document) => ({ queryKey: ["jobs", document.id], queryFn: () => api.jobs(document.id) })) });
+  // Only legacy DTOs need histories. Explicit null means no job, never a fallback GET.
+  const legacy = documents.filter((document) => document.latest_job === undefined);
+  const histories = useQueries({ queries: legacy.map((document) => ({ queryKey: ["jobs", document.id], queryFn: () => api.jobs(document.id) })) });
   const latest = histories.map((query) => query.data?.[0]);
   // Subscribe to the rows' live polls without issuing a second request or timer.
   const knownJobs = latest.filter((job) => job !== undefined);
@@ -18,10 +19,18 @@ export function ProjectStatusSummary({ documents }: { documents: DocumentRecord[
   const items: StatusCount[] = JOB_STATUSES.map((status) => ({ key: status, label: t.jobs[status], tone: JOB_BADGES[status].tone, count: 0, live: ["QUEUED", "PROCESSING", "RETRYING"].includes(status) }));
   const noJobs: StatusCount = { key: "none", label: t.projects.noJobs, count: 0, tone: "neutral" };
   const unknown: StatusCount = { key: "unknown", label: t.ui.statusUnavailable, count: 0, tone: "neutral" };
-  histories.forEach((history, index) => {
-    const live = liveById.get(latest[index]?.id ?? "");
+  const historyById = new Map(legacy.map((document, index) => [document.id, { history: histories[index], latest: latest[index] }]));
+  documents.forEach((document) => {
+    if (document.latest_job !== undefined) {
+      const item = items.find((item) => item.key === document.latest_job?.status);
+      if (document.latest_job === null) noJobs.count++;
+      else if (item) item.count++; else unknown.count++;
+      return;
+    }
+    const { history, latest: initial } = historyById.get(document.id)!;
+    const live = liveById.get(initial?.id ?? "");
     if (history.isPending || history.isError || live?.isError) { unknown.count++; return; }
-    const job = live?.data ?? latest[index];
+    const job = live?.data ?? initial;
     if (!job) { noJobs.count++; return; }
     const item = items.find((item) => item.key === job.status);
     if (item) item.count++; else unknown.count++;

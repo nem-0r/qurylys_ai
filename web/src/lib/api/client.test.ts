@@ -65,6 +65,12 @@ describe("mock workflow", () => {
     expect((await api.jobs(result.document_id))[0].status).toBe("QUEUED");
     expect(await api.fields(result.document_id)).toEqual([]);
     const document = await api.document(result.document_id);
+    const listed = (await api.documents("demo-project")).find((item) => item.id === result.document_id)!;
+    expect(listed.index_status).toBe("not_indexed");
+    expect(listed.latest_job?.id).toBe(result.job_id);
+    expect(listed.latest_job?.status).toBe("QUEUED");
+    await api.cancelJob(result.job_id);
+    expect((await api.documents("demo-project")).find((item) => item.id === result.document_id)?.latest_job?.status).toBe("CANCELLED");
     expect(document.file_url).toMatch(/^blob:/);
     URL.revokeObjectURL(document.file_url!);
   });

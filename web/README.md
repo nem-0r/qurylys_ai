@@ -4,7 +4,81 @@ A local, single-user construction document review workspace with Russian and Kaz
 
 The native language selector in the top bar and Settings switches screen controls without reloading, clearing forms or replacing the API cache. Supported locale codes are `ru` and `kk` (Kazakh's HTML/Intl code; the product also uses the display abbreviation KZ). The browser stores `qurylys-locale`, restores it before hydration, synchronizes changes between tabs and updates the document's `lang` attribute. Blocked storage still permits switching for the current page. Server HTML and the first hydration render use Russian; React then reads the restored locale. Documents, project names, model answers, raw JSON, API error details, protocol tokens and synthetic fixture content retain their original language. Dates/counters use the selected Intl locale; exact decimal strings never pass through floating point. Kazakh translation has not had an independent native-speaker terminology review.
 
-## Run
+## Real-stack browser checks (B2)
+
+`npm run e2e` uses pinned Playwright and axe-core, builds the live frontend, starts
+its own production Next server on `127.0.0.1:3120`, and stops that server on exit.
+It never reuses another frontend. The backend must already be running on **8001**
+with PostgreSQL, Redis and the ordinary Celery worker. No API responses are mocked.
+Set `QURYLYS_API_TOKEN` in the shell if the backend requires it; only Next receives
+the token. `QURYLYS_E2E_PORT` selects another free frontend port. Remote backends
+and port 8000 are rejected before testing.
+
+The default browser is the installed Google Chrome (`PLAYWRIGHT_CHANNEL=chrome`).
+For Playwright's managed Chromium, install it with `npx playwright install chromium`
+and run with `PLAYWRIGHT_CHANNEL=chromium`. No browser or model is downloaded by
+`npm run e2e`. A denied browser launch is a failed test, never a silent skip.
+
+The one scenario creates a uniquely named project with hosted calls disabled,
+uploads only `public/demo-contract.pdf`, waits up to 60 seconds for the real worker,
+selects a located contract field, checks a painted PDF and a visible bbox, approves
+the field, verifies the stored review, runs validation, and asks the assistant for
+findings. A non-empty successful `list_findings` tool trace is required. A 503 setup
+card, failed job, missing overlay or empty trace fails the test. There are no
+automatic retries of writes/model calls. Test projects/append-only reviews remain
+as synthetic evidence; the test does not delete records or restart shared services.
+
+Configure a local tool-capable LLM, or run the small scripted protocol fixture:
+
+```sh
+# Terminal 1, from web/: no LLM, no external request, no prompt logging
+npm run e2e:chat-mock
+
+# Terminal 2, from backend/: use this when starting your test API on 8001.
+# Stop your existing API yourself first if the port is occupied.
+QURYLYS_CHAT_PROVIDER=openai_compatible \
+QURYLYS_CHAT_MODEL_ID=qurylys-e2e-scripted \
+QURYLYS_HOSTED_LLM_BASE_URL=http://127.0.0.1:8019/v1 \
+QURYLYS_HOSTED_LLM_ENABLED=false \
+uv run uvicorn qurylys.api.main:app --host 127.0.0.1 --port 8001
+
+# Terminal 3, from web/ (worker and database already running)
+npm run e2e
+```
+
+The fixture replaces only the OpenAI model protocol. The real backend executes
+`list_findings` against the current project and returns its real trace. Fixture
+usage fields are protocol placeholders, not measured model-token counts. It only
+accepts its named model; it cannot serve extraction/research models. Real models
+may choose a different tool or fail; that result is kept as a test failure.
+
+axe checks WCAG 2 A/AA and 2.1 A/AA on five loaded pages: projects, workspace,
+analyzer, validation and assistant, in RU/light and KK/dark. Full-page PNGs, axe
+JSON attachments, failure traces and the HTML report live under
+`.smoke/playwright/`. Automated axe checks do not establish complete WCAG compliance.
+
+If the sandbox denies browser launch, the explicit degraded check is:
+
+```sh
+# Terminal 1, from web/: live build, same server-only API/token environment
+NEXT_PUBLIC_USE_MOCKS=false npm run build
+QURYLYS_API_URL=http://localhost:8001 npm run start -- --hostname 127.0.0.1 --port 3120
+# Terminal 2, from web/
+NEXT_PUBLIC_USE_MOCKS=false npm run e2e:fallback
+```
+
+This mounts the real React shell/screens, creates a project through its dialog,
+uploads the synthetic PDF through real multipart HTTP/BFF, waits for the real
+worker, checks byte-identical original, real field geometry, a mounted overlay,
+persisted approval, validation and the assistant/tool trace. Upload HTTP, Next
+navigation and PDF.js/canvas/resize are explicitly separate: the latter three are
+stubbed in jsdom. Five-page axe DOM checks exclude `color-contrast`, which jsdom
+cannot measure. Run `npm run check:contrast` separately for token pairs. HTML/JSON
+artifacts go to `.smoke/e2e-fallback/`; they are not screenshots, pixel QA or browser
+accessibility evidence. Missing chat configuration still fails after recording the
+available checks; the fallback does not conceal an incomplete happy path.
+
+## Development server
 
 Use Node.js 24+ and npm (verified with Node 24.22.2 / npm 11.19.1).
 
@@ -637,8 +711,9 @@ remain separate from automatic validation, and a rejected value is not labelled 
 an extraction miss. Source cues and source navigation use the same geometry check;
 a located source means coordinates exist, not that the extracted value is correct.
 
-Project summaries count the latest job for each listed document, reusing the row
-query caches and live updates. Pending/failed reads have an explicit unknown bucket;
+Project summaries count the latest job from each listed document’s `latest_job`
+aggregate. Older API responses without this property reuse the legacy row query
+caches and live updates. Pending/failed legacy reads have an explicit unknown bucket;
 they never become successful jobs or documents with no jobs. Validation summaries
 use the API's full-run `counts.by_status`, rather than the currently loaded findings.
 Research summaries use disjoint execution/outcome buckets, including terminal calls
@@ -709,3 +784,48 @@ and calls no models. Evidence: `.smoke/validation-actions-api-smoke.json`.
 also writes eight synthetic mounted DOM snapshots under `.smoke/validation-actions/`:
 `saving` and `uncertain` × RU/KK × light/dark. These supplement the status previews;
 they do not verify native focus, layout, wrapping or pixels in a browser.
+
+
+## Project document list and indexing
+
+The current API's `latest_job` snapshot supplies row badges and summary counts with
+no per-document jobs/history GETs. Explicit `null` means no job; only an omitted
+property uses the older jobs endpoints. The workspace polls its paginated document
+collection once every two seconds while any job is PENDING/QUEUED/PROCESSING/RETRYING
+or any index is pending, including extraction's terminal-to-indexing transition.
+Each poll follows the API's 50-item cursors: one project refresh can require multiple
+HTTP pages. Poll errors preserve rows and expose retry. The upload receipt observes
+this same aggregate when available, rather than starting an additional job timer.
+
+Index badges distinguish indexing, indexed, not indexed, failed and unknown states
+in RU/KK. Indexing is separate from extraction success: the assistant may not yet
+find a processed document. Full job details and cancellation load only after an
+explicit action; cancellation and reprocessing refresh matching project caches.
+This does not invent attempts, error details or cancellation flags from the compact
+snapshot. Old APIs and standalone Analyzer keep their existing job polling.
+
+Lists of more than 100 documents use measured row virtualization, pinned
+`@tanstack/react-virtual`, sticky headers, semantic table rows and absolute ARIA row
+indices. A labelled page-mode toggle exposes every document in groups of 50 for
+keyboard/screen-reader navigation and browser find. Locale switches preserve the
+current page; project navigation resets it. Job controls sit outside the virtual
+rows, receive focus when opened and return it on close. This change virtualizes the
+project document table; other screens retain their existing pagination.
+
+```sh
+npm test -- src/components/documents-list.test.ts src/lib/jobs.test.ts
+WEB_STATUS_EVIDENCE=true npm test -- src/components/documents-list.test.ts
+NEXT_PUBLIC_USE_MOCKS=false WEB_SMOKE_URL=http://127.0.0.1:3121 \
+  WEB_DOCUMENTS_SMOKE_PROJECT=<existing-project-id> npm run smoke:documents
+```
+
+For the smoke, first build live mode and start Next on the chosen localhost URL
+with `QURYLYS_API_URL=http://localhost:8001`. Use an existing project with 1–100
+finished documents and terminal indexing. The smoke reads the aggregate and actual
+job histories, mounts the list through the real BFF and checks that the mount
+issues no per-document job requests. It writes four RU/KK light/dark DOM artifacts
+and axe results under `.smoke/documents-live/`. It changes no data, uploads nothing
+and calls no models. Color contrast is excluded from jsdom axe; run
+`npm run check:contrast` separately. Synthetic 205-row virtualization DOM previews
+are stored under `.smoke/documents-table/` with the evidence flag. These artifacts
+verify DOM behavior, not browser layout, pixels, native scrolling or focus.

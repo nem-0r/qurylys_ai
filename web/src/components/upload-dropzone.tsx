@@ -120,7 +120,7 @@ function ProjectUpload({ projectId }: { projectId: string }) {
         </p>
       )}
       <ApiProblem error={validationError ? null : mutation.error} />
-      {mutation.data && <JobProgress initial={mutation.data.job} />}
+      {mutation.data && <JobProgress initial={mutation.data.job} projectId={projectId} />}
       {mutation.isSuccess && (
         <p className="success" role="status">
           {t.projects.uploaded}

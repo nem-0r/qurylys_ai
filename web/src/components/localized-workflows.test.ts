@@ -83,6 +83,7 @@ describe.each(["ru", "kk"] as const)("%s interface workflows", (locale) => {
     expect(html).toContain("Синтетический проект &lt;script&gt;");
     if (USE_MOCKS) expect(html).toContain(t.demo);
     expect(html).toContain('href="#main"'); expect(html).toContain('id="main"');
+    expect(html).toContain(`class="avatar" role="img" aria-label="${t.common.local}"`);
   });
   it("translates field controls while preserving exact decimals and evidence", () => {
     const original = structuredClone(field);

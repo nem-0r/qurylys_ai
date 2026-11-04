@@ -9,6 +9,9 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "e2e": "playwright test",
+    "e2e:fallback": "vitest run --config vitest.e2e-smoke.config.mts",
+    "e2e:chat-mock": "node scripts/e2e-chat-mock.mjs",
     "postinstall": "node scripts/copy-pdf-worker.mjs",
     "check:contrast": "node scripts/check-contrast.mjs",
     "smoke:http": "node scripts/smoke-http.mjs",
@@ -25,10 +28,12 @@
     "smoke:jobs": "vitest run --config vitest.jobs-smoke.config.mts",
     "smoke:research": "vitest run --config vitest.research-smoke.config.mts",
     "smoke:analyzer": "vitest run --config vitest.analyzer-smoke.config.mts",
-    "smoke:bff": "node scripts/smoke-bff.mjs"
+    "smoke:bff": "node scripts/smoke-bff.mjs",
+    "smoke:documents": "vitest run --config vitest.documents-smoke.config.mts"
   },
   "dependencies": {
     "@tanstack/react-query": "5.105.3",
+    "@tanstack/react-virtual": "3.14.26",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "lucide-react": "1.67.0",
@@ -40,10 +45,13 @@
     "tailwind-merge": "3.7.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@playwright/test": "1.64.1",
     "@tailwindcss/postcss": "4.3.4",
     "@types/node": "26.6.6",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "axe-core": "4.14.0",
     "eslint": "9.39.5",
     "eslint-config-next": "16.4.4",
     "jsdom": "30.1.3",

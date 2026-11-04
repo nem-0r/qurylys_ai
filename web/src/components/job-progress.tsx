@@ -57,11 +57,13 @@ export function JobControls({ job, pollError = null, retry, showAnalyzerLink = t
   const mutation = useMutation({ mutationKey, mutationFn: () => cancelDocumentJob(client, job), retry: false });
   // A just-uploaded job can appear both in the upload receipt and document table.
   const cancelling = useIsMutating({ mutationKey, exact: true }) > 0;
-  return <JobStatusPanel job={job} cancelling={cancelling} onCancel={() => mutation.mutate()} error={mutation.error} pollError={pollError} retry={retry} showAnalyzerLink={showAnalyzerLink} />;
+  return <JobStatusPanel job={job} cancelling={cancelling} onCancel={() => {
+    if (client.isMutating({ mutationKey, exact: true }) === 0) mutation.mutate();
+  }} error={mutation.error} pollError={pollError} retry={retry} showAnalyzerLink={showAnalyzerLink} />;
 }
 
-export function JobProgress({ initial }: { initial: Job }) {
-  const query = useJob(initial.id, initial);
+export function JobProgress({ initial, projectId }: { initial: Job; projectId?: string }) {
+  const query = useJob(initial.id, initial, projectId);
   const client = useQueryClient();
   const job = query.data ?? initial;
   useEffect(() => {

@@ -63,6 +63,15 @@ function makeJob(document_id: string, status: Job["status"] = "QUEUED"): Job {
   };
 }
 const jobs: Job[] = [makeJob("demo-contract", "COMPLETED"), makeJob("demo-boq", "COMPLETED")];
+function documentOut(document: DocumentRecord): DocumentRecord {
+  const latest = jobs.find((job) => job.document_id === document.id);
+  return {
+    ...document,
+    // Demo uploads are never pretend-indexed or processed.
+    index_status: "not_indexed",
+    latest_job: latest ? { id: latest.id, kind: latest.kind, status: latest.status, finished_at: latest.finished_at } : null,
+  };
+}
 const fields: Record<string, ExtractedField[]> = {
   "demo-contract": [
     {
@@ -168,7 +177,7 @@ export const mockApi = {
     return copy(project);
   },
   async documents(projectId: string) {
-    return copy(documents.filter((d) => d.project_id === projectId));
+    return copy(documents.filter((d) => d.project_id === projectId).map(documentOut));
   },
   async upload(
     projectId: string,
@@ -200,7 +209,7 @@ export const mockApi = {
   async document(documentId: string) {
     const doc = documents.find((d) => d.id === documentId);
     if (!doc) throw new Error("Document not found");
-    return copy(doc);
+    return copy(documentOut(doc));
   },
   async pages(documentId: string) {
     if (documentId === "demo-boq") return copy(boqFixture.pages);

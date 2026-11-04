@@ -166,7 +166,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             >
               {dark ? <Sun size={18} /> : <Moon size={18} />}
             </Button>
-            <span className="avatar" aria-label={t.common.local}>
+            <span className="avatar" role="img" aria-label={t.common.local}>
               QA
             </span>
           </div>
