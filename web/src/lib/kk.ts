@@ -1,7 +1,9 @@
 import type { Dictionary } from "./i18n";
 import { kkUi } from "./ui-copy";
+import { kkEnums } from "./enum-copy";
 
 export const kk: Dictionary = {
+  enums: kkEnums,
   ui: kkUi,
   researchFacts: {
     Path: "Хаттама", Model: "Модель", "Prompt version": "Промпт нұсқасы", Repetitions: "Қайталаулар",

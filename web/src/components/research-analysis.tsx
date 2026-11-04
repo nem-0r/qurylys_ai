@@ -1,5 +1,6 @@
 "use client";
 import { useI18n } from "./i18n-provider";
+import { conditionLabel, enumLabel } from "@/lib/enum-label";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, USE_MOCKS } from "@/lib/api/client";
@@ -18,7 +19,7 @@ const cell = (value: string) => value === "" ? "—" : value;
 /** Only persisted rows: no accuracy, inference, aggregation or rounding in the browser. */
 export function ResearchAnalysisResults({ analysis }: { analysis: ResearchAnalysis }) {
   const { t } = useI18n();
-  const fieldLabel = (field: string) => field === "__macro__" ? t.ui.macro : (t.fields[field as keyof typeof t.fields] ?? field);
+  const fieldLabel = (field: string) => field === "__macro__" ? t.ui.macro : (enumLabel(t.fields, field, t.ui.unknownField));
   const decisions: Record<string, string> = {
     supported: t.ui.supported, contradicted: t.ui.contradicted,
     not_supported: t.ui.notSupported, pilot_not_confirmatory: t.ui.pilotDecision,
@@ -34,14 +35,14 @@ export function ResearchAnalysisResults({ analysis }: { analysis: ResearchAnalys
   const field = fields.includes(selectedField) ? selectedField : fields[0] ?? "";
   const docTypes = [...new Set(variantRows.map((row) => row.doc_type))];
   return <>
-    <p><Badge tone={analysis.is_pilot ? "warning" : "info"}>{analysis.is_pilot ? t.ui.pilotBadge : "FINAL"}</Badge> <span>{analysis.label}</span></p>
+    <p><Badge tone={analysis.is_pilot ? "warning" : "info"}>{analysis.is_pilot ? t.ui.pilotBadge : t.enums.runKind.final}</Badge> <span>{analysis.label}</span></p>
     {analysis.is_pilot && <p className="dataset-note">{t.ui.pilotHint}</p>}
     <p className="small muted">{t.ui.persistedHint}</p>
     <dl className="config-grid">
       {Object.entries({ "Run ID": analysis.run_id, "Analysis IDs": analysis.analysis_run_ids.join(", "), "Scoring version": analysis.scoring_version, "Analysis plan SHA-256": analysis.analysis_plan_sha256, "Code commit": analysis.code_commit, [t.ui.created]: analysis.created_at }).map(([label, value]) => <div key={label}><dt>{t.researchFacts[label as keyof typeof t.researchFacts] ?? label}</dt><dd><code>{value ?? "—"}</code></dd></div>)}
     </dl>
     <div className="research-controls">
-      <label>{t.ui.analysisVariant}<select value={variant} onChange={(event) => setVariant(event.target.value)}>{variants.map((value) => <option key={value}>{value}</option>)}</select></label>
+      <label>{t.ui.analysisVariant}<select value={variant} onChange={(event) => setVariant(event.target.value)}>{variants.map((value) => <option key={value} value={value}>{enumLabel(t.enums.analysisVariant, value, t.ui.unknownVariant)}</option>)}</select></label>
       <label>{t.ui.analysisField}<select value={field} onChange={(event) => setField(event.target.value)}>{fields.map((value) => <option key={value} value={value}>{fieldLabel(value)}</option>)}</select></label>
       <label>{t.ui.contrastFamily}<select value={family} onChange={(event) => setFamily(event.target.value)}>
         <option value="primary">{t.ui.primary}</option><option value="secondary">{t.ui.secondary}</option><option value="exploratory">{t.ui.exploratory}</option><option value="">{t.ui.allFamilies}</option>
@@ -51,18 +52,18 @@ export function ResearchAnalysisResults({ analysis }: { analysis: ResearchAnalys
     {docTypes.map((docType) => {
       const accuracy = analysis.condition_accuracy.filter((row) => row.analysis_variant === variant && row.doc_type === docType && row.field_name === field);
       const contrasts = analysis.contrasts.filter((row) => row.analysis_variant === variant && row.doc_type === docType && row.field_name === field && (!family || row.family === family));
-      return <section key={docType} className="research-analysis-stratum" aria-label={docType}>
-        <h4>{docType === "contract" ? t.ui.contracts : docType === "boq" ? t.ui.boqs : docType} · {variant} · {fieldLabel(field)}</h4>
-        <div className="table-scroll" role="region" aria-label={`${t.ui.accuracy}: ${docType}`} tabIndex={0}><table>
+      return <section key={docType} className="research-analysis-stratum" aria-label={enumLabel({ contract: t.ui.contracts, boq: t.ui.boqs }, docType, t.ui.unknownDocType)}>
+        <h4>{enumLabel({ contract: t.ui.contracts, boq: t.ui.boqs }, docType, t.ui.unknownDocType)} · {enumLabel(t.enums.analysisVariant, variant, t.ui.unknownVariant)} · {fieldLabel(field)}</h4>
+        <div className="table-scroll" role="region" aria-label={`${t.ui.accuracy}: ${enumLabel({ contract: t.ui.contracts, boq: t.ui.boqs }, docType, t.ui.unknownDocType)}`} tabIndex={0}><table>
           <caption>{t.ui.accuracyCaption}</caption>
           <thead><tr>{[t.ui.condition, t.ui.nDocs, t.ui.accuracy, t.ui.ciLow, t.ui.ciHigh].map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
-          <tbody>{accuracy.map((row, i) => <tr key={i}>{[row.condition, row.n_docs, row.accuracy, row.ci_low, row.ci_high].map((value, i) => <td key={i}>{cell(value)}</td>)}</tr>)}</tbody>
+          <tbody>{accuracy.map((row, i) => <tr key={i}>{[conditionLabel(row.condition, t), row.n_docs, row.accuracy, row.ci_low, row.ci_high].map((value, i) => <td key={i}>{cell(value)}</td>)}</tr>)}</tbody>
         </table></div>
         {!accuracy.length && <p>{t.ui.noAccuracy}</p>}
-        <div className="table-scroll" role="region" aria-label={`${t.ui.contrasts}: ${docType}`} tabIndex={0}><table>
+        <div className="table-scroll" role="region" aria-label={`${t.ui.contrasts}: ${enumLabel({ contract: t.ui.contracts, boq: t.ui.boqs }, docType, t.ui.unknownDocType)}`} tabIndex={0}><table>
           <caption>{t.ui.contrastsCaption}</caption>
           <thead><tr>{[t.ui.contrast, t.ui.family, t.ui.nDocs, t.ui.effectPp, t.ui.lowPp, t.ui.highPp, "p bootstrap", "p Holm", t.ui.serverDecision].map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
-          <tbody>{contrasts.map((row, i) => <tr key={i}>{[row.contrast_id, row.family, row.n_docs, row.estimate_pp, row.ci_low_pp, row.ci_high_pp, row.p_boot, row.p_holm, analysis.is_pilot && row.decision ? decisions.pilot_not_confirmatory : (decisions[row.decision] ?? row.decision)].map((value, i) => <td key={i}>{cell(value)}</td>)}</tr>)}</tbody>
+          <tbody>{contrasts.map((row, i) => <tr key={i}>{[row.contrast_id, enumLabel({ primary: t.ui.primary, secondary: t.ui.secondary, exploratory: t.ui.exploratory }, row.family, t.ui.unknownCategory), row.n_docs, row.estimate_pp, row.ci_low_pp, row.ci_high_pp, row.p_boot, row.p_holm, analysis.is_pilot && row.decision ? decisions.pilot_not_confirmatory : (row.decision === "" ? "" : enumLabel(decisions, row.decision, t.ui.unknownResult))].map((value, i) => <td key={i}>{cell(value)}</td>)}</tr>)}</tbody>
         </table></div>
         {!contrasts.length && <p>{t.ui.noContrasts}</p>}
       </section>;

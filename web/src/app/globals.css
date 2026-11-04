@@ -478,6 +478,7 @@ pre {
 .status-summary-legend .badge { padding: 0; background: transparent; color: var(--foreground); }
 .status-summary-legend strong { font-weight: 600; }
 .status-summary-legend li > .status-dot { border-radius: 2px; }
+.status-summary-toggle { margin-top: 12px; font-size: 12px; text-align: start; }
 .field-statuses { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 10px; }
 .field-heading { flex-wrap: wrap; }
 .field-heading h3 { flex: 1 1 160px; }

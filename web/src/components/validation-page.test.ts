@@ -59,11 +59,12 @@ describe("validation presentation", () => {
     expect(failed).not.toContain("По выполненным правилам замечаний нет");
     expect(completed).toContain("По выполненным правилам замечаний нет");
   });
-  it("shows all five API categories and preserves unknown categories", () => {
+  it("shows all five API categories and retains findings in an unknown category", () => {
     const items = [...FINDING_CATEGORIES, "new_category"].map((category, i) => ({ ...finding, id: String(i), category, explanation: `case-${i}` }));
     const html = renderToStaticMarkup(createElement(ValidationResults, { data: { ...page, items } }));
     items.forEach((f) => expect(html).toContain(f.explanation));
-    expect(html).toContain("new_category");
+    expect(html).not.toContain("new_category");
+    expect(html).toContain("Другая категория");
   });
   it("renders append-only history as escaped text", () => {
     const html = renderToStaticMarkup(createElement(FindingHistory, { finding: { ...finding, events: [{ seq: 1, event_type: "status_changed", from_status: "open", to_status: "dismissed", actor: "local", comment: "<script>Комментарий</script>", created_at: finding.created_at }] } }));

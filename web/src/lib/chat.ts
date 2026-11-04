@@ -1,4 +1,5 @@
 import { ru as defaultRu, type Dictionary } from "./i18n";
+import { enumLabel } from "./enum-label";
 import { ApiError } from "./api/client";
 import type { Citation } from "./api/chat-types";
 import type { DocumentPage } from "./api/types";
@@ -79,7 +80,7 @@ export function warningText(warning: string, ru: Dictionary = defaultRu): string
   const [code, ...rest] = warning.split(":");
   const detail = rest.join(":");
   const labels: Record<string, string> = ru.chatWarnings;
-  return `${labels[code] ?? code}${detail ? `: ${detail}` : ""}`;
+  return `${enumLabel(labels, code, ru.ui.unknownWarning)}${detail ? `: ${detail}` : ""}`;
 }
 /** Defense in depth for providers that include private reasoning tags in answer text. */
 export function publicAnswer(text: string): string {

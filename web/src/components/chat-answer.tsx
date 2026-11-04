@@ -1,5 +1,6 @@
 "use client";
 import { useI18n } from "./i18n-provider";
+import { enumLabel } from "@/lib/enum-label";
 import Link from "next/link";
 import { Popover } from "radix-ui";
 import { X } from "lucide-react";
@@ -90,7 +91,7 @@ export function ToolTimeline({ trace }: { trace: ToolTraceEntry[] }) {
                         : "neutral"
                   }
                 >
-                  {t.assistant.statuses[entry.status]} ({entry.status})
+                  {enumLabel(t.assistant.statuses, entry.status, t.ui.unknownStatus)}
                 </Badge>
                 <span className="muted">
                   {entry.duration_ms} {t.assistant.duration}

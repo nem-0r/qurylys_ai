@@ -5,6 +5,7 @@ import { useEffect } from "react";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useJob } from "@/lib/api/polling";
 import type { Job } from "@/lib/api/types";
+import { enumLabel } from "@/lib/enum-label";
 import { ApiError } from "@/lib/api/client";
 import { canCancelJob, cancelDocumentJob, isActiveJob, refreshJobDocument } from "@/lib/jobs";
 import { JobBadge } from "./ui/badge";
@@ -36,7 +37,7 @@ export function JobStatusPanel({ job, cancelling, onCancel, error = null, pollEr
         )}
       </div>
       <p className="small muted" role="status">{waiting ? t.jobs.cancelRequested : cancelling && canCancelJob(job) ? t.jobs.cancelling : ""}</p>
-      {job.error && <p className="error">{job.error.category}: {job.error.message}</p>}
+      {job.error && <p className="error">{enumLabel(t.enums.jobError, job.error.category, t.ui.unknownCategory)}: {job.error.message}</p>}
       <ApiProblem error={error} />
       {error && <p className="small">{error instanceof ApiError && error.status === 409 ? t.jobs.cancelConflict : t.jobs.cancelUncertain}</p>}
       <ApiProblem error={pollError} />

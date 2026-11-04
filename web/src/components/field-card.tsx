@@ -1,5 +1,6 @@
 "use client";
 import { useI18n } from "./i18n-provider";
+import { enumLabel } from "@/lib/enum-label";
 import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api/client";
@@ -10,7 +11,7 @@ import { ApiProblem } from "./api-problem";
 import { FieldReviewHistory } from "./field-review-history";
 import { Badge, EvidenceBadge, MethodBadge } from "./ui/badge";
 import { locatedFieldEvidence } from "@/lib/evidence";
-import { VALIDATION_TONES } from "@/lib/status";
+import { statusTone, VALIDATION_TONES } from "@/lib/status";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent } from "./ui/dialog";
 interface FieldCardProps {
@@ -63,7 +64,7 @@ function FieldCardContent({
     mutation.mutate({ documentId, fieldId: field.id, input });
   }
   const label =
-    t.fields[field.field_name as keyof typeof t.fields] ?? field.field_name;
+    enumLabel(t.fields, field.field_name, t.ui.unknownField);
   const value = (v: string | null) => {
     const display = displayFieldValue(v, field.value_type, locale);
     return (
@@ -86,16 +87,9 @@ function FieldCardContent({
       <div className="field-heading">
         <h3>{label}</h3>
         <Badge
-          tone={VALIDATION_TONES[field.validation_status]}
+          tone={statusTone(VALIDATION_TONES, field.validation_status)}
         >
-          {
-            {
-              ok: t.ui.checked,
-              warning: t.ui.needsReview,
-              error: t.ui.finding,
-              unchecked: t.ui.unchecked,
-            }[field.validation_status]
-          }
+          {enumLabel({ ok: t.ui.checked, warning: t.ui.needsReview, error: t.ui.finding, unchecked: t.ui.unchecked }, field.validation_status, t.ui.unknownStatus)}
         </Badge>
       </div>
       <div className="field-value tabular-nums">
@@ -113,9 +107,7 @@ function FieldCardContent({
       )}
       <div className="field-meta">
         <span>
-          {t.analyzer.types[
-            field.value_type as keyof typeof t.analyzer.types
-          ] ?? field.value_type}
+          {enumLabel(t.analyzer.types, field.value_type, t.ui.unknownType)}
         </span>
         <MethodBadge method={field.method} />
       </div>
@@ -123,8 +115,8 @@ function FieldCardContent({
         <EvidenceBadge field={field} />
         {field.current_value === null && field.normalized_value === null && field.review_seq === 0 && <Badge>{t.ui.notFound}</Badge>}
         {field.review_seq === 0 && <Badge>{t.ui.reviewPending}</Badge>}
-        {latestReview && <Badge tone={latestReview?.action === "approve" ? "success" : latestReview?.action === "correct" ? "info" : "danger"}>
-          {latestReview?.action === "approve" ? t.analyzer.approved : latestReview?.action === "correct" ? t.analyzer.corrected : t.ui.rejected}
+        {latestReview && <Badge tone={statusTone({ approve: "success", correct: "info", reject: "danger" }, latestReview.action)}>
+          {enumLabel({ approve: t.analyzer.approved, correct: t.analyzer.corrected, reject: t.ui.rejected }, latestReview.action, t.ui.unknownResult)}
         </Badge>}
       </div>
       {field.reviews.length > 0 && (

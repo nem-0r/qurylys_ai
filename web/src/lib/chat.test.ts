@@ -128,5 +128,5 @@ describe("public answer and warning notices", () => {
     expect(warningText(warning)).toContain(label),
   );
   it("keeps unknown warning codes visible", () =>
-    expect(warningText("new_warning:detail")).toBe("new_warning: detail"));
+    expect(warningText("new_warning:detail")).toBe("Другое предупреждение: detail"));
 });

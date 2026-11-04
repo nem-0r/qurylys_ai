@@ -2,6 +2,9 @@ import type { JobStatus } from "./api/types";
 import { ru } from "./i18n";
 export const STATUS_TONES = ["success", "info", "warning", "danger", "neutral", "muted"] as const;
 export type BadgeTone = (typeof STATUS_TONES)[number];
+export function statusTone(tones: Readonly<Record<string, BadgeTone>>, value: string): BadgeTone {
+  return Object.hasOwn(tones, value) ? tones[value] : "neutral";
+}
 export const JOB_BADGES: Record<JobStatus, { label: string; tone: BadgeTone }> =
   {
     PENDING: { label: ru.jobs.PENDING, tone: "neutral" },

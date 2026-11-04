@@ -21,9 +21,9 @@ describe("BoQ source geometry", () => {
     const sources = boqSources({ ...line, page_no: 0, cells: { unit: { text: "м3", page_no: 1, bbox: null } } }, pages);
     expect(sources).toEqual([{ key: "cell:unit", label: "Единица", page: 1 }]);
   });
-  it("translates flags while preserving new backend flags", () => {
+  it("translates flags and labels unknown backend flags", () => {
     expect(boqFlagLabel("continuation_merged")).toContain("объединено");
     expect(boqFlagLabel("ambiguous:quantity")).toBe("Неоднозначное число: Количество");
-    expect(boqFlagLabel("future_flag")).toBe("future_flag");
+    expect(boqFlagLabel("future_flag")).toBe("Причина не определена");
   });
 });

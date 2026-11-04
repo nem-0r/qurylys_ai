@@ -605,6 +605,17 @@ they never become successful jobs or documents with no jobs. Validation summarie
 use the API's full-run `counts.by_status`, rather than the currently loaded findings.
 Research summaries use disjoint execution/outcome buckets, including terminal calls
 without a recorded outcome. “Response matches schema” is not an accuracy measure.
+Legends show non-zero buckets initially; a native button with `aria-expanded` and
+`aria-controls` reveals zero buckets. The segmented bar always keeps the same counts.
+An empty summary retains its explicit message. New API outcome/status buckets remain
+visible with a neutral fallback label and their actual count.
+
+Interface enum labels use shared RU/KK vocabulary with own-property checks and safe
+fallbacks. This covers document language/type, methods, field/review states, findings,
+BoQ metadata, research conditions/variants/kinds, call facts and assistant outcomes.
+Condition and variant selectors retain the original API codes as option values;
+locale changes do not rewrite filters. Source text, comments, IDs, rule IDs, numeric
+strings and raw JSON/model output inspectors remain unchanged.
 
 ```sh
 npm run check:contrast
@@ -612,9 +623,11 @@ WEB_STATUS_EVIDENCE=true npm test -- src/components/status-design.test.ts src/co
 ```
 
 The contrast script checks 34 text/background pairs in each theme. The opt-in
-preview writes 20 jsdom DOM snapshots of the real components to
+preview writes 24 jsdom DOM snapshots of the real components to
 `.smoke/status-design/`: workspace, analyzer field cards, validation, research and
-feedback × RU/KK × light/dark, with a `manifest.json`. These are explicitly synthetic
+feedback plus a compact summary × RU/KK × light/dark, with a `manifest.json`.
+Workspace fixtures include unknown language/document-type values.
+These are explicitly synthetic
 fixtures and HTML/DOM evidence, not browser screenshots or pixel/layout verification.
 Use browser screenshots, narrow-screen and keyboard QA when browser access is available.
 The mounted status tests verify live cache updates, unknown/error buckets, geometry,

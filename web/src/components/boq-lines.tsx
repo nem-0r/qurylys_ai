@@ -3,6 +3,7 @@ import { useI18n } from "./i18n-provider";
 import type { BoqLine, BoqLinesResponse, DocumentPage } from "@/lib/api/types";
 import { boqCellLabel, boqFlagLabel, boqSources, type BoqSource } from "@/lib/boq";
 import { formatDecimal } from "@/lib/decimal";
+import { enumLabel } from "@/lib/enum-label";
 import { Empty } from "./feedback";
 import { MethodBadge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -14,12 +15,12 @@ export function BoqLineCard({ line, pages, active, onSource }: {
   onSource: (source: BoqSource) => void;
 }) {
   const { t } = useI18n();
-  const kind = t.boq.kinds[line.row_kind as keyof typeof t.boq.kinds];
+  const kind = enumLabel(t.boq.kinds, line.row_kind, t.ui.unknownType);
   const sources = boqSources(line, pages, t);
   return (
     <article className={`field-card boq-line${active ? " field-active" : ""}`}>
       <div className="field-heading">
-        <h3>{t.boq.row} {line.row_index + 1} · {kind ?? `${t.boq.kinds.unknown}: ${line.row_kind}`}</h3>
+        <h3>{t.boq.row} {line.row_index + 1} · {kind}</h3>
         <MethodBadge method={line.method} />
       </div>
       {line.item_code !== null && <p className="boq-code">{t.boq.position}: {line.item_code}</p>}
@@ -46,8 +47,8 @@ export function BoqLineCard({ line, pages, active, onSource }: {
       <details className="boq-raw">
         <summary>{t.boq.raw}</summary>
         <dl>
-          <div><dt>{t.boq.method}</dt><dd>{line.method}</dd></div>
-          <div><dt>{t.boq.tableMode}</dt><dd>{line.table_mode}</dd></div>
+          <div><dt>{t.boq.method}</dt><dd>{enumLabel(t.analyzer.methods, line.method, t.ui.unknownMethod)}</dd></div>
+          <div><dt>{t.boq.tableMode}</dt><dd>{enumLabel(t.enums.tableMode, line.table_mode, t.ui.unknownType)}</dd></div>
           {Object.entries(line.cells).map(([role, cell]) => <div key={role}><dt>{boqCellLabel(role, t)}</dt><dd>{cell.text || t.boq.missing}</dd></div>)}
           {(["quantity", "unit_price", "line_total"] as const).map((role) => <div key={`raw-${role}`}><dt>{t.boq[role]} · {t.boq.rawValue}</dt><dd>{line[`${role}_raw`] ?? t.boq.missing}</dd></div>)}
           <div><dt>{t.boq.unit} · {t.boq.rawValue}</dt><dd>{line.unit_raw ?? t.boq.missing}</dd></div>

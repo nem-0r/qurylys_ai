@@ -17,6 +17,8 @@ import { CallBadge, EvidenceBadge, JobBadge, MethodBadge, StatusBadge } from "./
 import { StatusSummary } from "./ui/status-summary";
 import { ProjectStatusSummary } from "./project-status-summary";
 import { ResearchStatusSummary } from "./research-status-summary";
+import { RunDetail } from "./research-page";
+import type { ResearchCall } from "@/lib/api/research-types";
 
 const evidence: Evidence = { page_no: 1, bbox: [10, 20, 40, 50], page_width: 100, page_height: 200, text_span: null, source: "text" };
 const field = { evidence_status: "located", evidence: [evidence], current_value: "100" };
@@ -66,7 +68,8 @@ describe("semantic status communication", () => {
     for (const label of Object.values(dictionaries[locale].analyzer.methods)) expect(host.textContent).toContain(label);
     expect(host.querySelectorAll(".status-pill")).toHaveLength(5);
     expect(host.querySelector("script")).toBeNull();
-    expect(host.textContent).toContain("future_method<script>");
+    expect(host.textContent).not.toContain("future_method");
+    expect(host.textContent).toContain(dictionaries[locale].ui.unknownMethod);
   });
   it.each(["unlocated", "not_applicable", "future_status"])("does not invent coordinates for %s", async (evidence_status) => {
     await show(createElement(EvidenceBadge, { field: { ...field, evidence_status } }));
@@ -107,12 +110,76 @@ describe("semantic status communication", () => {
     expect(host.querySelectorAll(".badge-danger")).toHaveLength(3);
     expect(host.querySelectorAll(".badge-success")).toHaveLength(1);
   });
+  it("keeps future outcome/status counts distinct from absent outcomes without losing counts", async () => {
+    await show(createElement(ResearchStatusSummary, { progress: { ...progress, by_status: { ...progress.by_status, future_status: 2 }, by_outcome: { ...progress.by_outcome, future_outcome: 1 } } as RunProgress }));
+    expect(legend(dictionaries.ru.ui.unknownResult)).toBe(1);
+    expect(legend(dictionaries.ru.ui.unknownStatus)).toBe(2);
+    expect(host.querySelector("ul")?.textContent).not.toContain(dictionaries.ru.ui.noOutcome);
+    expect(host.textContent).not.toMatch(/future_/);
+    expect(host.querySelector('.status-summary-heading > span')?.textContent).toBe("14");
+  });
+  it.each(["ru", "kk"] as const)("uses API condition codes when a localized filter changes in %s", async (locale) => {
+    const calls = ["RU_STANDARD", "KZ_VARIANT"].map((condition, i) => ({ id: `call-${i}`, order_position: i, sample_ref: `Synthetic-${i}`, condition, repetition_index: 0, status: "terminal", attempts: 1, outcome: "ok", raw_text: null } as ResearchCall));
+    client.setQueryData(["research-progress", "run"], { ...progress, status: "completed" });
+    client.setQueryData(["research-calls", "run"], { pages: [{ items: calls, next_cursor: null }], pageParams: [null] });
+    client.setQueryData(["research-matrix", "run"], calls);
+    client.setQueryData(["research-analysis", "run"], { run_id: "run", analysis_run_ids: [], is_pilot: true, label: "Synthetic", variants: [], condition_accuracy: [], contrasts: [] });
+    const snapshot = JSON.stringify(calls);
+    await show(createElement(RunDetail, { id: "run", repetitions: 1, configId: "config", onChange: async () => {} }), locale);
+    const filter = [...host.querySelectorAll("select")].find((select) => select.querySelector('option[value="KZ_VARIANT"]'))!;
+    expect(filter.querySelector('option[value="KZ_VARIANT"]')?.textContent).toBe(dictionaries[locale].enums.conditions.KZ_VARIANT);
+    await act(async () => { filter.value = "KZ_VARIANT"; filter.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(host.querySelectorAll(".research-call-row")).toHaveLength(1);
+    expect(host.querySelector(".research-call-row")?.textContent).toContain("Synthetic-1");
+    const nextLocale = locale === "ru" ? "kk" : "ru";
+    await show(createElement(RunDetail, { id: "run", repetitions: 1, configId: "config", onChange: async () => {} }), nextLocale);
+    expect(filter.value).toBe("KZ_VARIANT");
+    expect(filter.querySelector('option[value="KZ_VARIANT"]')?.textContent).toBe(dictionaries[nextLocale].enums.conditions.KZ_VARIANT);
+    expect(host.querySelectorAll(".research-call-row")).toHaveLength(1);
+    expect(JSON.stringify(calls)).toBe(snapshot);
+  });
   it("shows zero and an explicit empty message without a fabricated colored segment", async () => {
     await show(createElement(StatusSummary, { label: "Empty <script>", items: [{ key: "empty", count: 0, label: "No data", tone: "neutral" }] }));
     expect(host.textContent).toContain(dictionaries.ru.ui.summaryEmpty);
+    expect(host.querySelector("li")).toBeNull();
+    expect(host.querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => host.querySelector("button")!.click());
     expect(legend("No data")).toBe(0);
     expect(host.querySelector(".status-segment")).toBeNull();
     expect(host.querySelector("script")).toBeNull();
+  });
+  it.each(["ru", "kk"] as const)("expands zero buckets with accessible controls, retaining live counts and locale in %s", async (locale) => {
+    const items = [
+      { key: "done", label: "Done", count: 3, tone: "success" as const },
+      { key: "pending", label: "Pending", count: 0, tone: "info" as const, live: true },
+    ];
+    await show(createElement(StatusSummary, { label: "Summary", items }), locale);
+    const toggle = host.querySelector("button")!;
+    expect(toggle.textContent).toBe(dictionaries[locale].ui.showAllStatuses);
+    expect(toggle.getAttribute("aria-controls")).toBe(host.querySelector("ul")?.id);
+    expect(host.querySelectorAll("li")).toHaveLength(1);
+    expect(host.querySelectorAll(".status-segment")).toHaveLength(1);
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toBe(dictionaries[locale].ui.showFewerStatuses);
+    expect(legend("Pending")).toBe(0);
+    expect(host.querySelector("[data-live]")).toBeNull();
+    const nextLocale = locale === "ru" ? "kk" : "ru";
+    await show(createElement(StatusSummary, { label: "Summary", items: [items[0], { ...items[1], count: 2 }] }), nextLocale);
+    expect(legend("Pending")).toBe(2);
+    expect(host.querySelector("button")).toBeNull(); // nothing hidden when every count is positive
+    expect(host.querySelector('[data-live="true"]')).not.toBeNull();
+    await show(createElement(StatusSummary, { label: "Summary", items }), nextLocale);
+    expect(host.querySelector("button")?.textContent).toBe(dictionaries[nextLocale].ui.showFewerStatuses);
+    await act(async () => host.querySelector("button")!.click());
+    expect(host.querySelectorAll("li")).toHaveLength(1);
+    expect(host.querySelectorAll(".status-segment")).toHaveLength(1);
+  });
+  it("does not offer a meaningless expansion for a summary with no buckets", async () => {
+    await show(createElement(StatusSummary, { label: "Empty", items: [] }));
+    expect(host.textContent).toContain(dictionaries.ru.ui.summaryEmpty);
+    expect(host.querySelector("button")).toBeNull();
+    expect(host.querySelector(".status-segment")).toBeNull();
   });
   it("reacts to shared live job cache updates without a second polling request", async () => {
     const documents = [{ id: "d1" }, { id: "d2" }, { id: "d3" }] as DocumentRecord[];
@@ -128,7 +195,7 @@ describe("semantic status communication", () => {
     expect(histories).toHaveBeenCalledExactlyOnceWith("d3");
     expect(fetchJob).not.toHaveBeenCalled();
     await act(async () => { client.setQueryData(["job", "job"], { ...job, status: "COMPLETED" }); await new Promise((r) => setTimeout(r, 10)); });
-    expect(legend(dictionaries.ru.jobs.COMPLETED)).toBe(1); expect(legend(dictionaries.ru.jobs.QUEUED)).toBe(0);
+    expect(legend(dictionaries.ru.jobs.COMPLETED)).toBe(1); expect(host.querySelector("ul")?.textContent).not.toContain(dictionaries.ru.jobs.QUEUED);
     await show(createElement(ProjectStatusSummary, { documents }), "kk");
     expect(legend(dictionaries.kk.jobs.COMPLETED)).toBe(1);
     expect(fetchJob).not.toHaveBeenCalled();
@@ -136,7 +203,7 @@ describe("semantic status communication", () => {
       client.getQueryCache().find({ queryKey: ["job", "job"], exact: true })!.setState({ status: "error", error: new Error("offline") });
       await new Promise((r) => setTimeout(r, 10));
     });
-    expect(legend(dictionaries.kk.ui.statusUnavailable)).toBe(2); expect(legend(dictionaries.kk.jobs.COMPLETED)).toBe(0);
+    expect(legend(dictionaries.kk.ui.statusUnavailable)).toBe(2); expect(host.querySelector("ul")?.textContent).not.toContain(dictionaries.kk.jobs.COMPLETED);
   });
   it("keeps human rejection distinct from a value that extraction did not find", async () => {
     const extracted: ExtractedField = { ...field, id: "f", field_name: "total_amount", value_type: "decimal", raw_value: "100", normalized_value: "100", candidate_value: null, review_seq: 1, method: "rule", rule_id: "demo", uncalibrated_confidence: null, validation_status: "unchecked", current_value: null, reviews: [{ id: "r", field_id: "f", seq: 1, action: "reject", corrected_value: null, resulting_value: null, reason_code: "wrong_value", comment: null, reviewer: "local", created_at: "2026-11-04T00:00:00Z" }] };

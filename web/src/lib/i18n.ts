@@ -1,6 +1,8 @@
 import { ruUi } from "./ui-copy";
+import { ruEnums } from "./enum-copy";
 /** Interface copy only. Document contents and API identifiers are never translated. */
 export const ru = {
+  enums: ruEnums,
   ui: ruUi,
   researchFacts: {
     Path: "Протокол", Model: "Модель", "Prompt version": "Версия промпта", Repetitions: "Повторения",

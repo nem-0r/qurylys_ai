@@ -21,6 +21,8 @@ vi.mock("../src/components/providers", () => ({ useWorkspace: () => ({
 vi.mock("../src/components/use-document-source", () => ({ useDocumentSource: () => ({ source: undefined, retry: vi.fn() }) }));
 vi.mock("../src/components/pdf-viewer", () => ({ PdfViewer: () => null }));
 import { ProjectStatusSummary } from "../src/components/project-status-summary";
+import { DocumentsList } from "../src/components/documents-list";
+import { enumLabel } from "../src/lib/enum-label";
 import { JOB_STATUSES } from "../src/lib/api/types";
 import { JOB_BADGES } from "../src/lib/status";
 import { locatedFieldEvidence } from "../src/lib/evidence";
@@ -90,7 +92,18 @@ it("resolves real synthetic documents to their own project despite a different a
     for (const locale of ["ru", "kk"] as const) {
       const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(QueryClientProvider, { client: summaryClient }, createElement(ProjectStatusSummary, { documents }))));
       expect(html).toContain(dictionaries[locale].ui.documentStatuses);
-      for (const status of JOB_STATUSES) expect(html).toContain(`${dictionaries[locale].jobs[status]}</span></span><strong class="tabular-nums" data-count="${summaryCounts[status]}">`);
+      for (const status of JOB_STATUSES) {
+        if (summaryCounts[status] > 0) expect(html).toContain(`${dictionaries[locale].jobs[status]}</span></span><strong class="tabular-nums" data-count="${summaryCounts[status]}">`);
+        else expect(html).not.toContain(`${dictionaries[locale].jobs[status]}</span></span><strong`);
+      }
+      expect(html).toContain(dictionaries[locale].ui.showAllStatuses);
+      summaryClient.setQueryData(["documents", project.id], documents);
+      const table = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(QueryClientProvider, { client: summaryClient }, createElement(DocumentsList, { projectId: project.id }))));
+      const t = dictionaries[locale];
+      for (const document of documents) {
+        expect(table).toContain(enumLabel(t.languages, document.language, t.ui.unknownLanguage));
+        expect(table).toContain(enumLabel({ contract: t.projects.contract, boq: t.projects.boq }, document.doc_type, t.ui.unknownDocType));
+      }
     }
   } finally { summaryClient.clear(); }
   await mkdir(new URL("../.smoke/", import.meta.url), { recursive: true });

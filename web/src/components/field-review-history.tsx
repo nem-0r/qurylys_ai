@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
 import type { ExtractedField } from "@/lib/api/types";
+import { enumLabel, reviewReasonLabel } from "@/lib/enum-label";
 import { displayFieldValue } from "@/lib/field-values";
 import { useI18n } from "./i18n-provider";
 import { ApiProblem } from "./api-problem";
@@ -50,11 +51,11 @@ export function FieldReviewHistory({ field, documentId }: { field: ExtractedFiel
         {reviews.map((review) => {
           const value = displayFieldValue(review.corrected_value, field.value_type, locale);
           return <li key={review.id} value={review.seq}>
-            <strong>{review.action === "approve" ? t.analyzer.approved : review.action === "reject" ? t.ui.rejected : t.analyzer.corrected}</strong>
+            <strong>{enumLabel({ approve: t.analyzer.approved, reject: t.ui.rejected, correct: t.analyzer.corrected }, review.action, t.ui.unknownResult)}</strong>
             {" · "}{review.reviewer}{" · "}
             <time dateTime={review.created_at}>{new Date(review.created_at).toLocaleString(formatLocale)}</time>
             {review.action === "correct" && <p><span className={value.raw ? "field-raw" : undefined} title={value.title}>{value.text}</span></p>}
-            <p>{review.reason_code} {review.comment}</p>
+            <p>{review.reason_code && reviewReasonLabel(review.reason_code, t)} {review.comment}</p>
           </li>;
         })}
       </ol>

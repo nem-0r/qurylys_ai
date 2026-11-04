@@ -1,6 +1,7 @@
 import type { BoqLine, DocumentPage } from "./api/types";
 import { scalePdfBbox, type PdfEvidence } from "./bbox";
 import { ru as defaultRu, type Dictionary } from "./i18n";
+import { enumLabel } from "./enum-label";
 
 export interface BoqSource {
   key: string;
@@ -9,16 +10,16 @@ export interface BoqSource {
   evidence?: PdfEvidence;
 }
 export function boqCellLabel(role: string, ru: Dictionary = defaultRu): string {
-  return ru.boq.cells[role as keyof typeof ru.boq.cells] ?? role;
+  return enumLabel(ru.boq.cells, role, ru.ui.unknownField);
 }
 export function boqFlagLabel(flag: string, ru: Dictionary = defaultRu): string {
-  const known = ru.boq.flagLabels[flag as keyof typeof ru.boq.flagLabels];
+  const known = enumLabel(ru.boq.flagLabels, flag, "");
   if (known) return known;
   const [kind, role] = flag.split(":");
   if (role && (kind === "unparseable" || kind === "ambiguous")) {
     return `${ru.boq[kind]}: ${boqCellLabel(role, ru)}`;
   }
-  return flag;
+  return ru.ui.unknownReason;
 }
 /** A split row can cite cells on another page. Never reuse the row's dimensions there. */
 export function boqSources(line: BoqLine, pages?: DocumentPage[], ru: Dictionary = defaultRu): BoqSource[] {

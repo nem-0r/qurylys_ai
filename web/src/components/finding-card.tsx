@@ -1,16 +1,17 @@
 "use client";
 import { useI18n } from "./i18n-provider";
+import { enumLabel } from "@/lib/enum-label";
 import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
 import { api, ApiError } from "@/lib/api/client";
-import type { FieldKey, Finding, FindingUserStatus } from "@/lib/api/types";
+import type { Finding, FindingUserStatus } from "@/lib/api/types";
 import { formatDecimal } from "@/lib/decimal";
 import { findingSources, findingTransitions } from "@/lib/validation";
 import { ApiProblem } from "./api-problem";
 import { ErrorState, Loading } from "./feedback";
-import { FINDING_TONES } from "@/lib/status";
+import { FINDING_TONES, statusTone } from "@/lib/status";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "./ui/dialog";
@@ -20,18 +21,18 @@ export function FindingSummary({ finding }: { finding: Pick<Finding, "evidence" 
   const sources = findingSources(finding, t);
   return <>
     <div className="finding-top">
-      <Badge tone={finding.severity === "error" ? "danger" : finding.severity === "warning" ? "warning" : "info"}>
-        {t.validation.severity[finding.severity as keyof typeof t.validation.severity] ?? finding.severity}
+      <Badge tone={finding.severity === "error" ? "danger" : finding.severity === "warning" ? "warning" : finding.severity === "info" ? "info" : "neutral"}>
+        {enumLabel(t.validation.severity, finding.severity, t.ui.unknownCategory)}
       </Badge>
-      <Badge tone={FINDING_TONES[finding.status]}>{t.validation.statuses[finding.status] ?? finding.status}</Badge>
+      <Badge tone={statusTone(FINDING_TONES, finding.status)}>{enumLabel(t.validation.statuses, finding.status, t.ui.unknownStatus)}</Badge>
     </div>
     <p>{finding.explanation}</p>
     <dl>
-      <div><dt>{t.validation.affected}</dt><dd>{finding.affected_fields.map((field) => t.fields[field as FieldKey] ?? field).join(", ") || t.validation.noFields}</dd></div>
+      <div><dt>{t.validation.affected}</dt><dd>{finding.affected_fields.map((field) => enumLabel(t.fields, field, t.ui.unknownField)).join(", ") || t.validation.noFields}</dd></div>
       {!!finding.affected_lines.length && <div><dt>{t.validation.lines}</dt><dd>{finding.affected_lines.join(", ")}</dd></div>}
       {finding.expected !== null && <div><dt>{t.validation.expected}</dt><dd>{formatDecimal(finding.expected)}</dd></div>}
       {finding.actual !== null && <div><dt>{t.validation.actual}</dt><dd>{formatDecimal(finding.actual)}</dd></div>}
-      <div><dt>{t.validation.provenance}</dt><dd><code>{finding.provenance ? `${finding.provenance} · ` : ""}{finding.rule_id}</code></dd></div>
+      <div><dt>{t.validation.provenance}</dt><dd><code>{finding.provenance ? `${enumLabel(t.enums.provenance, finding.provenance, t.ui.unknownMethod)} · ` : ""}{finding.rule_id}</code></dd></div>
     </dl>
     <div className="finding-sources">
       {sources.length ? sources.map((source) => <Link key={source.href} href={source.href} className="text-link">{source.label}<ArrowUpRight size={14} aria-hidden="true" /></Link>) : <span className="small muted">{t.validation.noSource}</span>}
@@ -44,7 +45,7 @@ export function FindingHistory({ finding }: { finding: Finding }) {
   return <details className="finding-history">
     <summary>{t.validation.history} ({finding.events?.length ?? 0})</summary>
     {finding.events?.length ? <ol>{finding.events.map((event) => <li key={event.seq}>
-      <span>{event.from_status ? `${t.validation.statuses[event.from_status as keyof typeof t.validation.statuses] ?? event.from_status} → ` : ""}{t.validation.statuses[event.to_status as keyof typeof t.validation.statuses] ?? event.to_status}</span>
+      <span>{event.from_status ? `${enumLabel(t.validation.statuses, event.from_status, t.ui.unknownStatus)} → ` : ""}{enumLabel(t.validation.statuses, event.to_status, t.ui.unknownStatus)}</span>
       <div className="small muted">{new Date(event.created_at).toLocaleString(formatLocale)} · {event.actor}</div>
       {event.comment && <p>{event.comment}</p>}
     </li>)}</ol> : <p className="small muted">{t.validation.noHistory}</p>}
@@ -73,11 +74,11 @@ function FindingReview({ id, projectId, close }: { id: string; projectId: string
   if (query.isPending) return <Loading />;
   if (query.isError) return <ErrorState error={query.error} retry={query.refetch} />;
   const finding = query.data;
-  const options = findingTransitions[finding.status] ?? [];
+  const options = Object.hasOwn(findingTransitions, finding.status) ? findingTransitions[finding.status] : [];
   const target = options.includes(status) ? status : options[0];
   return <>
     <p>{finding.explanation}</p>
-    <p className="small muted"><Badge tone={FINDING_TONES[finding.status]}>{t.validation.statuses[finding.status]}</Badge> · v{finding.version}</p>
+    <p className="small muted"><Badge tone={statusTone(FINDING_TONES, finding.status)}>{enumLabel(t.validation.statuses, finding.status, t.ui.unknownStatus)}</Badge> · v{finding.version}</p>
     <form className="finding-review" onSubmit={(event) => {
       event.preventDefault();
       if (target && !query.isFetching && !mutation.isPending) mutation.mutate({ version: finding.version, target });

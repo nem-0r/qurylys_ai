@@ -9,6 +9,7 @@ import {
 } from "./chat-answer";
 import { ApiError, parseProblem } from "@/lib/api/client";
 import type { ToolTraceEntry } from "@/lib/api/chat-types";
+import { ru } from "@/lib/i18n";
 import { syntheticChat } from "@/lib/api/mocks/chat";
 const trace: ToolTraceEntry[] = [
   {
@@ -37,7 +38,8 @@ describe("tool trace rendering", () => {
     );
     expect(html).toContain("150 мс");
     expect(html).toContain("7 мс");
-    expect(html).toContain("(ok)");
+    expect(html).toContain(ru.assistant.statuses.ok);
+    expect(html).not.toContain("(ok)");
     expect(html).toContain(
       "{\n  &quot;quantity&quot;: &quot;2&quot;,\n  &quot;unit_price&quot;: &quot;10&quot;\n}",
     );
@@ -53,7 +55,7 @@ describe("tool trace rendering", () => {
         renderToStaticMarkup(
           createElement(ToolTimeline, { trace: [{ ...trace[0], status }] }),
         ),
-      ).toContain(`(${status})`);
+      ).toContain(ru.assistant.statuses[status]);
     },
   );
   it("does not label model text or search tools as deterministic", () => {

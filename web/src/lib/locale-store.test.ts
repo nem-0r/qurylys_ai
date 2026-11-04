@@ -97,9 +97,9 @@ describe("RU/KZ locale contract", () => {
       expect(displayFieldValue(value, type, "kk")).toEqual(displayFieldValue(value, type, "ru"));
     }
   });
-  it("translates known warning codes and preserves unknown codes and server detail", () => {
+  it("translates warning codes with safe fallback labels and preserves server detail", () => {
     expect(warningText("ungrounded_numbers:9007199254740993.01", kk)).toBe("Тексерілмеген сандар — дереккөздермен расталмаған: 9007199254740993.01");
     expect(warningText("document_contains_instruction_like_text", kk)).toContain("Құжатта модель");
-    expect(warningText("future_code:raw:detail", kk)).toBe("future_code: raw:detail");
+    expect(warningText("future_code:raw:detail", kk)).toBe("Басқа ескерту: raw:detail");
   });
 });

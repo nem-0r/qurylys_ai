@@ -20,7 +20,7 @@ const visible = (value = analysis) => render(value).split("<details")[0];
 describe("persisted research results", () => {
   it("separates strata, selects ALL macro/primary, and never pools or rounds server cells", () => {
     const html = visible();
-    expect(html).toContain("Договоры · ALL"); expect(html).toContain("Сметы · ALL");
+    expect(html).toContain("Договоры · Все вызовы"); expect(html).toContain("Сметы · Все вызовы");
     expect(html).toContain("0.123456789012"); expect(html).toContain("-12.345678901234");
     expect(html).not.toContain("0.987654321098"); expect(html).not.toContain("0.111111111111"); expect(html).not.toContain("9.876543210987");
     expect(html).toContain("<td>0</td>"); expect(html).toContain("<td>—</td>");
@@ -48,7 +48,7 @@ describe("persisted research results", () => {
   });
   it("supports an export with only EXCL_INFRA or per-field rows", () => {
     const html = visible({ ...analysis, variants: ["EXCL_INFRA"], condition_accuracy: [{ ...accuracy, analysis_variant: "EXCL_INFRA", field_name: "currency" }], contrasts: [] });
-    expect(html).toContain("Договоры · EXCL_INFRA · Валюта"); expect(html).toContain("Для выбранного поля и семейства нет контрастов");
+    expect(html).toContain("Договоры · Без ошибок инфраструктуры · Валюта"); expect(html).toContain("Для выбранного поля и семейства нет контрастов");
   });
   it.each(["https://qurylys.local/problems/analysis-not-found", "urn:qurylys:analysis-not-found"])("recognizes only the explicit missing-analysis problem: %s", (type) => {
     expect(analysisMissing(new ApiError(404, { status: 404, title: "Missing", type }))).toBe(true);

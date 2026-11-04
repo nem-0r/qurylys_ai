@@ -1,5 +1,6 @@
 "use client";
 import { useI18n } from "./i18n-provider";
+import { enumLabel } from "@/lib/enum-label";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Info } from "lucide-react";
@@ -9,7 +10,7 @@ import { useWorkspace } from "./providers";
 import { ApiProblem } from "./api-problem";
 import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
 import { FindingCard } from "./finding-card";
-import { FINDING_TONES, VALIDATION_RUN_TONES } from "@/lib/status";
+import { FINDING_TONES, statusTone, VALIDATION_RUN_TONES } from "@/lib/status";
 import { Badge } from "./ui/badge";
 import { StatusSummary } from "./ui/status-summary";
 import { Button } from "./ui/button";
@@ -21,7 +22,7 @@ export function ValidationResults({ data }: { data: FindingsPage }) {
   const categories = [...FINDING_CATEGORIES, ...new Set(data.items.map((f) => f.category).filter((c) => !FINDING_CATEGORIES.includes(c as FindingCategory)))];
   return <>
     <section className="panel validation-run" aria-label={t.validation.run}>
-      <h2>{t.validation.run}: <Badge tone={VALIDATION_RUN_TONES[run.status]} live={run.status === "running"}>{t.validation.runStatuses[run.status as keyof typeof t.validation.runStatuses] ?? run.status}</Badge></h2>
+      <h2>{t.validation.run}: <Badge tone={statusTone(VALIDATION_RUN_TONES, run.status)} live={run.status === "running"}>{enumLabel(t.validation.runStatuses, run.status, t.ui.unknownStatus)}</Badge></h2>
       <dl>
         <div><dt>ID</dt><dd><code>{run.id}</code></dd></div>
         <div><dt>{t.validation.runRules}</dt><dd>{run.rules_version}</dd></div>
@@ -32,12 +33,12 @@ export function ValidationResults({ data }: { data: FindingsPage }) {
       {run.status === "completed" && !data.items.length && <p>{t.validation.noFindings}</p>}
       <p className="small muted">{t.validation.snapshot}</p>
     </section>
-    <StatusSummary label={t.ui.findingStatuses} items={Object.entries(data.counts.by_status).map(([status, count]) => ({ key: status, label: t.validation.statuses[status as keyof typeof t.validation.statuses] ?? status, count, tone: FINDING_TONES[status as keyof typeof FINDING_TONES] ?? "neutral" }))} />
+    <StatusSummary label={t.ui.findingStatuses} items={Object.entries(data.counts.by_status).map(([status, count]) => ({ key: status, label: enumLabel(t.validation.statuses, status, t.ui.unknownStatus), count, tone: statusTone(FINDING_TONES, status) }))} />
     <div className="findings-groups">
       {categories.map((category) => {
         const findings = data.items.filter((f) => f.category === category);
         return <section key={category} className="panel">
-          <div className="panel-toolbar"><h2>{t.validation.categories[category as FindingCategory] ?? category}</h2><span className="count">{findings.length.toLocaleString(formatLocale)}</span></div>
+          <div className="panel-toolbar"><h2>{enumLabel(t.validation.categories, category, t.ui.unknownCategory)}</h2><span className="count">{findings.length.toLocaleString(formatLocale)}</span></div>
           {!findings.length ? <div className="quiet-empty">{t.validation.empty}</div> : findings.map((finding) => <FindingCard key={finding.id} finding={finding} />)}
         </section>;
       })}

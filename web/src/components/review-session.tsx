@@ -1,5 +1,7 @@
 "use client";
 import { useI18n } from "./i18n-provider";
+import { enumLabel } from "@/lib/enum-label";
+import { statusTone } from "@/lib/status";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -41,12 +43,12 @@ export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
   const publicReport = report ? { ...report, model_assisted_suggestions: report.model_assisted_suggestions.map((suggestion) => ({ ...suggestion, ...(suggestion.text !== undefined ? { text: publicAnswer(suggestion.text) } : {}) })) } : null;
   return <>
     <div className="review-session-status" role="status">
-      <h3><Badge tone={session.status === "completed" ? "success" : session.status === "stalled" ? "danger" : "warning"}>{text.statuses[session.status]}</Badge></h3>
+      <h3><Badge tone={statusTone({ completed: "success", stalled: "danger", awaiting_review: "warning" }, session.status)}>{enumLabel(text.statuses, session.status, t.ui.unknownStatus)}</Badge></h3>
       <dl className="review-progress">
         <div><dt>{text.decisionsMade}</dt><dd>{session.progress.decisions_made}</dd></div>
         <div><dt>{text.decisionsApplied}</dt><dd>{session.progress.decisions_applied}</dd></div>
         <div><dt>{text.openCount}</dt><dd>{session.progress.open_in_queue}</dd></div>
-        <div><dt>{text.validation}</dt><dd>{t.validation.runStatuses[session.progress.validation_status as keyof typeof t.validation.runStatuses] ?? session.progress.validation_status ?? "—"}</dd></div>
+        <div><dt>{text.validation}</dt><dd>{session.progress.validation_status == null ? "—" : enumLabel(t.validation.runStatuses, session.progress.validation_status, t.ui.unknownStatus)}</dd></div>
       </dl>
     </div>
     {session.status === "stalled" && <p role="alert" className="error">{text.stalled}</p>}
@@ -55,14 +57,14 @@ export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
       {(!report.complete || report.validation_status !== "completed" || report.truncated) ? <p role="alert" className="error">{text.incomplete}</p> : <p>{text.completedNote}</p>}
       {report.truncated && <p>{text.truncated}</p>}
       <p>{text.remaining}: {report.remaining_open.length}</p>
-      <dl className="review-progress">{Object.entries(report.counts.by_status).map(([status, count]) => <div key={status}><dt>{t.validation.statuses[status as keyof typeof t.validation.statuses] ?? status}</dt><dd>{count}</dd></div>)}</dl>
+      <dl className="review-progress">{Object.entries(report.counts.by_status).map(([status, count]) => <div key={status}><dt>{enumLabel(t.validation.statuses, status, t.ui.unknownStatus)}</dt><dd>{count}</dd></div>)}</dl>
       {report.model_assisted_suggestions.map((suggestion) => <ReviewSuggestion key={suggestion.subject_key} suggestion={suggestion} />)}
       <details><summary>{text.fullReport}</summary><pre>{JSON.stringify(publicReport, null, 2)}</pre></details>
     </section>}
     <details className="finding-history" open={session.history.length > 0}>
       <summary>{text.history} ({session.history.length})</summary>
       {!session.history.length ? <p>{text.noHistory}</p> : <ol>{session.history.map((entry) => <li key={entry.seq}>
-        <strong>{text.decisions[entry.decision]} · {text.outcomes[entry.outcome]}</strong>
+        <strong>{enumLabel(text.decisions, entry.decision, t.ui.unknownResult)} · {enumLabel(text.outcomes, entry.outcome, t.ui.unknownResult)}</strong>
         <div className="small muted">{new Date(entry.decided_at).toLocaleString(formatLocale)} · {entry.actor} · <code>{entry.rule_id}</code></div>
         {entry.comment && <p>{entry.comment}</p>}
         {entry.corrected_value !== null && <p className="field-raw">{entry.corrected_value}</p>}
@@ -117,7 +119,7 @@ export function ReviewDecisionForm({ pending, projectId, busy, submit }: { pendi
           <label>{text.field}<select value={fieldId} onChange={(event) => { setFieldId(event.target.value); setError(undefined); }}>
             {pending.finding.field_ids.map((id) => {
               const candidate = fields.data?.find((f) => f.id === id);
-              return <option key={id} value={id}>{candidate ? (t.fields[candidate.field_name as keyof typeof t.fields] ?? candidate.field_name) : id}</option>;
+              return <option key={id} value={id}>{candidate ? (enumLabel(t.fields, candidate.field_name, t.ui.unknownField)) : id}</option>;
             })}
           </select></label>
           {correctionProblem ? <p role="alert" className="error">{correctionProblem}</p> : fields.isPending ? <Loading /> : fields.isError ? <ErrorState error={fields.error} retry={fields.refetch} /> : field ? <FieldValueInputs key={`${field.id}:${field.review_seq}`} type={field.value_type} value={field.current_value} /> : <p role="alert" className="error">{text.invalidCorrection}</p>}

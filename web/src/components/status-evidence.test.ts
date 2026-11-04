@@ -10,6 +10,8 @@ import type { ResearchCall, RunProgress } from "@/lib/api/research-types";
 import { LocalePreview } from "./i18n-provider";
 import { dictionaries, type Locale } from "@/lib/locale-store";
 import { StatusBadge } from "./ui/badge";
+import { StatusSummary } from "./ui/status-summary";
+import { JOB_BADGES } from "@/lib/status";
 import { Loading, Empty, ErrorState } from "./feedback";
 
 vi.mock("./providers", () => ({ useWorkspace: () => ({ projectId: "synthetic", setProjectId: vi.fn() }) }));
@@ -31,7 +33,7 @@ function capture(name: string, theme: "light" | "dark", locale: Locale, child: R
     const id = `document-${i}`;
     const job = { id: `job-${i}`, document_id: id, status, cancel_requested: false, attempts: 1, error: null, finished_at: null } as Job;
     client.setQueryData(["jobs", id], [job]); client.setQueryData(["job", job.id], job);
-    return { id, project_id: project.id, doc_type: "contract", language: i % 2 ? "kk" : "ru", filename_original: `synthetic-${i + 1}.pdf` };
+    return { id, project_id: project.id, doc_type: i === 1 ? "future_doc_type" : "contract", language: i === 0 ? "unknown" : i % 2 ? "kk" : "ru", filename_original: `synthetic-${i + 1}.pdf` };
   });
   client.setQueryData(["project", project.id], project); client.setQueryData(["documents", project.id], documents);
   client.setQueryData(["research-progress", progress.run_id], progress);
@@ -60,6 +62,13 @@ describe.each(["light", "dark"] as const)("%s DOM status previews", (theme) => {
     const workspace = capture("workspace", theme, locale, createElement(ProjectWorkspace, { id: project.id }));
     expect(workspace.textContent).toContain(t.ui.documentStatuses);
     expect(workspace.querySelectorAll("tbody tr")).toHaveLength(8);
+    expect(workspace.textContent).toContain(t.ui.unknownLanguage);
+    expect(workspace.textContent).toContain(t.ui.unknownDocType);
+    expect(workspace.textContent).not.toContain("future_doc_type");
+    const compact = capture("compact-summary", theme, locale, createElement(StatusSummary, { label: t.ui.documentStatuses, items: JOB_STATUSES.map((status) => ({ key: status, count: status === "COMPLETED" ? 2 : 0, label: t.jobs[status], tone: JOB_BADGES[status].tone })) }));
+    expect(compact.querySelectorAll("li")).toHaveLength(1);
+    expect(compact.querySelectorAll(".status-segment")).toHaveLength(1);
+    expect(compact.querySelector("button")?.textContent).toBe(t.ui.showAllStatuses);
     const fields = capture("analyzer-fields", theme, locale, createElement("section", null,
       createElement("h2", null, t.analyzer.fields),
       ...(["rule", "ocr", "llm", "vlm"] as const).map((method, i) => createElement(FieldCard, { key: method, field: { ...field, id: method, method, evidence_status: i % 2 ? "unlocated" : "located", evidence: i % 2 ? [] : field.evidence, validation_status: (["ok", "unchecked", "warning", "error"] as const)[i] }, documentId: "synthetic", active: false, onSource: () => {} })),

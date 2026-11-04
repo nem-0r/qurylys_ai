@@ -27,7 +27,7 @@ describe("BoQ snapshot presentation", () => {
     expect(html).toContain('aria-label="Показать источник: Вся строка, строка 1, страница 1"');
     expect(html).toContain("<details");
   });
-  it.each([["section", "Раздел"], ["subtotal", "Промежуточный итог"], ["total", "Итого"], ["vat", "НДС"], ["total_with_vat", "Итого с НДС"], ["future_kind", "Тип строки: future_kind"]])("keeps %s rows instead of filtering them out", (row_kind, label) => {
+  it.each([["section", "Раздел"], ["subtotal", "Промежуточный итог"], ["total", "Итого"], ["vat", "НДС"], ["total_with_vat", "Итого с НДС"], ["future_kind", "Тип не определён"]])("keeps %s rows instead of filtering them out", (row_kind, label) => {
     expect(render({ row_kind, quantity: "0", line_total: "0.00" })).toContain(label);
     expect(render({ row_kind, line_total: "0.00" })).toContain("0,00");
   });

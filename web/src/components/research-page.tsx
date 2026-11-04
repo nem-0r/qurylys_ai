@@ -1,5 +1,6 @@
 "use client";
 import { useI18n } from "./i18n-provider";
+import { callLabel, conditionLabel, enumLabel } from "@/lib/enum-label";
 import { useEffect, useState } from "react";
 import {
   useInfiniteQuery,
@@ -103,7 +104,7 @@ export function ResearchPage() {
                   {item.provider} · {item.model_id}
                 </span>
                 <Badge tone={EXPERIMENT_BADGES[item.status]?.tone}>
-                  {t.experimentStates[item.status] ?? item.status}
+                  {enumLabel(t.experimentStates, item.status, t.ui.unknownStatus)}
                 </Badge>
               </button>
             ))}
@@ -195,7 +196,7 @@ function ExperimentDetail({ id }: { id: string }) {
           <h2>{e.name}</h2>
           <Badge tone={EXPERIMENT_BADGES[e.status]?.tone}>
             {e.frozen_at && <LockKeyhole size={12} />}
-            {t.experimentStates[e.status] ?? e.status}
+            {enumLabel(t.experimentStates, e.status, t.ui.unknownStatus)}
           </Badge>
         </div>
         <Facts
@@ -404,9 +405,9 @@ export function RunsPanel({ experiment }: { experiment: Experiment }) {
             onClick={() => setOpened(run.id)}
           >
             <code>{run.id}</code>
-            <Badge tone="info">{run.kind}</Badge>
+            <Badge tone="info">{enumLabel(t.enums.runKind, run.kind, t.ui.unknownType)}</Badge>
             <Badge tone={RUN_BADGES[state]?.tone} live={state === "in_progress"}>
-              {t.runStates[state] ?? state}
+              {enumLabel(t.runStates, state, t.ui.unknownStatus)}
             </Badge>
             {runs.isError && <span className="error">{t.ui.staleList}</span>}
           </button>
@@ -446,7 +447,7 @@ export function RunsPanel({ experiment }: { experiment: Experiment }) {
         }}
       >
         <DialogContent
-          title={t.ui.createRunQuestion.replace("{kind}", confirmation ?? "")}
+          title={t.ui.createRunQuestion.replace("{kind}", enumLabel(t.enums.runKind, confirmation, t.ui.unknownType))}
           description={t.ui.createRunHelp}
         >
           <p>{t.ui.dataset}: {dataset || t.ui.autoSelectLower}</p>
@@ -522,7 +523,7 @@ export function RunDetail({
           ? ["resume", "cancel"]
           : [];
   const labels = {
-    start: t.ui.startRun.replace("{kind}", p.kind),
+    start: t.ui.startRun.replace("{kind}", enumLabel(t.enums.runKind, p.kind, t.ui.unknownType)),
     pause: t.ui.pause,
     resume: t.ui.resume,
     cancel: t.ui.cancelRun,
@@ -533,8 +534,8 @@ export function RunDetail({
         <h3>
           <code>{id}</code>
         </h3>
-        <Badge tone="info">{p.kind}</Badge>
-        <Badge tone={badge?.tone} live={p.status === "in_progress"}>{t.runStates[p.status] ?? p.status}</Badge>
+        <Badge tone="info">{enumLabel(t.enums.runKind, p.kind, t.ui.unknownType)}</Badge>
+        <Badge tone={badge?.tone} live={p.status === "in_progress"}>{enumLabel(t.runStates, p.status, t.ui.unknownStatus)}</Badge>
       </div>
       <Facts values={{ "Config ID": p.config_id, "Dataset ID": p.dataset_id }} />
       <div className="research-controls">
@@ -555,7 +556,7 @@ export function RunDetail({
       {p.failure_reason && <p className="error">{p.failure_reason}</p>}
       <ResearchStatusSummary progress={p} />
       <p>
-        Terminal: {p.by_status.terminal} / {p.planned_calls} · Cost USD
+        {t.ui.callTerminal}: {p.by_status.terminal} / {p.planned_calls} · {t.researchFacts["Cost USD"]}
         (ledger): <code>{p.cost_usd}</code>
       </p>
       <progress
@@ -677,7 +678,7 @@ function CallsInspector({
             <tbody>
               {completionMatrix(matrixCalls, reps).map((row) => (
                 <tr key={row.condition}>
-                  <th>{row.condition}</th>
+                  <th>{conditionLabel(row.condition, t)}</th>
                   {row.cells.map((cell, i) => (
                     <td key={i}>
                       {cell.total ? `${cell.terminal} / ${cell.total}` : "—"}
@@ -700,7 +701,7 @@ function CallsInspector({
           >
             <option value="">{t.ui.allConditions}</option>
             {CONDITIONS.map((c) => (
-              <option key={c}>{c}</option>
+              <option key={c} value={c}>{conditionLabel(c, t)}</option>
             ))}
           </select>
         </label>
@@ -769,7 +770,7 @@ function CallsInspector({
                   </button>
                 </td>
                 <td>{call.sample_ref}</td>
-                <td>{call.condition}</td>
+                <td>{conditionLabel(call.condition, t)}</td>
                 <td>{call.repetition_index}</td>
                 <td><CallBadge value={call.status} /></td>
                 <td><CallBadge value={call.outcome} /></td>
@@ -817,20 +818,20 @@ export function CallDetails({ call }: { call: ResearchCall }) {
       <Facts
         values={{
           ID: call.id,
-          Condition: call.condition,
+          Condition: conditionLabel(call.condition, t),
           Sample: call.sample_ref,
           Repetition: call.repetition_index,
-          Status: call.status,
+          Status: enumLabel({ pending: t.ui.callPending, started: t.ui.callStarted, terminal: t.ui.callTerminal }, call.status, t.ui.unknownStatus),
           "Parse / schema status":
             call.outcome === "ok"
-              ? "ok"
+              ? callLabel("ok", t)
               : call.outcome === "invalid_json" ||
                   call.outcome === "schema_error"
-                ? call.outcome
+                ? callLabel(call.outcome, t)
                 : t.ui.undefined,
-          Outcome: call.outcome,
-          "Failure kind": call.failure_kind,
-          "Finish reason": call.finish_reason,
+          Outcome: callLabel(call.outcome, t),
+          "Failure kind": call.failure_kind == null ? null : enumLabel(t.enums.failureKind, call.failure_kind, t.ui.unknownCategory),
+          "Finish reason": call.finish_reason == null ? null : enumLabel(t.enums.finishReason, call.finish_reason, t.ui.unknownReason),
           Attempts: call.attempts,
           Error: call.error,
           "Rendered prompt SHA-256": call.rendered_prompt_sha256,

@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, FileText } from "lucide-react";
 import { api } from "@/lib/api/client";
 import type { DocumentRecord } from "@/lib/api/types";
+import { enumLabel } from "@/lib/enum-label";
 import { ProjectStatusSummary } from "./project-status-summary";
 import { JobProgress } from "./job-progress";
 import { Empty, ErrorState, Loading } from "./feedback";
@@ -28,17 +29,14 @@ function DocumentRow({ document }: { document: DocumentRecord }) {
           <span>
             <strong>{document.filename_original}</strong>
             <small>
-              {{ contract: t.projects.contract, boq: t.projects.boq }[
-                document.doc_type
-              ] ?? document.doc_type}{" "}
+              {enumLabel({ contract: t.projects.contract, boq: t.projects.boq }, document.doc_type, t.ui.unknownDocType)}{" "}
               · PDF
             </small>
           </span>
         </Link>
       </td>
       <td>
-        {t.languages[document.language as keyof typeof t.languages] ??
-          document.language}
+        {enumLabel(t.languages, document.language, t.ui.unknownLanguage)}
       </td>
       <td>
         {jobs.isError ? (
