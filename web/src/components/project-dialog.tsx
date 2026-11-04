@@ -1,15 +1,16 @@
 "use client";
+import { useI18n } from "./i18n-provider";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { ApiProblem } from "./api-problem";
 import { api } from "@/lib/api/client";
-import { ru } from "@/lib/i18n";
 
 import { useWorkspace } from "./providers";
 import { Dialog, DialogContent, DialogTrigger } from "./ui/dialog";
 import { Button } from "./ui/button";
 export function ProjectDialog() {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const client = useQueryClient();
   const { setProjectId } = useWorkspace();
@@ -26,12 +27,12 @@ export function ProjectDialog() {
       <DialogTrigger asChild>
         <Button>
           <Plus size={17} />
-          {ru.projects.new}
+          {t.projects.new}
         </Button>
       </DialogTrigger>
       <DialogContent
-        title={ru.projects.createTitle}
-        description={ru.projects.createHelp}
+        title={t.projects.createTitle}
+        description={t.projects.createHelp}
       >
         <form
           className="form-stack"
@@ -46,22 +47,22 @@ export function ProjectDialog() {
           }}
         >
           <label>
-            {ru.common.name}
+            {t.common.name}
             <input
               name="name"
               pattern={".*\\S.*"}
-              title={ru.common.required}
+              title={t.common.required}
               required
               maxLength={120}
-              placeholder={ru.projects.namePlaceholder}
+              placeholder={t.projects.namePlaceholder}
             />
           </label>
           <label>
-            {ru.common.description}
+            {t.common.description}
             <textarea
               name="description"
               maxLength={2000}
-              placeholder={ru.projects.descriptionPlaceholder}
+              placeholder={t.projects.descriptionPlaceholder}
             />
           </label>
           <ApiProblem error={mutation.error} />
@@ -71,10 +72,10 @@ export function ProjectDialog() {
               variant="outline"
               onClick={() => setOpen(false)}
             >
-              {ru.common.cancel}
+              {t.common.cancel}
             </Button>
             <Button disabled={mutation.isPending}>
-              {mutation.isPending ? ru.common.loading : ru.common.create}
+              {mutation.isPending ? t.common.loading : t.common.create}
             </Button>
           </div>
         </form>

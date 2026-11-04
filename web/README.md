@@ -1,6 +1,8 @@
 # Qurylys AI web
 
-A local, single-user construction document review workspace. Russian is the default interface language. All interface copy is in `src/lib/i18n.ts`; the dictionary is ready for a Kazakh locale. The API supports an optional shared bearer token; multi-user authentication is not implemented.
+A local, single-user construction document review workspace with Russian and Kazakh interfaces. Russian is the default. Copy is in `src/lib/i18n.ts`, `src/lib/kk.ts` and the paired `src/lib/ui-copy.ts` dictionary. The API supports an optional shared bearer token; multi-user authentication is not implemented.
+
+The native language selector in the top bar and Settings switches screen controls without reloading, clearing forms or replacing the API cache. Supported locale codes are `ru` and `kk` (Kazakh's HTML/Intl code; the product also uses the display abbreviation KZ). The browser stores `qurylys-locale`, restores it before hydration, synchronizes changes between tabs and updates the document's `lang` attribute. Blocked storage still permits switching for the current page. Server HTML and the first hydration render use Russian; React then reads the restored locale. Documents, project names, model answers, raw JSON, API error details, protocol tokens and synthetic fixture content retain their original language. Dates/counters use the selected Intl locale; exact decimal strings never pass through floating point. Kazakh translation has not had an independent native-speaker terminology review.
 
 ## Run
 
@@ -33,7 +35,7 @@ remain 401 errors with a Russian configuration hint; they never fall back to dem
 
 ## Implemented workflows
 
-- Responsive navigation, project switcher, persisted light/dark theme, keyboard focus indicators, mobile navigation, accessible Radix dialogs and explicit loading/error/empty states.
+- Responsive navigation, project switcher, persisted RU/KZ interface language and light/dark theme, keyboard focus indicators, mobile navigation, accessible Radix dialogs and explicit loading/error/empty states.
 - Project creation, searchable project table, workspace and PDF dropzone (25 MiB limit and PDF header check), original-file access and all eight processing states. Jobs poll `/jobs/{id}` with exponential backoff from 1 to 30 seconds and stop at COMPLETED, PARTIALLY_COMPLETED, FAILED or CANCELLED.
 - Cancel active document jobs from the workspace/upload receipt or Analyzer. Queued jobs cancel immediately; running jobs display the server's `cancel_requested` flag while polling continues. Cancellation errors refresh server state without automatically replaying the request. Original PDFs and previous extraction snapshots stay available, and a terminal job permits a fresh reprocessing job.
 - PDF/field split view, page navigation, zoom, source overlays, rule/OCR/LLM/VLM method styles, validation states, approval and reason-required corrections. Original extracted values stay immutable; corrections and approvals append to review history.
@@ -45,7 +47,7 @@ remain 401 errors with a Russian configuration hint; they never fall back to dem
 
 ## Demo boundaries
 
-Every screen displays **Demo data** in the shared top bar when `NEXT_PUBLIC_USE_MOCKS=true`. The fixture project, PDFs, extracted values, validation finding and assistant answer are explicitly synthetic. No model, OCR or processing service is called. The PDFs have synthetic-data notices. The KZ BoQ uses a byte-identical copy of `datasets/synthetic/boq_kk_split_rows.pdf` and the actual deterministic extraction captured by the live smoke; only fixture IDs are replaced. Its source is `backend/scripts/make_synthetic_pdfs.py`.
+Every screen displays **Демо-данные / Демо-деректер** in the shared top bar when `NEXT_PUBLIC_USE_MOCKS=true`. The fixture project, PDFs, extracted values, validation finding and assistant answer are explicitly synthetic. No model, OCR or processing service is called. The PDFs have synthetic-data notices. The KZ BoQ uses a byte-identical copy of `datasets/synthetic/boq_kk_split_rows.pdf` and the actual deterministic extraction captured by the live smoke; only fixture IDs are replaced. Its source is `backend/scripts/make_synthetic_pdfs.py`.
 
 Mock changes live only in browser memory and reset on reload. Uploaded originals use object URLs and remain in memory until the page unloads; they are never sent to a server in demo mode. Uploads stay QUEUED with no extracted fields until explicitly cancelled. Cancellation updates only the selected job and preserves its original; reprocessing creates another queued job without inventing extraction. Research mock runs advance explicitly on polling and are labelled mock; no research accuracy or CI is generated. There is no fabricated review history. Approval/correction history contains only actions actually taken in this session.
 
@@ -129,7 +131,9 @@ src/components/ui/        source-owned shadcn-style primitives
 src/lib/api/client.ts     typed live/mock boundary
 src/lib/api/types.ts      DTOs and exhaustive status unions
 src/lib/api/mocks/        synthetic in-memory fixtures and append-only reviews
-src/lib/i18n.ts           Russian dictionary; Kazakh-ready structure
+src/lib/i18n.ts, kk.ts    matching Russian/Kazakh interface dictionaries
+src/lib/ui-copy.ts        paired copy for review and research controls
+src/lib/locale-store.ts   persisted locale, document language and tab synchronization
 src/lib/bbox.ts           pure PDF-points-to-CSS-pixels geometry
 src/lib/status.ts         exhaustive job badge mapping
 public/                   original synthetic PDF, licensed font, generated worker

@@ -1,11 +1,11 @@
 "use client";
+import { useI18n } from "./i18n-provider";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api/client";
 import type { ExtractedField, ReviewInput } from "@/lib/api/types";
 import { displayFieldValue } from "@/lib/field-values";
 import { FieldValueInputs, correctionValue } from "./field-value-inputs";
-import { ru } from "@/lib/i18n";
 import { ApiProblem } from "./api-problem";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -21,6 +21,7 @@ export function FieldCard({
   onSource: () => void;
   active: boolean;
 }) {
+  const { t, formatLocale, locale } = useI18n();
   const [edit, setEdit] = useState(false);
   const client = useQueryClient();
   const mutation = useMutation({
@@ -35,9 +36,9 @@ export function FieldCard({
     },
   });
   const label =
-    ru.fields[field.field_name as keyof typeof ru.fields] ?? field.field_name;
+    t.fields[field.field_name as keyof typeof t.fields] ?? field.field_name;
   const value = (v: string | null) => {
-    const display = displayFieldValue(v, field.value_type);
+    const display = displayFieldValue(v, field.value_type, locale);
     return (
       <span className={display.raw ? "field-raw" : undefined} title={display.title}>
         {display.text}
@@ -67,10 +68,10 @@ export function FieldCard({
         >
           {
             {
-              ok: "Проверено правилом",
-              warning: "Нужна проверка",
-              error: "Замечание",
-              unchecked: "Не проверено",
+              ok: t.ui.checked,
+              warning: t.ui.needsReview,
+              error: t.ui.finding,
+              unchecked: t.ui.unchecked,
             }[field.validation_status]
           }
         </Badge>
@@ -84,26 +85,25 @@ export function FieldCard({
         </p>
       ))}
       {field.candidate_value !== null && (
-        <p>
-          Новое извлечение: {value(field.candidate_value)} · Текущее:{" "}
+        <p>{t.ui.newExtraction}{" "}{value(field.candidate_value)}{" "}{t.ui.currentValue}{" "}
           {value(field.current_value)}
         </p>
       )}
       <div className="field-meta">
         <span>
-          {ru.analyzer.types[
-            field.value_type as keyof typeof ru.analyzer.types
+          {t.analyzer.types[
+            field.value_type as keyof typeof t.analyzer.types
           ] ?? field.value_type}
         </span>
         <span>
-          {ru.analyzer.methods[
-            field.method as keyof typeof ru.analyzer.methods
+          {t.analyzer.methods[
+            field.method as keyof typeof t.analyzer.methods
           ] ?? field.method}
         </span>
       </div>
       {field.reviews.length > 0 && (
         <p className="small muted">
-          {ru.analyzer.originalValue}: {value(field.normalized_value)}
+          {t.analyzer.originalValue}: {value(field.normalized_value)}
         </p>
       )}
       <div className="field-actions">
@@ -113,7 +113,7 @@ export function FieldCard({
           disabled={!field.evidence.length}
           onClick={onSource}
         >
-          {field.evidence.length ? ru.analyzer.source : ru.analyzer.noSource}
+          {field.evidence.length ? t.analyzer.source : t.analyzer.noSource}
         </Button>
         <div>
           <Button
@@ -127,7 +127,7 @@ export function FieldCard({
               })
             }
           >
-            {ru.analyzer.approve}
+            {t.analyzer.approve}
           </Button>
           <Button
             variant="ghost"
@@ -137,7 +137,7 @@ export function FieldCard({
               setEdit(true);
             }}
           >
-            {ru.analyzer.edit}
+            {t.analyzer.edit}
           </Button>
           <Button
             variant="ghost"
@@ -150,36 +150,32 @@ export function FieldCard({
                 reason_code: "wrong_value",
               })
             }
-          >
-            Отклонить
-          </Button>
+          >{t.ui.reject}</Button>
         </div>
       </div>
       <ApiProblem error={mutation.error} />
       {mutation.error instanceof ApiError && mutation.error.status === 409 && (
-        <p role="status">
-          Данные обновлены. Проверьте актуальное значение и повторите решение.
-        </p>
+        <p role="status">{t.ui.refreshed}</p>
       )}
       <details className="review-history">
         <summary>
-          {ru.analyzer.history} ({field.reviews.length.toLocaleString("ru-RU")})
+          {t.analyzer.history} ({field.reviews.length.toLocaleString(formatLocale)})
         </summary>
         {!field.reviews.length ? (
-          <p>{ru.analyzer.noHistory}</p>
+          <p>{t.analyzer.noHistory}</p>
         ) : (
           <ol>
             {field.reviews.map((r) => (
               <li key={r.id}>
                 <strong>
                   {r.action === "approve"
-                    ? ru.analyzer.approved
+                    ? t.analyzer.approved
                     : r.action === "reject"
-                      ? "Отклонено"
-                      : ru.analyzer.corrected}
+                      ? t.ui.rejected
+                      : t.analyzer.corrected}
                 </strong>{" "}
                 · {r.reviewer} ·{" "}
-                <time>{new Date(r.created_at).toLocaleString("ru-RU")}</time>
+                <time>{new Date(r.created_at).toLocaleString(formatLocale)}</time>
                 {r.action === "correct" && <p>{value(r.corrected_value)}</p>}
                 <p>
                   {r.reason_code} {r.comment}
@@ -191,8 +187,8 @@ export function FieldCard({
       </details>
       <Dialog open={edit} onOpenChange={setEdit}>
         <DialogContent
-          title={ru.analyzer.editTitle}
-          description={ru.analyzer.editHelp}
+          title={t.analyzer.editTitle}
+          description={t.analyzer.editHelp}
         >
           <form
             key={field.review_seq}
@@ -216,23 +212,19 @@ export function FieldCard({
               value={field.current_value}
             />
             {field.value_type === "decimal" && (
-              <p className="small muted">
-                Введите десятичное число с точкой, без разделителей тысяч.
-              </p>
+              <p className="small muted">{t.ui.decimalHint}</p>
             )}
             <label>
-              {ru.analyzer.reason}
+              {t.analyzer.reason}
               <select name="reason_code" required>
-                <option value="wrong_value">Неверное значение</option>
-                <option value="ocr_error">Ошибка OCR</option>
-                <option value="wrong_field">Неверное поле</option>
-                <option value="formatting">Форматирование</option>
-                <option value="other">Другое</option>
+                <option value="wrong_value">{t.ui.wrongValue}</option>
+                <option value="ocr_error">{t.ui.ocrError}</option>
+                <option value="wrong_field">{t.ui.wrongField}</option>
+                <option value="formatting">{t.ui.formatting}</option>
+                <option value="other">{t.ui.other}</option>
               </select>
             </label>
-            <label>
-              Комментарий
-              <textarea name="comment" maxLength={2000} />
+            <label>{t.ui.comment}<textarea name="comment" maxLength={2000} />
             </label>
             <ApiProblem error={mutation.error} />
             <div className="dialog-actions">
@@ -241,9 +233,9 @@ export function FieldCard({
                 variant="outline"
                 onClick={() => setEdit(false)}
               >
-                {ru.common.cancel}
+                {t.common.cancel}
               </Button>
-              <Button disabled={mutation.isPending}>{ru.common.save}</Button>
+              <Button disabled={mutation.isPending}>{t.common.save}</Button>
             </div>
           </form>
         </DialogContent>

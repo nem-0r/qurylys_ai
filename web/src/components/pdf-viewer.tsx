@@ -1,9 +1,9 @@
 "use client";
+import { useI18n } from "./i18n-provider";
 
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import { ChevronLeft, ChevronRight, Minus, Plus, RotateCw } from "lucide-react";
-import { ru } from "@/lib/i18n";
 import { scalePdfBbox, type HighlightRect, type PdfEvidence } from "@/lib/bbox";
 
 export interface PdfViewerProps {
@@ -19,6 +19,7 @@ export function PdfViewer({
   sourcePage,
   pages,
 }: PdfViewerProps) {
+  const { t, formatLocale } = useI18n();
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
@@ -161,24 +162,24 @@ export function PdfViewer({
   }
 
   return (
-    <section className="pdf-viewer" aria-label={ru.pdf.source}>
+    <section className="pdf-viewer" aria-label={t.pdf.source}>
       <div className="pdf-toolbar">
         <div className="pdf-controls">
           <button
             className="button"
-            aria-label={ru.pdf.previous}
+            aria-label={t.pdf.previous}
             disabled={!document || page <= 1}
             onClick={() => setPage(page - 1)}
           >
             <ChevronLeft size={16} />
           </button>
           <span className="tabular-nums">
-            {ru.pdf.page} {page.toLocaleString("ru-RU")} {ru.pdf.of}{" "}
-            {document?.numPages.toLocaleString("ru-RU") ?? "—"}
+            {t.pdf.page} {page.toLocaleString(formatLocale)} {t.pdf.of}{" "}
+            {document?.numPages.toLocaleString(formatLocale) ?? "—"}
           </span>
           <button
             className="button"
-            aria-label={ru.pdf.next}
+            aria-label={t.pdf.next}
             disabled={!document || page >= document.numPages}
             onClick={() => setPage(page + 1)}
           >
@@ -188,18 +189,18 @@ export function PdfViewer({
         <div className="pdf-controls">
           <button
             className="button"
-            aria-label={ru.pdf.zoomOut}
+            aria-label={t.pdf.zoomOut}
             disabled={zoom <= 0.5}
             onClick={() => setZoom((value) => Math.max(0.5, value - 0.25))}
           >
             <Minus size={16} />
           </button>
           <span className="tabular-nums">
-            {Math.round(zoom * 100).toLocaleString("ru-RU")}%
+            {Math.round(zoom * 100).toLocaleString(formatLocale)}%
           </span>
           <button
             className="button"
-            aria-label={ru.pdf.zoomIn}
+            aria-label={t.pdf.zoomIn}
             disabled={zoom >= 2}
             onClick={() => setZoom((value) => Math.min(2, value + 0.25))}
           >
@@ -210,24 +211,24 @@ export function PdfViewer({
       <div ref={stageRef} className="pdf-stage" aria-busy={loading}>
         {loading && !error && (
           <p className="pdf-message" role="status">
-            {ru.pdf.loading}
+            {t.pdf.loading}
           </p>
         )}
         {error && (
           <div className="pdf-error" role="alert">
-            <p>{ru.pdf.error}</p>
+            <p>{t.pdf.error}</p>
             <button
               className="button"
               onClick={() => setAttempt((value) => value + 1)}
             >
               <RotateCw size={16} />
-              {ru.pdf.retry}
+              {t.pdf.retry}
             </button>
           </div>
         )}
         {invalidEvidence && (
           <p className="pdf-error" role="alert">
-            {ru.pdf.invalidEvidence}
+            {t.pdf.invalidEvidence}
           </p>
         )}
         <div
@@ -241,7 +242,7 @@ export function PdfViewer({
           <canvas
             ref={canvasRef}
             style={{ display: "block" }}
-            aria-label={`${ru.pdf.page} ${page}`}
+            aria-label={`${t.pdf.page} ${page}`}
           />
           {!loading && highlight && (
             <div
@@ -249,7 +250,7 @@ export function PdfViewer({
               className="pdf-highlight"
               role="img"
               tabIndex={-1}
-              aria-label={ru.pdf.source}
+              aria-label={t.pdf.source}
               style={{
                 position: "absolute",
                 pointerEvents: "none",

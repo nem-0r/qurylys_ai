@@ -1,4 +1,5 @@
 "use client";
+import { useI18n } from "./i18n-provider";
 import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { UploadCloud } from "lucide-react";
@@ -6,8 +7,8 @@ import { ApiProblem } from "./api-problem";
 import { JobProgress } from "./job-progress";
 import { api, USE_MOCKS } from "@/lib/api/client";
 import type { DocumentRecord } from "@/lib/api/types";
-import { ru } from "@/lib/i18n";
 export function UploadDropzone({ projectId }: { projectId: string }) {
+  const { t } = useI18n();
   const [kind, setKind] = useState<DocumentRecord["doc_type"]>("contract");
   const [error, setError] = useState("");
   const [drag, setDrag] = useState(false);
@@ -29,11 +30,11 @@ export function UploadDropzone({ projectId }: { projectId: string }) {
       file.size === 0 ||
       !file.name.toLowerCase().endsWith(".pdf")
     ) {
-      setError(ru.projects.uploadError);
+      setError(t.projects.uploadError);
       return;
     }
     if ((await file.slice(0, 5).text()) !== "%PDF-") {
-      setError(ru.projects.uploadError);
+      setError(t.projects.uploadError);
       return;
     }
     mutation.mutate(file);
@@ -41,17 +42,17 @@ export function UploadDropzone({ projectId }: { projectId: string }) {
   return (
     <section className="upload-panel">
       <div className="upload-heading">
-        <h2>{ru.projects.upload}</h2>
+        <h2>{t.projects.upload}</h2>
         <label className="inline-label">
-          {ru.projects.kind}
+          {t.projects.kind}
           <select
             value={kind}
             onChange={(e) =>
               setKind(e.target.value as DocumentRecord["doc_type"])
             }
           >
-            <option value="contract">{ru.projects.contract}</option>
-            <option value="boq">{ru.projects.boq}</option>
+            <option value="contract">{t.projects.contract}</option>
+            <option value="boq">{t.projects.boq}</option>
           </select>
         </label>
       </div>
@@ -74,9 +75,9 @@ export function UploadDropzone({ projectId }: { projectId: string }) {
           <UploadCloud size={25} strokeWidth={1.4} />
         </span>
         <strong>
-          {mutation.isPending ? ru.common.loading : ru.projects.drop}
+          {mutation.isPending ? t.common.loading : t.projects.drop}
         </strong>
-        <span>{ru.projects.dropHint}</span>
+        <span>{t.projects.dropHint}</span>
       </button>
       <input
         ref={input}
@@ -84,7 +85,7 @@ export function UploadDropzone({ projectId }: { projectId: string }) {
         tabIndex={-1}
         type="file"
         accept="application/pdf,.pdf"
-        aria-label={ru.projects.upload}
+        aria-label={t.projects.upload}
         onChange={(e) => {
           void upload(e.target.files?.[0]);
           e.target.value = "";
@@ -99,10 +100,10 @@ export function UploadDropzone({ projectId }: { projectId: string }) {
       {mutation.data && <JobProgress initial={mutation.data.job} />}
       {mutation.isSuccess && !error && (
         <p className="success" role="status">
-          {ru.projects.uploaded}
+          {t.projects.uploaded}
         </p>
       )}
-      {USE_MOCKS && <p className="muted small">{ru.projects.processingNote}</p>}
+      {USE_MOCKS && <p className="muted small">{t.projects.processingNote}</p>}
     </section>
   );
 }

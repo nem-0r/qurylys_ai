@@ -1,8 +1,32 @@
-/** All interface copy lives here. Add kk with the same Dictionary shape. */
+import { ruUi } from "./ui-copy";
+/** Interface copy only. Document contents and API identifiers are never translated. */
 export const ru = {
+  ui: ruUi,
+  researchFacts: {
+    Path: "Протокол", Model: "Модель", "Prompt version": "Версия промпта", Repetitions: "Повторения",
+    "Order seed": "Seed порядка", "Model seed": "Seed модели", "Bootstrap seed": "Seed bootstrap",
+    "Freeze SHA-256": "SHA-256 фиксации", "Frozen at": "Время фиксации", "Derived from": "Родительская конфигурация",
+    "Budget cap USD": "Лимит бюджета, USD", "Config ID": "Конфигурация (Config ID)", "Dataset ID": "Датасет (Dataset ID)",
+    Condition: "Условие", Sample: "Документ выборки", Repetition: "Повторение", Status: "Статус",
+    "Parse / schema status": "Статус разбора / схемы", Outcome: "Исход", "Failure kind": "Тип ошибки",
+    "Finish reason": "Причина завершения", Attempts: "Попытки", Error: "Ошибка", "Rendered prompt SHA-256": "SHA-256 отправленного промпта",
+    "Latency ms": "Время ответа, мс", "Input tokens": "Входные токены", "Output tokens": "Выходные токены", "Cost USD": "Стоимость, USD",
+    "Run ID": "ID прогона", "Analysis IDs": "ID анализа", "Scoring version": "Версия оценки", "Analysis plan SHA-256": "SHA-256 плана анализа", "Code commit": "Коммит кода",
+  },
+  experimentStates: { draft: "Черновик", frozen: "Зафиксирован", superseded: "Заменён" },
+  runStates: { planned: "Запланирован", in_progress: "Выполняется", paused: "Приостановлен", incomplete: "Не завершён", completed: "Завершён", failed: "Ошибка", cancelled: "Отменён" },
+  chatWarnings: {
+    ungrounded_numbers: "Непроверенные числа — не подтверждены источниками",
+    unknown_citation_ref: "Неизвестные ссылки на источники",
+    document_contains_instruction_like_text: "В документе найден текст, похожий на инструкции модели. Проверьте источник",
+    answer_without_citations: "Ответ не содержит ссылок на источники",
+    empty_answer: "Модель вернула пустой ответ", timeout: "Превышено время ответа",
+    tool_arguments_invalid: "Некорректные аргументы инструментов", max_iterations_reached: "Достигнут лимит шагов",
+    synthetic_data: "Синтетические данные: модель и инструменты не вызывались",
+  },
   brand: "Qurylys AI",
   product: "Рабочее пространство",
-  demo: "Demo data",
+  demo: "Демо-данные",
   demoNote:
     "Синтетические документы. Изменения сохраняются только до перезагрузки.",
   nav: {
@@ -394,10 +418,10 @@ export const ru = {
     theme: "Оформление",
     themeHint: "Светлая и тёмная темы доступны в верхней панели.",
     locale: "Язык интерфейса",
-    localeHint: "Русский · словарь подготовлен для добавления қазақша.",
+    localeHint: "Язык интерфейса сохраняется в этом браузере. Тексты документов и данные API остаются на исходном языке.",
     security: "Локальное использование",
     securityHint:
-      "В MVP нет аутентификации. Не публикуйте приложение в открытом доступе.",
+      "Локальный MVP. При настройке токена API доступ защищён общим токеном; учётных записей и ролей нет. Не публикуйте приложение в открытом доступе.",
     hosted: "Внешние модели",
     hostedHint:
       "Вызовы hosted LLM отключены. Их подключение требует явного согласия и лимита расходов.",

@@ -304,6 +304,13 @@ pre {
   gap: 16px;
   min-width: 0;
 }
+.topbar-right {
+  flex-shrink: 0;
+}
+.topbar-right .locale-select select {
+  width: 110px;
+  font-size: 12px;
+}
 .topbar-label {
   font-size: 11px;
   color: var(--muted);
@@ -1573,6 +1580,10 @@ dd {
   }
   .topbar {
     padding: 0 12px;
+    height: auto;
+    min-height: 72px;
+    flex-wrap: wrap;
+    padding-block: 10px;
   }
   .topbar-left,
   .topbar-right {
@@ -1584,7 +1595,12 @@ dd {
     display: none;
   }
   .project-select select {
-    max-width: 160px;
+    max-width: min(160px, 24vw);
+    font-size: 11px;
+  }
+  .topbar-right .locale-select select {
+    width: 88px;
+    padding: 8px 4px;
     font-size: 11px;
   }
   .topbar-right .badge {

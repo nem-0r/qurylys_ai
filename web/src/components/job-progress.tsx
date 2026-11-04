@@ -1,4 +1,5 @@
 "use client";
+import { useI18n } from "./i18n-provider";
 import Link from "next/link";
 import { useEffect } from "react";
 import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -6,7 +7,6 @@ import { useJob } from "@/lib/api/polling";
 import type { Job } from "@/lib/api/types";
 import { ApiError } from "@/lib/api/client";
 import { canCancelJob, cancelDocumentJob, isActiveJob, refreshJobDocument } from "@/lib/jobs";
-import { ru } from "@/lib/i18n";
 import { JobBadge } from "./ui/badge";
 import { ApiProblem } from "./api-problem";
 import { Button } from "./ui/button";
@@ -20,26 +20,27 @@ export function JobStatusPanel({ job, cancelling, onCancel, error = null, pollEr
   retry?: () => unknown;
   showAnalyzerLink?: boolean;
 }) {
+  const { t } = useI18n();
   const waiting = isActiveJob(job.status) && job.cancel_requested;
   return (
     <div className="job-progress">
       <div className="job-progress-actions">
         <span aria-live="polite"><JobBadge status={job.status} /></span>
         {canCancelJob(job) && <Button type="button" variant="outline" size="sm" disabled={cancelling} onClick={onCancel}>
-          {cancelling ? ru.jobs.cancelling : ru.jobs.cancel}
+          {cancelling ? t.jobs.cancelling : t.jobs.cancel}
         </Button>}
         {["COMPLETED", "PARTIALLY_COMPLETED"].includes(job.status) && job.document_id && showAnalyzerLink && (
           <Link className="text-link" href={`/analyzer?document=${encodeURIComponent(job.document_id)}`}>
-            {ru.jobs.openAnalyzer}
+            {t.jobs.openAnalyzer}
           </Link>
         )}
       </div>
-      <p className="small muted" role="status">{waiting ? ru.jobs.cancelRequested : cancelling && canCancelJob(job) ? ru.jobs.cancelling : ""}</p>
+      <p className="small muted" role="status">{waiting ? t.jobs.cancelRequested : cancelling && canCancelJob(job) ? t.jobs.cancelling : ""}</p>
       {job.error && <p className="error">{job.error.category}: {job.error.message}</p>}
       <ApiProblem error={error} />
-      {error && <p className="small">{error instanceof ApiError && error.status === 409 ? ru.jobs.cancelConflict : ru.jobs.cancelUncertain}</p>}
+      {error && <p className="small">{error instanceof ApiError && error.status === 409 ? t.jobs.cancelConflict : t.jobs.cancelUncertain}</p>}
       <ApiProblem error={pollError} />
-      {pollError && retry && <Button type="button" variant="outline" size="sm" onClick={() => retry()}>{ru.common.retry}</Button>}
+      {pollError && retry && <Button type="button" variant="outline" size="sm" onClick={() => retry()}>{t.common.retry}</Button>}
     </div>
   );
 }

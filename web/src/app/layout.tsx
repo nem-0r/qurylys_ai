@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import { Providers } from "@/components/providers";
 import { Shell } from "@/components/shell";
+import { localeScript } from "@/lib/locale-store";
 import "./globals.css";
 const notoSans = localFont({
   src: "../../public/fonts/noto-sans.woff2",
@@ -23,6 +24,7 @@ export default function RootLayout({
     <html lang="ru" suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+        <script dangerouslySetInnerHTML={{ __html: localeScript }} />
       </head>
       <body className={notoSans.variable}>
         <Providers>

@@ -1,4 +1,5 @@
 "use client";
+import { useI18n } from "./i18n-provider";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -15,7 +16,6 @@ import {
   citationLocation,
   type CitationLocation,
 } from "@/lib/chat";
-import { ru } from "@/lib/i18n";
 import { PdfViewer } from "./pdf-viewer";
 import { useDocumentSource } from "./use-document-source";
 import { useWorkspace } from "./providers";
@@ -32,6 +32,7 @@ export function AnalyzerDocument({
   fieldId: string | null;
   source: CitationLocation;
 }) {
+  const { t, formatLocale } = useI18n();
   const client = useQueryClient();
   const reprocess = useMutation({
     mutationFn: () => api.reprocess(id),
@@ -91,12 +92,12 @@ export function AnalyzerDocument({
           {original.source?.url ? (
             <Button asChild variant="ghost" size="sm">
               <a href={original.source.url} target="_blank" rel="noreferrer">
-                {ru.common.original}
+                {t.common.original}
                 <ExternalLink size={14} />
               </a>
             </Button>
           ) : (
-            <Button variant="ghost" size="sm" disabled>{ru.common.original}</Button>
+            <Button variant="ghost" size="sm" disabled>{t.common.original}</Button>
           )}
           <Button
             variant="outline"
@@ -110,7 +111,7 @@ export function AnalyzerDocument({
             }
             onClick={() => reprocess.mutate()}
           >
-            {ru.analyzer.reprocess}
+            {t.analyzer.reprocess}
           </Button>
         </div>
       </div>
@@ -131,18 +132,18 @@ export function AnalyzerDocument({
             pages={pages.data}
           />
         ) : <Loading />}
-        <section className="fields-panel" aria-label={showBoq ? ru.boq.title : ru.analyzer.fields}>
+        <section className="fields-panel" aria-label={showBoq ? t.boq.title : t.analyzer.fields}>
           {showBoq && <>
-            <div className="fields-title"><h2>{ru.boq.title}</h2><span className="count">{boq.data?.lines.length.toLocaleString("ru-RU") ?? "—"}</span></div>
+            <div className="fields-title"><h2>{t.boq.title}</h2><span className="count">{boq.data?.lines.length.toLocaleString(formatLocale) ?? "—"}</span></div>
             {boq.isPending ? <Loading /> : boq.isError ? <ErrorState retry={boq.refetch} error={boq.error} /> :
               <BoqLines data={boq.data} pages={pages.data} activeId={currentSelection?.id} onSource={(lineId, location) => setSelected({ id: lineId, evidence: location.evidence, page: location.page, snapshot })} />}
           </>}
           {!showBoq && boq.isError && <ErrorState retry={boq.refetch} error={boq.error} />}
           {(!showBoq || fields.isError || !!fields.data?.length) && <>
           <div className="fields-title">
-            <h2>{ru.analyzer.fields}</h2>
+            <h2>{t.analyzer.fields}</h2>
             <span className="count">
-              {fields.data?.length.toLocaleString("ru-RU") ?? "—"}
+              {fields.data?.length.toLocaleString(formatLocale) ?? "—"}
             </span>
           </div>
           {fields.isPending ? (
@@ -150,7 +151,7 @@ export function AnalyzerDocument({
           ) : fields.isError ? (
             <ErrorState retry={fields.refetch} error={fields.error} />
           ) : !fields.data.length ? (
-            <Empty title={ru.analyzer.noFields} />
+            <Empty title={t.analyzer.noFields} />
           ) : (
             fields.data.map((field) => (
               <FieldCard
@@ -177,6 +178,7 @@ export function AnalyzerDocument({
   );
 }
 export function AnalyzerPage() {
+  const { t } = useI18n();
   const params = useSearchParams();
   const router = useRouter();
   const workspace = useWorkspace();
@@ -217,12 +219,12 @@ export function AnalyzerPage() {
   return (
     <>
       <PageHeading
-        title={ru.analyzer.title}
-        description={ru.analyzer.subtitle}
+        title={t.analyzer.title}
+        description={t.analyzer.subtitle}
         action={
           options.length ? (
             <label className="inline-label">
-              {ru.analyzer.select}
+              {t.analyzer.select}
               <select
                 value={selected ?? ""}
                 onChange={(e) => {
@@ -252,7 +254,7 @@ export function AnalyzerPage() {
       ) : requested && requestedDocument.isPending ? (
         <Loading />
       ) : !projectId ? (
-        <Empty title={ru.common.noProject} />
+        <Empty title={t.common.noProject} />
       ) : selected ? (
         <>
           {documents.isError && <ErrorState retry={documents.refetch} error={documents.error} />}
@@ -268,10 +270,10 @@ export function AnalyzerPage() {
       ) : documents.isPending ? (
         <Loading />
       ) : (
-        <Empty title={ru.analyzer.noDocuments}>
+        <Empty title={t.analyzer.noDocuments}>
           <Button asChild variant="outline">
             <Link href={`/projects/${projectId}`}>
-              {ru.projects.upload}
+              {t.projects.upload}
             </Link>
           </Button>
         </Empty>

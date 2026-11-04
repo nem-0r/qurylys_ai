@@ -1,3 +1,5 @@
+"use client";
+import { useI18n } from "../i18n-provider";
 import type { BadgeTone } from "@/lib/status";
 import { JOB_BADGES } from "@/lib/status";
 import type { JobStatus } from "@/lib/api/types";
@@ -16,6 +18,7 @@ export function Badge({
   );
 }
 export function JobBadge({ status }: { status: JobStatus }) {
+  const { t } = useI18n();
   const badge = JOB_BADGES[status];
-  return <Badge tone={badge.tone}>{badge.label}</Badge>;
+  return <Badge tone={badge.tone}>{t.jobs[status]}</Badge>;
 }

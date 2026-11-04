@@ -6,6 +6,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { expect, it, vi } from "vitest";
 import { api, API_URL, USE_MOCKS } from "../src/lib/api/client";
 import type { Project } from "../src/lib/api/types";
+import { LocalePreview } from "../src/components/i18n-provider";
+import { dictionaries } from "../src/lib/locale-store";
 
 const state = vi.hoisted(() => ({ requested: "", projectId: "", projects: [] as Project[] }));
 vi.mock("next/navigation", () => ({
@@ -55,11 +57,17 @@ it("resolves real synthetic documents to their own project despite a different a
       client.setQueryData(["fields", ...suffix], fields);
       client.setQueryData(["pages", ...suffix], pages);
       client.setQueryData(["boq-lines", ...suffix], boq);
-      const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(AnalyzerPage)));
-      expect(html).toContain(`<option value="${document.id}" selected="">${document.filename_original}</option>`);
-      expect(html).toContain(`<span>${document.filename_original}</span>`);
-      expect(html).not.toContain("В проекте нет документов");
-      cases.push({ document_id: document.id, project_id: document.project_id, active_project_id: other!.id, fields: fields.length, boq_lines: boq.lines.length, job_status: latest?.status });
+      const snapshot = JSON.stringify({ document, fields, pages, boq });
+      for (const locale of ["ru", "kk"] as const) {
+        const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(QueryClientProvider, { client }, createElement(AnalyzerPage))));
+        expect(html).toContain(`<option value="${document.id}" selected="">${document.filename_original}</option>`);
+        expect(html).toContain(`<span>${document.filename_original}</span>`);
+        expect(html).toContain(dictionaries[locale].analyzer.title);
+        expect(html).toContain(dictionaries[locale].analyzer.reprocess);
+        expect(html).not.toContain(dictionaries[locale].analyzer.noDocuments);
+        expect(JSON.stringify({ document, fields, pages, boq })).toBe(snapshot);
+        cases.push({ locale, document_id: document.id, project_id: document.project_id, active_project_id: other!.id, fields: fields.length, boq_lines: boq.lines.length, job_status: latest?.status });
+      }
     } finally { client.clear(); }
   }
   await mkdir(new URL("../.smoke/", import.meta.url), { recursive: true });

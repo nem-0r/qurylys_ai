@@ -1,16 +1,18 @@
+"use client";
+import { useI18n } from "./i18n-provider";
 import Link from "next/link";
 import { ApiError } from "@/lib/api/client";
-import { ru } from "@/lib/i18n";
 export function ApiProblem({ error }: { error: Error | null }) {
+  const { t } = useI18n();
   if (!error) return null;
   const problem = error instanceof ApiError ? error.problem : undefined;
   const hint =
     problem?.status === 401
-      ? ru.common.unauthorized
+      ? t.common.unauthorized
       : problem?.status === 413
-      ? "Файл слишком большой."
+      ? t.ui.fileTooLarge
       : problem && [415, 422].includes(problem.status)
-        ? "Проверьте PDF и данные запроса."
+        ? t.ui.checkRequest
         : "";
   return (
     <div className="error" role="alert">
@@ -24,9 +26,7 @@ export function ApiProblem({ error }: { error: Error | null }) {
       {problem?.status === 409 && problem.existing_id && (
         <Link
           href={`/analyzer?document=${encodeURIComponent(problem.existing_id)}`}
-        >
-          Открыть существующий документ
-        </Link>
+        >{t.ui.existingDocument}</Link>
       )}
     </div>
   );

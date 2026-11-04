@@ -1,4 +1,5 @@
 "use client";
+import { useI18n } from "./i18n-provider";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState, useSyncExternalStore } from "react";
@@ -18,25 +19,26 @@ import {
   ShieldCheck,
   Sun,
 } from "lucide-react";
-import { ru } from "@/lib/i18n";
 import { USE_MOCKS } from "@/lib/api/client";
 import { useWorkspace } from "./providers";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
+import { LocaleSelect } from "./locale-select";
 const nav = [
-  { href: "/", label: ru.nav.dashboard, icon: LayoutDashboard },
-  { href: "/projects", label: ru.nav.projects, icon: FolderKanban },
-  { href: "/analyzer", label: ru.nav.analyzer, icon: FileScan },
-  { href: "/validation", label: ru.nav.validation, icon: ShieldCheck },
-  { href: "/assistant", label: ru.nav.assistant, icon: Bot },
-  { href: "/research", label: ru.nav.research, icon: FlaskConical },
-];
+  { href: "/", label: "dashboard", icon: LayoutDashboard },
+  { href: "/projects", label: "projects", icon: FolderKanban },
+  { href: "/analyzer", label: "analyzer", icon: FileScan },
+  { href: "/validation", label: "validation", icon: ShieldCheck },
+  { href: "/assistant", label: "assistant", icon: Bot },
+  { href: "/research", label: "research", icon: FlaskConical },
+] as const;
 const subscribe = (fn: () => void) => {
   window.addEventListener("qurylys-theme", fn);
   return () => window.removeEventListener("qurylys-theme", fn);
 };
 const snapshot = () => document.documentElement.dataset.theme === "dark";
 export function Shell({ children }: { children: React.ReactNode }) {
+  const { t } = useI18n();
   const pathname = usePathname();
   const router = useRouter();
   const workspace = useWorkspace();
@@ -53,12 +55,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main">
-        {ru.common.skip}
+        {t.common.skip}
       </a>
       {menu && (
         <button
           className="nav-scrim"
-          aria-label={ru.common.close}
+          aria-label={t.common.close}
           onClick={() => setMenu(false)}
         />
       )}
@@ -67,11 +69,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
         className={`sidebar ${menu ? "sidebar-open" : ""}`}
       >
         <Link href="/" className="wordmark">
-          {ru.brand}
+          {t.brand}
           <span className="brand-point" />
         </Link>
-        <div className="sidebar-caption">{ru.product}</div>
-        <nav aria-label={ru.product}>
+        <div className="sidebar-caption">{t.product}</div>
+        <nav aria-label={t.product}>
           {nav.map(({ href, label, icon: Icon }) => (
             <Link
               key={href}
@@ -84,13 +86,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
               onClick={() => setMenu(false)}
             >
               <Icon size={18} strokeWidth={1.6} />
-              {label}
+              {t.nav[label]}
             </Link>
           ))}
           <span className="nav-disabled" aria-disabled="true">
             <Blocks size={18} />
-            {ru.nav.model}
-            <span className="later">{ru.nav.later}</span>
+            {t.nav.model}
+            <span className="later">{t.nav.later}</span>
           </span>
         </nav>
         <div className="sidebar-bottom">
@@ -99,13 +101,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
             aria-current={pathname === "/settings" ? "page" : undefined}
           >
             <Settings2 size={18} />
-            {ru.nav.settings}
+            {t.nav.settings}
           </Link>
           <div className="local-card">
             <span className="local-dot" />
             <div>
-              {ru.common.local}
-              <small>{ru.dashboard.note}</small>
+              {t.common.local}
+              <small>{t.dashboard.note}</small>
             </div>
           </div>
         </div>
@@ -117,17 +119,17 @@ export function Shell({ children }: { children: React.ReactNode }) {
               variant="ghost"
               size="icon"
               className="mobile-menu"
-              aria-label={ru.common.menu}
+              aria-label={t.common.menu}
               aria-controls="workspace-navigation"
               aria-expanded={menu}
               onClick={() => setMenu(!menu)}
             >
               {menu ? <PanelLeftClose size={19} /> : <Menu size={19} />}
             </Button>
-            <span className="topbar-label">{ru.common.project}</span>
+            <span className="topbar-label">{t.common.project}</span>
             <div className="project-select">
               <select
-                aria-label={ru.common.selectProject}
+                aria-label={t.common.selectProject}
                 value={workspace.projectId}
                 onChange={(e) => {
                   const id = e.target.value;
@@ -140,8 +142,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
               >
                 <option value="" disabled>
                   {workspace.isPending
-                    ? ru.common.loading
-                    : ru.common.selectProject}
+                    ? t.common.loading
+                    : t.common.selectProject}
                 </option>
                 {workspace.projects.map((project) => (
                   <option key={project.id} value={project.id}>
@@ -153,17 +155,18 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
           <div className="topbar-right">
-            {USE_MOCKS && <Badge tone="warning">{ru.demo}</Badge>}
+            <LocaleSelect compact />
+            {USE_MOCKS && <Badge tone="warning">{t.demo}</Badge>}
             <span className="topbar-divider" />
             <Button
               variant="ghost"
               size="icon"
-              aria-label={ru.common.theme}
+              aria-label={t.common.theme}
               onClick={toggle}
             >
               {dark ? <Sun size={18} /> : <Moon size={18} />}
             </Button>
-            <span className="avatar" aria-label={ru.common.local}>
+            <span className="avatar" aria-label={t.common.local}>
               QA
             </span>
           </div>
@@ -173,10 +176,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </main>
         <footer className="app-footer">
           <span>
-            {ru.brand} <span className="muted">/ {ru.common.local}</span>
+            {t.brand} <span className="muted">/ {t.common.local}</span>
           </span>
           <Link href="/settings">
-            {ru.nav.settings}
+            {t.nav.settings}
             <ArrowUpRight size={12} />
           </Link>
         </footer>

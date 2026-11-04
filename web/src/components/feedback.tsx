@@ -1,12 +1,14 @@
+"use client";
+import { useI18n } from "./i18n-provider";
 import { AlertCircle, FolderOpen, RotateCw } from "lucide-react";
-import { ru } from "@/lib/i18n";
 import { ApiProblem } from "./api-problem";
 import { Button } from "./ui/button";
 export function Loading() {
+  const { t } = useI18n();
   return (
     <div className="feedback" role="status">
       <span className="spinner" />
-      {ru.common.loading}
+      {t.common.loading}
     </div>
   );
 }
@@ -17,13 +19,14 @@ export function ErrorState({
   retry: () => unknown;
   error?: Error | null;
 }) {
+  const { t } = useI18n();
   return (
     <div className="feedback error" role="alert">
       <AlertCircle size={24} />
-      {error ? <ApiProblem error={error} /> : <p>{ru.common.error}</p>}
+      {error ? <ApiProblem error={error} /> : <p>{t.common.error}</p>}
       <Button variant="outline" onClick={() => retry()}>
         <RotateCw size={16} />
-        {ru.common.retry}
+        {t.common.retry}
       </Button>
     </div>
   );

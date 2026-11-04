@@ -1,6 +1,6 @@
 import type { Finding, FindingStatus, FindingUserStatus } from "./api/types";
 import { citationHref } from "./chat";
-import { ru } from "./i18n";
+import { ru as defaultRu, type Dictionary } from "./i18n";
 
 export const findingTransitions: Record<FindingStatus, readonly FindingUserStatus[]> = {
   open: ["confirmed", "dismissed"],
@@ -10,7 +10,7 @@ export const findingTransitions: Record<FindingStatus, readonly FindingUserStatu
 };
 
 /** A comparison can cite several documents; never substitute the primary document ID. */
-export function findingSources(finding: Pick<Finding, "evidence" | "document_id" | "affected_field_ids">): { href: string; label: string }[] {
+export function findingSources(finding: Pick<Finding, "evidence" | "document_id" | "affected_field_ids">, ru: Dictionary = defaultRu): { href: string; label: string }[] {
   const sources = new Map<string, string>();
   for (const evidence of finding.evidence) {
     const href = citationHref({ kind: "document", ref: "", ...evidence });

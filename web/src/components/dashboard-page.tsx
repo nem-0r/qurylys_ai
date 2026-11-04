@@ -1,34 +1,35 @@
 "use client";
+import { useI18n } from "./i18n-provider";
 import Link from "next/link";
 import { ArrowRight, FileUp, ScanLine, ShieldCheck } from "lucide-react";
-import { ru } from "@/lib/i18n";
 import { useWorkspace } from "./providers";
 import { DocumentsList } from "./documents-list";
 import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
 import { Button } from "./ui/button";
 const icons = [FileUp, ScanLine, ShieldCheck];
 export function DashboardPage() {
+  const { t } = useI18n();
   const workspace = useWorkspace();
   return (
     <>
       <PageHeading
-        eyebrow={ru.brand}
-        title={ru.dashboard.title}
-        description={ru.dashboard.subtitle}
+        eyebrow={t.brand}
+        title={t.dashboard.title}
+        description={t.dashboard.subtitle}
         action={
           <Button asChild>
             <Link href="/projects">
-              {ru.dashboard.start}
+              {t.dashboard.start}
               <ArrowRight size={16} />
             </Link>
           </Button>
         }
       />
       <section className="intro-panel">
-        <div className="eyebrow">{ru.dashboard.flow}</div>
-        <h2>{ru.dashboard.intro}</h2>
+        <div className="eyebrow">{t.dashboard.flow}</div>
+        <h2>{t.dashboard.intro}</h2>
         <div className="workflow">
-          {ru.dashboard.steps.map((step, index) => {
+          {t.dashboard.steps.map((step, index) => {
             const Icon = icons[index];
             return (
               <Link
@@ -45,10 +46,10 @@ export function DashboardPage() {
         </div>
       </section>
       <div className="section-heading">
-        <h2>{ru.dashboard.recent}</h2>
+        <h2>{t.dashboard.recent}</h2>
         {workspace.projectId && (
           <Link className="text-link" href={`/projects/${workspace.projectId}`}>
-            {ru.projects.workspace}
+            {t.projects.workspace}
             <ArrowRight size={15} />
           </Link>
         )}
@@ -60,11 +61,11 @@ export function DashboardPage() {
       ) : workspace.projectId ? (
         <DocumentsList projectId={workspace.projectId} />
       ) : (
-        <Empty title={ru.common.noProject} />
+        <Empty title={t.common.noProject} />
       )}
       <div className="notice">
         <ShieldCheck size={18} />
-        {ru.dashboard.note}
+        {t.dashboard.note}
       </div>
     </>
   );

@@ -15,7 +15,11 @@ await Promise.all(
   pages.map(async (path) => {
     const response = await fetch(`${base}${path}`);
     assert.equal(response.status, 200, path);
-    assert.match(await response.text(), /Qurylys AI/, path);
+    const html = await response.text();
+    assert.match(html, /Qurylys AI/, path);
+    assert.match(html, /<html[^>]*lang="ru"/, `${path}: deterministic server language`);
+    assert.ok(html.includes("qurylys-locale"), `${path}: locale restoration script`);
+    assert.ok(html.includes('<option value="kk" lang="kk">Қазақша</option>'), `${path}: Kazakh selector option`);
     console.log(`PASS 200 ${path}`);
   }),
 );

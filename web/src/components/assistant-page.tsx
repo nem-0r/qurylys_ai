@@ -1,9 +1,9 @@
 "use client";
+import { useI18n } from "./i18n-provider";
 import { useEffect, useRef, useState } from "react";
 import { Bot, Send } from "lucide-react";
 import { useChatMutation } from "@/lib/api/chat";
 import type { ChatAnswer, ChatRequest } from "@/lib/api/chat-types";
-import { ru } from "@/lib/i18n";
 import { useWorkspace } from "./providers";
 import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
 import { AnswerPanel, ChatFailure } from "./chat-answer";
@@ -15,6 +15,7 @@ type Turn = { id: string; input: ChatRequest } & (
   | { status: "failed"; error: Error }
 );
 function PendingTurn() {
+  const { t } = useI18n();
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
     const startedAt = Date.now();
@@ -26,14 +27,15 @@ function PendingTurn() {
   }, []);
   return (
     <p role="status" className="chat-pending">
-      {ru.assistant.thinking}{" "}
+      {t.assistant.thinking}{" "}
       <span className="tabular-nums">
-        {elapsed} {ru.assistant.seconds}
+        {elapsed} {t.assistant.seconds}
       </span>
     </p>
   );
 }
 export function Conversation({ projectId }: { projectId: string }) {
+  const { t } = useI18n();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");
   const [conversationId] = useState(() => crypto.randomUUID());
@@ -81,11 +83,11 @@ export function Conversation({ projectId }: { projectId: string }) {
   }
   return (
     <div className="chat-layout assistant-conversation">
-      <section className="chat-panel" aria-label={ru.assistant.title}>
+      <section className="chat-panel" aria-label={t.assistant.title}>
         <div
           className="chat-messages"
           role="log"
-          aria-label={ru.assistant.title}
+          aria-label={t.assistant.title}
           aria-live="polite"
         >
           {!turns.length ? (
@@ -93,14 +95,14 @@ export function Conversation({ projectId }: { projectId: string }) {
               <span className="assistant-mark">
                 <Bot size={28} strokeWidth={1.3} />
               </span>
-              <h2>{ru.assistant.empty}</h2>
-              <p className="muted">{ru.assistant.hint}</p>
+              <h2>{t.assistant.empty}</h2>
+              <p className="muted">{t.assistant.hint}</p>
             </div>
           ) : (
             turns.map((turn) => (
               <div className="chat-turn" key={turn.id}>
                 <article className="chat-message chat-user">
-                  <div className="message-label">{ru.assistant.you}</div>
+                  <div className="message-label">{t.assistant.you}</div>
                   <p>{turn.input.message}</p>
                 </article>
                 <article className="chat-message chat-assistant">
@@ -124,7 +126,7 @@ export function Conversation({ projectId }: { projectId: string }) {
         <form className="chat-composer" onSubmit={submit}>
           <div className="chat-composer-input">
             <label className="sr-only" htmlFor="message">
-              {ru.assistant.placeholder}
+              {t.assistant.placeholder}
             </label>
             <textarea
               id="message"
@@ -141,20 +143,20 @@ export function Conversation({ projectId }: { projectId: string }) {
                 }
               }}
               aria-describedby="composer-hint"
-              placeholder={ru.assistant.placeholder}
+              placeholder={t.assistant.placeholder}
               required
               maxLength={4000}
             />
             <p className="muted" id="composer-hint">
-              {ru.assistant.composerHint}
+              {t.assistant.composerHint}
             </p>
-            <p className="muted">{ru.assistant.turnHint}</p>
+            <p className="muted">{t.assistant.turnHint}</p>
           </div>
           <Button
             type="submit"
             size="icon"
             disabled={!draft.trim() || mutation.isPending}
-            aria-label={ru.assistant.send}
+            aria-label={t.assistant.send}
           >
             <Send size={17} />
           </Button>
@@ -164,19 +166,20 @@ export function Conversation({ projectId }: { projectId: string }) {
   );
 }
 export function AssistantPage() {
+  const { t } = useI18n();
   const workspace = useWorkspace();
   return (
     <>
       <PageHeading
-        title={ru.assistant.title}
-        description={ru.assistant.subtitle}
+        title={t.assistant.title}
+        description={t.assistant.subtitle}
       />
       {workspace.isPending ? (
         <Loading />
       ) : workspace.isError ? (
         <ErrorState retry={workspace.refetch} />
       ) : !workspace.projectId ? (
-        <Empty title={ru.common.noProject} />
+        <Empty title={t.common.noProject} />
       ) : (
         <Conversation
           key={workspace.projectId}

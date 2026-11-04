@@ -1,4 +1,5 @@
 "use client";
+import { useI18n } from "./i18n-provider";
 import Link from "next/link";
 import { Popover } from "radix-ui";
 import { X } from "lucide-react";
@@ -14,14 +15,14 @@ import {
   publicAnswer,
   warningText,
 } from "@/lib/chat";
-import { ru } from "@/lib/i18n";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 
 export function CitationChip({ citation }: { citation: Citation }) {
+  const { t } = useI18n();
   if (citation.kind === "document") {
     const href = citationHref(citation);
-    const label = `${citation.ref} · ${citation.title || ru.assistant.source}${citation.page_no ? ` · стр. ${citation.page_no}` : ""}`;
+    const label = `${citation.ref} · ${citation.title || t.assistant.source}${citation.page_no ? ` · ${t.validation.page} ${citation.page_no}` : ""}`;
     return href ? (
       <Link className="citation-chip" href={href}>
         {label}
@@ -29,30 +30,30 @@ export function CitationChip({ citation }: { citation: Citation }) {
     ) : (
       <span
         className="citation-chip muted"
-        title={ru.assistant.missingDocument}
+        title={t.assistant.missingDocument}
       >
-        {label} · {ru.assistant.missingDocument}
+        {label} · {t.assistant.missingDocument}
       </span>
     );
   }
   return (
     <Popover.Root>
       <Popover.Trigger className="citation-chip">
-        {citation.ref} · {ru.assistant.norm} ·{" "}
-        {citation.clause_id || ru.assistant.missingClause}
+        {citation.ref} · {t.assistant.norm} ·{" "}
+        {citation.clause_id || t.assistant.missingClause}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
           className="citation-popover"
           sideOffset={8}
           collisionPadding={16}
-          aria-label={ru.assistant.norm}
+          aria-label={t.assistant.norm}
         >
-          <strong>{citation.clause_id || ru.assistant.missingClause}</strong>
-          <p>{citation.title || ru.assistant.missingTitle}</p>
+          <strong>{citation.clause_id || t.assistant.missingClause}</strong>
+          <p>{citation.title || t.assistant.missingTitle}</p>
           <Popover.Close
             className="button button-ghost"
-            aria-label={ru.assistant.close}
+            aria-label={t.assistant.close}
           >
             <X size={16} />
           </Popover.Close>
@@ -64,13 +65,14 @@ export function CitationChip({ citation }: { citation: Citation }) {
 }
 
 export function ToolTimeline({ trace }: { trace: ToolTraceEntry[] }) {
+  const { t } = useI18n();
   return (
     <details className="chat-trace">
       <summary>
-        {ru.assistant.trace} · {trace.length}
+        {t.assistant.trace} · {trace.length}
       </summary>
       {!trace.length ? (
-        <p className="muted">{ru.assistant.noTrace}</p>
+        <p className="muted">{t.assistant.noTrace}</p>
       ) : (
         <ol className="tool-timeline">
           {trace.map((entry, index) => (
@@ -88,20 +90,20 @@ export function ToolTimeline({ trace }: { trace: ToolTraceEntry[] }) {
                         : "warning"
                   }
                 >
-                  {ru.assistant.statuses[entry.status]} ({entry.status})
+                  {t.assistant.statuses[entry.status]} ({entry.status})
                 </Badge>
                 <span className="muted">
-                  {entry.duration_ms} {ru.assistant.duration}
+                  {entry.duration_ms} {t.assistant.duration}
                 </span>
               </div>
               {entry.tool === "calculate_boq_line" && (
                 <div className="deterministic-label">
-                  <Badge tone="info">{ru.assistant.deterministic}</Badge>
+                  <Badge tone="info">{t.assistant.deterministic}</Badge>
                 </div>
               )}
-              <h3>{ru.assistant.args}</h3>
+              <h3>{t.assistant.args}</h3>
               <pre>{JSON.stringify(entry.args, null, 2)}</pre>
-              <h3>{ru.assistant.result}</h3>
+              <h3>{t.assistant.result}</h3>
               <p className="tool-summary">
                 {publicAnswer(entry.result_summary)}
               </p>
@@ -114,12 +116,13 @@ export function ToolTimeline({ trace }: { trace: ToolTraceEntry[] }) {
 }
 
 export function AnswerPanel({ answer }: { answer: ChatAnswer }) {
+  const { t } = useI18n();
   return (
     <div className="answer-panel">
-      <div className="message-label">{ru.assistant.generated}</div>
+      <div className="message-label">{t.assistant.generated}</div>
       <p className="answer-text">{publicAnswer(answer.answer)}</p>
       {!!answer.citations.length && (
-        <nav className="citation-chips" aria-label={ru.assistant.citations}>
+        <nav className="citation-chips" aria-label={t.assistant.citations}>
           {answer.citations.map((citation, index) => (
             <CitationChip
               citation={citation}
@@ -132,7 +135,7 @@ export function AnswerPanel({ answer }: { answer: ChatAnswer }) {
         <div className="chat-warnings" role="note">
           {answer.warnings.map((warning, index) => (
             <p className="chat-notice" key={index}>
-              {warningText(warning)}
+              {warningText(warning, t)}
             </p>
           ))}
         </div>
@@ -140,23 +143,23 @@ export function AnswerPanel({ answer }: { answer: ChatAnswer }) {
       <ToolTimeline trace={answer.tool_trace} />
       <dl className="chat-usage">
         <div>
-          <dt>{ru.assistant.modelId}</dt>
+          <dt>{t.assistant.modelId}</dt>
           <dd>{answer.model}</dd>
         </div>
         <div>
-          <dt>{ru.assistant.calls}</dt>
+          <dt>{t.assistant.calls}</dt>
           <dd>{answer.usage.model_calls}</dd>
         </div>
         <div>
-          <dt>{ru.assistant.inputTokens}</dt>
+          <dt>{t.assistant.inputTokens}</dt>
           <dd>{answer.usage.input_tokens}</dd>
         </div>
         <div>
-          <dt>{ru.assistant.outputTokens}</dt>
+          <dt>{t.assistant.outputTokens}</dt>
           <dd>{answer.usage.output_tokens}</dd>
         </div>
         <div>
-          <dt>{ru.assistant.cost}</dt>
+          <dt>{t.assistant.cost}</dt>
           <dd>{answer.usage.cost_usd}</dd>
         </div>
       </dl>
@@ -173,6 +176,7 @@ export function ChatFailure({
   retry: () => void;
   disabled?: boolean;
 }) {
+  const { t } = useI18n();
   const kind = chatErrorKind(error);
   const problem = error instanceof ApiError ? error.problem : undefined;
   return (
@@ -187,29 +191,29 @@ export function ChatFailure({
       >
         <h3>
           {kind === "setup"
-            ? ru.assistant.setupTitle
+            ? t.assistant.setupTitle
             : kind === "budget"
-              ? ru.assistant.budgetTitle
+              ? t.assistant.budgetTitle
               : kind === "unavailable"
-                ? ru.assistant.unavailableTitle
-                : ru.assistant.errorTitle}
+                ? t.assistant.unavailableTitle
+                : t.assistant.errorTitle}
         </h3>
         {kind === "setup" ? (
           <>
-            <p>{ru.assistant.setupHint}</p>
+            <p>{t.assistant.setupHint}</p>
             <a href="/docs/DEV_SETUP.md" target="_blank" rel="noreferrer">
-              {ru.assistant.setupDocs}
+              {t.assistant.setupDocs}
             </a>
           </>
         ) : kind === "budget" ? (
-          <p>{ru.assistant.budgetHint}</p>
+          <p>{t.assistant.budgetHint}</p>
         ) : (
           <>
             <p>
               {kind === "unavailable"
-                ? ru.assistant.unavailableHint
+                ? t.assistant.unavailableHint
                 : publicAnswer(
-                    error instanceof Error ? error.message : ru.common.error,
+                    error instanceof Error ? error.message : t.common.error,
                   )}
             </p>
           </>
@@ -218,12 +222,12 @@ export function ChatFailure({
           <p className="muted">Request ID: {problem.request_id}</p>
         )}
         <Button variant="outline" size="sm" onClick={retry} disabled={disabled}>
-          {ru.assistant.retry}
+          {t.assistant.retry}
         </Button>
       </div>
       {problem?.model && (
         <p className="muted">
-          {ru.assistant.modelId}: {problem.model}
+          {t.assistant.modelId}: {problem.model}
         </p>
       )}
       {!!problem?.tool_trace?.length && (

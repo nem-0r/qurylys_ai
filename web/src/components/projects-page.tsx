@@ -1,13 +1,14 @@
 "use client";
+import { useI18n } from "./i18n-provider";
 import Link from "next/link";
 import { useState } from "react";
 import { ArrowRight, FolderKanban, Search } from "lucide-react";
-import { ru } from "@/lib/i18n";
 import { useWorkspace } from "./providers";
 import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
 import { ProjectDialog } from "./project-dialog";
 import { Badge } from "./ui/badge";
 export function ProjectsPage() {
+  const { t, formatLocale } = useI18n();
   const { projects, isPending, isError, refetch } = useWorkspace();
   const [search, setSearch] = useState("");
   const filtered = projects.filter((p) =>
@@ -16,21 +17,21 @@ export function ProjectsPage() {
   return (
     <>
       <PageHeading
-        eyebrow={ru.product}
-        title={ru.projects.title}
-        description={ru.projects.subtitle}
+        eyebrow={t.product}
+        title={t.projects.title}
+        description={t.projects.subtitle}
         action={<ProjectDialog />}
       />
       <div className="panel">
         <div className="panel-toolbar">
           <h2>
-            {ru.projects.title} <span className="count">{projects.length.toLocaleString("ru-RU")}</span>
+            {t.projects.title} <span className="count">{projects.length.toLocaleString(formatLocale)}</span>
           </h2>
           <div className="search-input">
             <Search size={16} />
             <input
-              aria-label={ru.common.search}
-              placeholder={ru.common.search}
+              aria-label={t.common.search}
+              placeholder={t.common.search}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -41,17 +42,17 @@ export function ProjectsPage() {
         ) : isError ? (
           <ErrorState retry={refetch} />
         ) : !filtered.length ? (
-          <Empty title={ru.projects.empty} />
+          <Empty title={t.projects.empty} />
         ) : (
           <div className="table-scroll">
             <table>
               <thead>
                 <tr>
-                  <th>{ru.common.name}</th>
-                  <th>{ru.common.documents}</th>
-                  <th>{ru.projects.created}</th>
+                  <th>{t.common.name}</th>
+                  <th>{t.common.documents}</th>
+                  <th>{t.projects.created}</th>
                   <th>
-                    <span className="sr-only">{ru.common.actions}</span>
+                    <span className="sr-only">{t.common.actions}</span>
                   </th>
                 </tr>
               </thead>
@@ -74,12 +75,12 @@ export function ProjectsPage() {
                     </td>
                     <td>
                       <Badge>
-                        {project.document_count.toLocaleString("ru-RU")}
+                        {project.document_count.toLocaleString(formatLocale)}
                       </Badge>
                     </td>
                     <td className="tabular-nums muted">
                       {new Date(project.created_at).toLocaleDateString(
-                        "ru-RU",
+                        formatLocale,
                         { timeZone: "UTC" },
                       )}
                     </td>
@@ -87,7 +88,7 @@ export function ProjectsPage() {
                       <Link
                         className="table-link"
                         href={`/projects/${project.id}`}
-                        aria-label={`${ru.common.open}: ${project.name}`}
+                        aria-label={`${t.common.open}: ${project.name}`}
                       >
                         <ArrowRight size={18} />
                       </Link>

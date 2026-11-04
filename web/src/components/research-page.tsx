@@ -1,4 +1,5 @@
 "use client";
+import { useI18n } from "./i18n-provider";
 import { useEffect, useState } from "react";
 import {
   useInfiniteQuery,
@@ -43,11 +44,12 @@ function Problem({ error }: { error: unknown }) {
   ) : null;
 }
 function Facts({ values }: { values: Record<string, unknown> }) {
+  const { t } = useI18n();
   return (
     <dl className="config-grid">
       {Object.entries(values).map(([label, value]) => (
         <div key={label}>
-          <dt>{label}</dt>
+          <dt>{t.researchFacts[label as keyof typeof t.researchFacts] ?? label}</dt>
           <dd>
             <code>{value == null ? "—" : String(value)}</code>
           </dd>
@@ -57,6 +59,7 @@ function Facts({ values }: { values: Record<string, unknown> }) {
   );
 }
 export function ResearchPage() {
+  const { t } = useI18n();
   const query = useQuery({
     queryKey: ["experiments"],
     queryFn: researchApi.experiments,
@@ -68,16 +71,14 @@ export function ResearchPage() {
   return (
     <>
       <PageHeading
-        title="Research Lab"
-        description="Path A · Эксперименты, воспроизводимые прогоны и журнал вызовов"
+        title={t.research.title}
+        description={t.ui.researchSubtitle}
         action={
-          <Button onClick={() => setCreate(true)}>Создать эксперимент</Button>
+          <Button onClick={() => setCreate(true)}>{t.ui.createExperiment}</Button>
         }
       />
       {USE_MOCKS && (
-        <p className="dataset-note">
-          Mock-режим · синтетические вызовы, без результатов анализа.
-        </p>
+        <p className="dataset-note">{t.ui.researchMock}</p>
       )}
       {query.isPending ? (
         <Loading />
@@ -87,12 +88,10 @@ export function ResearchPage() {
         <>
           <section className="panel experiment-list">
             <div className="panel-toolbar">
-              <h2>Эксперименты</h2>
-              <Button variant="ghost" onClick={() => query.refetch()}>
-                Обновить
-              </Button>
+              <h2>{t.ui.experiments}</h2>
+              <Button variant="ghost" onClick={() => query.refetch()}>{t.ui.refresh}</Button>
             </div>
-            {!query.data.length && <Empty title="Экспериментов пока нет" />}
+            {!query.data.length && <Empty title={t.ui.noExperiments} />}
             {query.data.map((item) => (
               <button
                 key={item.id}
@@ -104,7 +103,7 @@ export function ResearchPage() {
                   {item.provider} · {item.model_id}
                 </span>
                 <Badge tone={EXPERIMENT_BADGES[item.status]?.tone}>
-                  {EXPERIMENT_BADGES[item.status]?.label ?? item.status}
+                  {t.experimentStates[item.status] ?? item.status}
                 </Badge>
               </button>
             ))}
@@ -132,6 +131,7 @@ function ExperimentForm({
   close: () => void;
   created: (id: string) => void;
 }) {
+  const { t } = useI18n();
   const client = useQueryClient();
   const [input, setInput] = useState(
     '{\n  "name": "",\n  "provider": "",\n  "model_id": "",\n  "prompt_version": "v1",\n  "repetitions": 3,\n  "params": {"temperature": 0, "top_p": 1, "max_output_tokens": 2048},\n  "prompt_template_text": {\n    "contract": {"system": "", "user": "{document_text}"},\n    "boq": {"system": "", "user": "{document_text}"}\n  },\n  "output_schema": {}\n}',
@@ -152,8 +152,8 @@ function ExperimentForm({
       }}
     >
       <DialogContent
-        title="Новый эксперимент"
-        description="Укажите точный model_id, шаблоны contract/boq и выходные схемы. Seeds вычисляет сервер."
+        title={t.ui.newExperiment}
+        description={t.ui.experimentHelp}
       >
         <form
           className="form-stack"
@@ -162,9 +162,7 @@ function ExperimentForm({
             mutation.mutate();
           }}
         >
-          <label>
-            Конфигурация (JSON)
-            <textarea
+          <label>{t.ui.configJson}<textarea
               rows={18}
               required
               value={input}
@@ -173,13 +171,14 @@ function ExperimentForm({
             />
           </label>
           <Problem error={mutation.error} />
-          <Button disabled={mutation.isPending}>Создать черновик</Button>
+          <Button disabled={mutation.isPending}>{t.ui.createDraft}</Button>
         </form>
       </DialogContent>
     </Dialog>
   );
 }
 function ExperimentDetail({ id }: { id: string }) {
+  const { t } = useI18n();
   const query = useQuery({
     queryKey: ["experiment", id],
     queryFn: () => researchApi.experiment(id),
@@ -196,7 +195,7 @@ function ExperimentDetail({ id }: { id: string }) {
           <h2>{e.name}</h2>
           <Badge tone={EXPERIMENT_BADGES[e.status]?.tone}>
             {e.frozen_at && <LockKeyhole size={12} />}
-            {EXPERIMENT_BADGES[e.status]?.label ?? e.status}
+            {t.experimentStates[e.status] ?? e.status}
           </Badge>
         </div>
         <Facts
@@ -217,28 +216,20 @@ function ExperimentDetail({ id }: { id: string }) {
         />
         {e.frozen_at ? (
           <p className="dataset-note">
-            <LockKeyhole size={14} /> Конфигурация зафиксирована и доступна
-            только для чтения. Для изменений создайте новый эксперимент с
-            derived_from_id.
-          </p>
+            <LockKeyhole size={14} />{" "}{t.ui.frozenHelp}</p>
         ) : (
-          <p className="dataset-note">
-            Черновик. API не возвращает params и шаблоны до freeze; после
-            фиксации они доступны в манифесте.
-          </p>
+          <p className="dataset-note">{t.ui.draftHelp}</p>
         )}
         <details className="prediction-inspector" open={!!e.freeze_manifest}>
-          <summary>Манифест: hashes, model config, params, seeds</summary>
+          <summary>{t.ui.manifest}</summary>
           {e.freeze_manifest ? (
             <Json value={e.freeze_manifest} />
           ) : (
-            <p>Манифест появится после фиксации.</p>
+            <p>{t.ui.noManifest}</p>
           )}
         </details>
         {e.status === "draft" && (
-          <Button variant="outline" onClick={() => setFreeze(true)}>
-            Зафиксировать конфигурацию
-          </Button>
+          <Button variant="outline" onClick={() => setFreeze(true)}>{t.ui.freeze}</Button>
         )}
       </section>
       <FreezeForm experiment={e} open={freeze} close={() => setFreeze(false)} />
@@ -255,6 +246,7 @@ function FreezeForm({
   open: boolean;
   close: () => void;
 }) {
+  const { t } = useI18n();
   const client = useQueryClient();
   const mutation = useMutation({
     mutationFn: (input: FreezeInput) =>
@@ -275,8 +267,8 @@ function FreezeForm({
       }}
     >
       <DialogContent
-        title="Зафиксировать конфигурацию?"
-        description="После freeze редактирование запрещено. Для final нужен frozen dataset и завершённый pilot в цепочке конфигураций."
+        title={t.ui.freezeQuestion}
+        description={t.ui.freezeHelp}
       >
         <form
           className="form-stack"
@@ -292,29 +284,26 @@ function FreezeForm({
           }}
         >
           <label>
-            Normalization SHA-256
+            {t.ui.normalizationHash}
             <input name="normalization" required pattern="[a-fA-F0-9]{64}" />
           </label>
           <label>
-            Scoring SHA-256
+            {t.ui.scoringHash}
             <input name="scoring" required pattern="[a-fA-F0-9]{64}" />
           </label>
-          <label>
-            Final / synthetic dataset UUID (необязательно)
-            <input name="dataset" />
+          <label>{t.ui.freezeDataset}<input name="dataset" />
           </label>
-          <label>
-            Автор фиксации
-            <input name="author" defaultValue="researcher" />
+          <label>{t.ui.freezeAuthor}<input name="author" defaultValue="researcher" />
           </label>
           <Problem error={mutation.error} />
-          <Button disabled={mutation.isPending}>Подтвердить freeze</Button>
+          <Button disabled={mutation.isPending}>{t.ui.confirmFreeze}</Button>
         </form>
       </DialogContent>
     </Dialog>
   );
 }
 export function RunsPanel({ experiment }: { experiment: Experiment }) {
+  const { t } = useI18n();
   const runs = useQuery({
     queryKey: ["research-runs", experiment.id],
     queryFn: () => researchApi.runs(experiment.id),
@@ -346,37 +335,32 @@ export function RunsPanel({ experiment }: { experiment: Experiment }) {
   const finalReason =
     finalRefusal ||
     (runs.isPending || runs.isError
-      ? "Сначала загрузите актуальный список прогонов."
+      ? t.ui.loadRunsFirst
       : experiment.status !== "frozen"
-      ? "Нужна зафиксированная конфигурация."
+      ? t.ui.needsFrozen
       : !experiment.freeze_manifest?.dataset
-        ? "Конфигурация должна быть зафиксирована с frozen dataset."
+        ? t.ui.needsDataset
         : finalExists
-          ? "Final run уже существует."
+          ? t.ui.finalExists
           : !pilotDone
-            ? "Нужен завершённый pilot в цепочке конфигураций. Для pilot в родительской конфигурации проверьте требования через API."
+            ? t.ui.needsPilot
             : "");
   const runId = opened || serverRuns.at(-1)?.id || "";
   return (
     <section className="panel">
       <div className="panel-toolbar">
-        <h2>Прогоны</h2>
-        <Button variant="ghost" disabled={runs.isFetching} onClick={() => runs.refetch()}>Обновить прогоны</Button>
+        <h2>{t.ui.runs}</h2>
+        <Button variant="ghost" disabled={runs.isFetching} onClick={() => runs.refetch()}>{t.ui.refreshRuns}</Button>
       </div>
-      <p className="dataset-note">
-        Прогоны текущей конфигурации загружаются с сервера, включая созданные через CLI.
-        Создание плана не запускает вызовы модели. Для запуска требуется отдельное подтверждение.
-      </p>
+      <p className="dataset-note">{t.ui.runsHelp}</p>
       <div className="research-controls">
-        <label>
-          Dataset UUID (если требуется)
-          <input
+        <label>{t.ui.datasetIfNeeded}<input
             value={dataset}
             onChange={(e) => {
               setDataset(e.target.value);
               setFinalRefusal("");
             }}
-            placeholder="Автовыбор сервером"
+            placeholder={t.ui.autoSelect}
           />
         </label>
         <Button
@@ -384,12 +368,10 @@ export function RunsPanel({ experiment }: { experiment: Experiment }) {
             mutation.reset();
             setConfirmation("pilot");
           }}
-        >
-          Создать pilot
-        </Button>
+        >{t.ui.createPilot}</Button>
         <span
           tabIndex={0}
-          title={finalReason || "Сервер проверит все требования final"}
+          title={finalReason || t.ui.finalRequirements}
         >
           <Button
             disabled={!!finalReason}
@@ -397,9 +379,7 @@ export function RunsPanel({ experiment }: { experiment: Experiment }) {
               mutation.reset();
               setConfirmation("final");
             }}
-          >
-            Создать final
-          </Button>
+          >{t.ui.createFinal}</Button>
         </span>
       </div>
       {finalReason && <p className="small muted">{finalReason}</p>}
@@ -410,13 +390,11 @@ export function RunsPanel({ experiment }: { experiment: Experiment }) {
             mutation.reset();
             setConfirmation("final");
           }}
-        >
-          Проверить требования final через API
-        </Button>
+        >{t.ui.checkFinal}</Button>
       )}
       {runs.isPending && <Loading />}
       {runs.isError && <ErrorState error={runs.error} retry={runs.refetch} />}
-      {!runs.isPending && !runs.isError && !serverRuns.length && <p>У этой конфигурации пока нет прогонов.</p>}
+      {!runs.isPending && !runs.isError && !serverRuns.length && <p>{t.ui.noRuns}</p>}
       {serverRuns.map((run) => {
         const state = run.status;
         return (
@@ -428,9 +406,9 @@ export function RunsPanel({ experiment }: { experiment: Experiment }) {
             <code>{run.id}</code>
             <Badge tone="info">{run.kind}</Badge>
             <Badge tone={RUN_BADGES[state]?.tone}>
-              {RUN_BADGES[state]?.label ?? state}
+              {t.runStates[state] ?? state}
             </Badge>
-            {runs.isError && <span className="error">Список не обновлён</span>}
+            {runs.isError && <span className="error">{t.ui.staleList}</span>}
           </button>
         );
       })}
@@ -441,11 +419,9 @@ export function RunsPanel({ experiment }: { experiment: Experiment }) {
           setOpened(String(new FormData(e.currentTarget).get("runId")).trim());
         }}
       >
-        <label>
-          Открыть прогон по ID
-          <input name="runId" required />
+        <label>{t.ui.openRun}<input name="runId" required />
         </label>
-        <Button variant="outline">Открыть</Button>
+        <Button variant="outline">{t.ui.open}</Button>
       </form>
       {runId ? (
         <RunDetail
@@ -461,7 +437,7 @@ export function RunsPanel({ experiment }: { experiment: Experiment }) {
           }}
         />
       ) : (
-        <Empty title="Откройте или создайте прогон" />
+        <Empty title={t.ui.chooseRun} />
       )}
       <Dialog
         open={!!confirmation}
@@ -470,15 +446,13 @@ export function RunsPanel({ experiment }: { experiment: Experiment }) {
         }}
       >
         <DialogContent
-          title={`Создать ${confirmation} run?`}
-          description="Сервер проверит требования. При успехе будет создан план вызовов; запуск выполняется отдельной командой Start."
+          title={t.ui.createRunQuestion.replace("{kind}", confirmation ?? "")}
+          description={t.ui.createRunHelp}
         >
-          <p>Dataset: {dataset || "автовыбор сервером"}</p>
+          <p>{t.ui.dataset}: {dataset || t.ui.autoSelectLower}</p>
           <Problem error={mutation.error} />
           <div className="research-controls">
-            <Button variant="outline" onClick={() => setConfirmation(null)}>
-              Назад
-            </Button>
+            <Button variant="outline" onClick={() => setConfirmation(null)}>{t.ui.back}</Button>
             <Button
               disabled={mutation.isPending}
               onClick={() =>
@@ -490,9 +464,7 @@ export function RunsPanel({ experiment }: { experiment: Experiment }) {
                   },
                 })
               }
-            >
-              Подтвердить создание
-            </Button>
+            >{t.ui.confirmCreate}</Button>
           </div>
         </DialogContent>
       </Dialog>
@@ -510,6 +482,7 @@ export function RunDetail({
   configId: string;
   onChange: () => Promise<unknown>;
 }) {
+  const { t } = useI18n();
   const query = useQuery({
     queryKey: ["research-progress", id],
     queryFn: () => researchApi.progress(id),
@@ -536,8 +509,8 @@ export function RunDetail({
   });
   if (query.isPending) return <Loading />;
   if (query.isError) return <ErrorState error={query.error} retry={query.refetch} />;
-  if (!query.data.config_id) return <p role="alert" className="error">API не вернул ID конфигурации прогона. Обновите backend на порту 8001, затем повторите загрузку.</p>;
-  if (query.data.config_id !== configId) return <p role="alert" className="error">Прогон относится к другой конфигурации: <code>{query.data.config_id}</code>. Выберите соответствующий эксперимент. Действия и результаты этого прогона здесь недоступны.</p>;
+  if (!query.data.config_id) return <p role="alert" className="error">{t.ui.missingConfig}</p>;
+  if (query.data.config_id !== configId) return <p role="alert" className="error">{t.ui.wrongConfig}{" "}<code>{query.data.config_id}</code>{t.ui.wrongConfigHelp}</p>;
   const p = query.data,
     counts = outcomeCounts(p),
     badge = RUN_BADGES[p.status];
@@ -550,10 +523,10 @@ export function RunDetail({
           ? ["resume", "cancel"]
           : [];
   const labels = {
-    start: `Запустить ${p.kind}`,
-    pause: "Приостановить",
-    resume: "Продолжить",
-    cancel: "Отменить прогон",
+    start: t.ui.startRun.replace("{kind}", p.kind),
+    pause: t.ui.pause,
+    resume: t.ui.resume,
+    cancel: t.ui.cancelRun,
   };
   return (
     <div className="research-run-detail">
@@ -562,7 +535,7 @@ export function RunDetail({
           <code>{id}</code>
         </h3>
         <Badge tone="info">{p.kind}</Badge>
-        <Badge tone={badge?.tone}>{badge?.label ?? p.status}</Badge>
+        <Badge tone={badge?.tone}>{t.runStates[p.status] ?? p.status}</Badge>
       </div>
       <Facts values={{ "Config ID": p.config_id, "Dataset ID": p.dataset_id }} />
       <div className="research-controls">
@@ -578,9 +551,7 @@ export function RunDetail({
             {labels[action]}
           </Button>
         ))}
-        <Button variant="ghost" onClick={() => query.refetch()}>
-          Обновить
-        </Button>
+        <Button variant="ghost" onClick={() => query.refetch()}>{t.ui.refresh}</Button>
       </div>
       {p.failure_reason && <p className="error">{p.failure_reason}</p>}
       <div className="research-counts" aria-live="polite">
@@ -597,14 +568,11 @@ export function RunDetail({
       </p>
       <progress
         className="research-progress"
-        aria-label="Завершённые вызовы"
+        aria-label={t.ui.completedCalls}
         max={p.planned_calls || 1}
         value={p.by_status.terminal}
       />
-      <p className="small muted">
-        model_failure = invalid_json + schema_error. Terminal включает все
-        исходы; это завершённость исполнения, не точность.
-      </p>
+      <p className="small muted">{t.ui.terminalHelp}</p>
       <ResearchAnalysisPanel key={id} runId={id} />
       <CallsInspector
         id={id}
@@ -618,29 +586,25 @@ export function RunDetail({
         }}
       >
         <DialogContent
-          title={confirmation ? `${labels[confirmation]}?` : "Подтверждение"}
+          title={confirmation ? `${labels[confirmation]}?` : t.ui.confirmation}
           description={
             confirmation === "cancel"
-              ? "План и выполненные вызовы сохранятся. Pending-вызовы выполняться не будут."
+              ? t.ui.cancelRunHelp
               : confirmation === "start"
-                ? "Вызовы будут отправлены провайдеру из конфигурации; возможны расходы согласно бюджету."
+                ? t.ui.startRunHelp
                 : confirmation === "resume"
-                  ? "Resume предполагает отсутствие активного worker; started-вызовы возвращаются в pending."
-                  : "Пауза остановит выдачу новых вызовов. Уже начатый вызов может завершиться."
+                  ? t.ui.resumeHelp
+                  : t.ui.pauseHelp
           }
         >
           <code>{id}</code>
           <Problem error={mutation.error} />
           <div className="research-controls">
-            <Button variant="outline" onClick={() => setConfirmation(null)}>
-              Назад
-            </Button>
+            <Button variant="outline" onClick={() => setConfirmation(null)}>{t.ui.back}</Button>
             <Button
               disabled={mutation.isPending}
               onClick={() => confirmation && mutation.mutate(confirmation)}
-            >
-              Подтвердить
-            </Button>
+            >{t.ui.confirm}</Button>
           </div>
         </DialogContent>
       </Dialog>
@@ -656,6 +620,7 @@ function CallsInspector({
   repetitions: number | null;
   live: boolean;
 }) {
+  const { t } = useI18n();
   const [condition, setCondition] = useState("");
   const [outcome, setOutcome] = useState("");
   const [selectedId, setSelectedId] = useState("");
@@ -699,11 +664,8 @@ function CallsInspector({
       : 0);
   return (
     <div className="research-inspector">
-      <h3>Матрица: 6 условий × повторения</h3>
-      <p className="small muted">
-        Terminal / всего по всем страницам плана. Матрица включает ошибки модели
-        и инфраструктуры.
-      </p>
+      <h3>{t.ui.matrix}</h3>
+      <p className="small muted">{t.ui.matrixHelp}</p>
       {matrixQuery.isError && (
         <ErrorState error={matrixQuery.error} retry={matrixQuery.refetch} />
       )}
@@ -714,7 +676,7 @@ function CallsInspector({
           <table>
             <thead>
               <tr>
-                <th>Условие</th>
+                <th>{t.ui.condition}</th>
                 {Array.from({ length: reps }, (_, i) => (
                   <th key={i}>R{i} (index)</th>
                 ))}
@@ -735,28 +697,25 @@ function CallsInspector({
           </table>
         </div>
       )}
-      <h3>Инспектор вызовов</h3>
-      <p className="small muted">
-        Фильтры применяются к загруженным страницам: {calls.length} вызовов. API
-        также поддерживает серверные фильтры; эта таблица фильтрует уже загруженные страницы. Матрица выше всегда охватывает весь план.
-      </p>
+      <h3>{t.ui.inspector}</h3>
+      <p className="small muted">{t.ui.filterPrefix}{" "}{calls.length}{" "}{t.ui.filterHelp}</p>
       <div className="research-controls">
         <label>
-          Condition
+          {t.ui.condition}
           <select
             value={condition}
             onChange={(e) => setCondition(e.target.value)}
           >
-            <option value="">Все условия</option>
+            <option value="">{t.ui.allConditions}</option>
             {CONDITIONS.map((c) => (
               <option key={c}>{c}</option>
             ))}
           </select>
         </label>
         <label>
-          Outcome / status
+          {t.ui.outcome} / {t.ui.status}
           <select value={outcome} onChange={(e) => setOutcome(e.target.value)}>
-            <option value="">Все исходы</option>
+            <option value="">{t.ui.allOutcomes}</option>
             {[
               "pending",
               "started",
@@ -776,9 +735,7 @@ function CallsInspector({
             query.refetch();
             matrixQuery.refetch();
           }}
-        >
-          Обновить вызовы
-        </Button>
+        >{t.ui.refreshCalls}</Button>
       </div>
       {query.isError && (
         <ErrorState error={query.error} retry={query.refetch} />
@@ -788,13 +745,13 @@ function CallsInspector({
           <thead>
             <tr>
               {[
-                "Порядок",
-                "Документ",
-                "Условие",
+                t.ui.order,
+                t.ui.document,
+                t.ui.condition,
                 "R",
-                "Статус",
-                "Исход",
-                "Попытки",
+                t.ui.status,
+                t.ui.outcome,
+                t.ui.attempts,
               ].map((h) => (
                 <th key={h}>{h}</th>
               ))}
@@ -814,7 +771,7 @@ function CallsInspector({
                       e.stopPropagation();
                       setSelectedId(call.id);
                     }}
-                    aria-label={`Открыть вызов ${call.order_position}`}
+                    aria-label={t.ui.openCall.replace("{order}", String(call.order_position))}
                   >
                     {call.order_position}
                   </button>
@@ -831,16 +788,14 @@ function CallsInspector({
         </table>
       </div>
       {!query.isPending && !filtered.length && (
-        <Empty title="В загруженных страницах нет подходящих вызовов" />
+        <Empty title={t.ui.noCalls} />
       )}
       {query.hasNextPage && (
         <Button
           variant="outline"
           disabled={query.isFetching}
           onClick={() => query.fetchNextPage()}
-        >
-          Следующая страница (cursor)
-        </Button>
+        >{t.ui.nextCursor}</Button>
       )}
       <Dialog
         open={!!selectedId}
@@ -849,13 +804,13 @@ function CallsInspector({
         }}
       >
         <DialogContent
-          title="Вызов модели"
-          description="Данные вызова из research API."
+          title={t.ui.modelCall}
+          description={t.ui.callHelp}
         >
           {selected ? (
             <CallDetails call={selected} />
           ) : (
-            <p>Вызов отсутствует в загруженных страницах.</p>
+            <p>{t.ui.missingCall}</p>
           )}
         </DialogContent>
       </Dialog>
@@ -863,6 +818,7 @@ function CallsInspector({
   );
 }
 export function CallDetails({ call }: { call: ResearchCall }) {
+  const { t } = useI18n();
   return (
     <div className="research-call-drawer">
       <Facts
@@ -878,7 +834,7 @@ export function CallDetails({ call }: { call: ResearchCall }) {
               : call.outcome === "invalid_json" ||
                   call.outcome === "schema_error"
                 ? call.outcome
-                : "Не определён",
+                : t.ui.undefined,
           Outcome: call.outcome,
           "Failure kind": call.failure_kind,
           "Finish reason": call.finish_reason,
@@ -891,12 +847,10 @@ export function CallDetails({ call }: { call: ResearchCall }) {
           "Cost USD": call.cost_usd,
         }}
       />
-      <p className="dataset-note">
-        Токены и стоимость суммируются по всем попыткам в ledger; latency относится к последней записанной попытке. «—» означает отсутствие данных. В mock-режиме эти измерения не создаются.
-      </p>
-      <h3>Raw output</h3>
+      <p className="dataset-note">{t.ui.ledgerHint}</p>
+      <h3>{t.ui.rawOutput}</h3>
       <pre className="research-json">
-        {call.raw_text ?? "Raw output отсутствует"}
+        {call.raw_text ?? t.ui.noRaw}
       </pre>
     </div>
   );

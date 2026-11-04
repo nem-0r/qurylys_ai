@@ -1,4 +1,5 @@
 "use client";
+import { useI18n } from "./i18n-provider";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -7,7 +8,6 @@ import { api, USE_MOCKS } from "@/lib/api/client";
 import type { ModelSuggestion, PendingReview, ReviewDecision, ReviewSession, SessionDecisionInput } from "@/lib/api/review-types";
 import { publicAnswer } from "@/lib/chat";
 import { citationHref } from "@/lib/chat";
-import { ru } from "@/lib/i18n";
 import { correctionFieldSeq, resumeReviewedSession, reviewDecisions, reviewRoutesUnavailable, sessionDecision, type CorrectionSnapshot } from "@/lib/reviews";
 import { ApiProblem } from "./api-problem";
 import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
@@ -16,10 +16,11 @@ import { FindingSummary } from "./finding-card";
 import { useWorkspace } from "./providers";
 import { Button } from "./ui/button";
 
-const text = ru.reviewSession;
 const sessionHref = (project: string, id?: string) => `/reviews?${new URLSearchParams({ project, ...(id ? { session: id } : {}) })}`;
 
 export function ReviewSuggestion({ suggestion }: { suggestion: ModelSuggestion }) {
+  const { t } = useI18n();
+  const text = t.reviewSession;
   if (suggestion.status !== "ok") return null;
   return <aside className="review-suggestion" aria-label={text.suggestion}>
     <h4>{text.suggestion} · {suggestion.model}</h4>
@@ -27,12 +28,14 @@ export function ReviewSuggestion({ suggestion }: { suggestion: ModelSuggestion }
     <p className="review-answer">{publicAnswer(suggestion.text ?? "")}</p>
     <div className="finding-sources">{suggestion.citations?.map((citation, i) => {
       const href = citationHref({ ...citation, kind: "document" });
-      return href ? <Link key={`${citation.ref}-${i}`} href={href} className="text-link">{citation.ref} · {ru.validation.page} {citation.page_no}</Link> : null;
+      return href ? <Link key={`${citation.ref}-${i}`} href={href} className="text-link">{citation.ref} · {t.validation.page} {citation.page_no}</Link> : null;
     })}</div>
   </aside>;
 }
 
 export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
+  const { t, formatLocale } = useI18n();
+  const text = t.reviewSession;
   const report = session.report;
   const publicReport = report ? { ...report, model_assisted_suggestions: report.model_assisted_suggestions.map((suggestion) => ({ ...suggestion, ...(suggestion.text !== undefined ? { text: publicAnswer(suggestion.text) } : {}) })) } : null;
   return <>
@@ -42,7 +45,7 @@ export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
         <div><dt>{text.decisionsMade}</dt><dd>{session.progress.decisions_made}</dd></div>
         <div><dt>{text.decisionsApplied}</dt><dd>{session.progress.decisions_applied}</dd></div>
         <div><dt>{text.openCount}</dt><dd>{session.progress.open_in_queue}</dd></div>
-        <div><dt>{text.validation}</dt><dd>{ru.validation.runStatuses[session.progress.validation_status as keyof typeof ru.validation.runStatuses] ?? session.progress.validation_status ?? "—"}</dd></div>
+        <div><dt>{text.validation}</dt><dd>{t.validation.runStatuses[session.progress.validation_status as keyof typeof t.validation.runStatuses] ?? session.progress.validation_status ?? "—"}</dd></div>
       </dl>
     </div>
     {session.status === "stalled" && <p role="alert" className="error">{text.stalled}</p>}
@@ -51,7 +54,7 @@ export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
       {(!report.complete || report.validation_status !== "completed" || report.truncated) ? <p role="alert" className="error">{text.incomplete}</p> : <p>{text.completedNote}</p>}
       {report.truncated && <p>{text.truncated}</p>}
       <p>{text.remaining}: {report.remaining_open.length}</p>
-      <dl className="review-progress">{Object.entries(report.counts.by_status).map(([status, count]) => <div key={status}><dt>{ru.validation.statuses[status as keyof typeof ru.validation.statuses] ?? status}</dt><dd>{count}</dd></div>)}</dl>
+      <dl className="review-progress">{Object.entries(report.counts.by_status).map(([status, count]) => <div key={status}><dt>{t.validation.statuses[status as keyof typeof t.validation.statuses] ?? status}</dt><dd>{count}</dd></div>)}</dl>
       {report.model_assisted_suggestions.map((suggestion) => <ReviewSuggestion key={suggestion.subject_key} suggestion={suggestion} />)}
       <details><summary>{text.fullReport}</summary><pre>{JSON.stringify(publicReport, null, 2)}</pre></details>
     </section>}
@@ -59,7 +62,7 @@ export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
       <summary>{text.history} ({session.history.length})</summary>
       {!session.history.length ? <p>{text.noHistory}</p> : <ol>{session.history.map((entry) => <li key={entry.seq}>
         <strong>{text.decisions[entry.decision]} · {text.outcomes[entry.outcome]}</strong>
-        <div className="small muted">{new Date(entry.decided_at).toLocaleString("ru-RU")} · {entry.actor} · <code>{entry.rule_id}</code></div>
+        <div className="small muted">{new Date(entry.decided_at).toLocaleString(formatLocale)} · {entry.actor} · <code>{entry.rule_id}</code></div>
         {entry.comment && <p>{entry.comment}</p>}
         {entry.corrected_value !== null && <p className="field-raw">{entry.corrected_value}</p>}
         {entry.problem && <p className="error">{entry.problem.detail}</p>}
@@ -69,6 +72,8 @@ export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
 }
 
 export function ReviewDecisionForm({ pending, projectId, busy, submit }: { pending: PendingReview; projectId: string; busy: boolean; submit: (input: SessionDecisionInput, snapshot?: CorrectionSnapshot) => void }) {
+  const { t } = useI18n();
+  const text = t.reviewSession;
   const options = reviewDecisions(pending);
   const [decision, setDecision] = useState<ReviewDecision>(options[0]);
   const [fieldId, setFieldId] = useState(pending.finding.field_ids[0] ?? "");
@@ -98,7 +103,7 @@ export function ReviewDecisionForm({ pending, projectId, busy, submit }: { pendi
       if (busy || (decision === "correct" && correctionBlocked)) return;
       const data = new FormData(event.currentTarget);
       try {
-        const input = sessionDecision(pending, decision, String(data.get("comment") ?? ""), decision === "correct" ? { fieldId, value: correctionValue(data) } : undefined);
+        const input = sessionDecision(pending, decision, String(data.get("comment") ?? ""), decision === "correct" ? { fieldId, value: correctionValue(data) } : undefined, t);
         setError(undefined);
         submit(input, decision === "correct" && field ? { documentId: field.documentId, reviewSeq: field.review_seq } : undefined);
       } catch (error) { setError(error instanceof Error ? error : new Error(String(error))); }
@@ -111,7 +116,7 @@ export function ReviewDecisionForm({ pending, projectId, busy, submit }: { pendi
           <label>{text.field}<select value={fieldId} onChange={(event) => { setFieldId(event.target.value); setError(undefined); }}>
             {pending.finding.field_ids.map((id) => {
               const candidate = fields.data?.find((f) => f.id === id);
-              return <option key={id} value={id}>{candidate ? (ru.fields[candidate.field_name as keyof typeof ru.fields] ?? candidate.field_name) : id}</option>;
+              return <option key={id} value={id}>{candidate ? (t.fields[candidate.field_name as keyof typeof t.fields] ?? candidate.field_name) : id}</option>;
             })}
           </select></label>
           {correctionProblem ? <p role="alert" className="error">{correctionProblem}</p> : fields.isPending ? <Loading /> : fields.isError ? <ErrorState error={fields.error} retry={fields.refetch} /> : field ? <FieldValueInputs key={`${field.id}:${field.review_seq}`} type={field.value_type} value={field.current_value} /> : <p role="alert" className="error">{text.invalidCorrection}</p>}
@@ -126,6 +131,8 @@ export function ReviewDecisionForm({ pending, projectId, busy, submit }: { pendi
 }
 
 function SessionController({ projectId, sessionId }: { projectId: string; sessionId: string }) {
+  const { t } = useI18n();
+  const text = t.reviewSession;
   const router = useRouter();
   const client = useQueryClient();
   const [restore, setRestore] = useState("");
@@ -152,7 +159,7 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
     onError: invalidateProject,
   });
   const resume = useMutation({
-    mutationFn: ({ input, snapshot }: { input: SessionDecisionInput; snapshot?: CorrectionSnapshot }) => resumeReviewedSession(projectId, sessionId, input, snapshot), retry: false,
+    mutationFn: ({ input, snapshot }: { input: SessionDecisionInput; snapshot?: CorrectionSnapshot }) => resumeReviewedSession(projectId, sessionId, input, snapshot, t), retry: false,
     onSuccess: async (session) => { client.setQueryData(queryKey, session); await invalidateProject(); },
     // A resume can advance the graph even when it returns 409/422 or loses its response.
     // Always inspect checkpoint/history before allowing another manual decision.
@@ -189,6 +196,8 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
 }
 
 export function ReviewSessionsPage() {
+  const { t } = useI18n();
+  const text = t.reviewSession;
   const workspace = useWorkspace();
   const params = useSearchParams();
   const router = useRouter();
@@ -198,8 +207,8 @@ export function ReviewSessionsPage() {
   const selectProject = workspace.setProjectId;
   useEffect(() => { if (project) selectProject(project.id); }, [project, selectProject]);
   return <>
-    <PageHeading title={text.title} description={text.description} action={workspace.projects.length ? <label className="inline-label">{ru.common.project}<select value={projectId} onChange={(event) => { workspace.setProjectId(event.target.value); router.push(sessionHref(event.target.value)); }}>{workspace.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label> : undefined} />
-    <p><Link className="text-link" href="/validation">{ru.validation.title}</Link>{project ? ` · ${project.name}` : ""}</p>
-    {workspace.isPending ? <Loading /> : workspace.isError ? <ErrorState retry={workspace.refetch} /> : !project ? <Empty title={ru.common.noProject} /> : <SessionController key={`${projectId}:${sessionId}`} projectId={projectId} sessionId={sessionId} />}
+    <PageHeading title={text.title} description={text.description} action={workspace.projects.length ? <label className="inline-label">{t.common.project}<select value={projectId} onChange={(event) => { workspace.setProjectId(event.target.value); router.push(sessionHref(event.target.value)); }}>{workspace.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label> : undefined} />
+    <p><Link className="text-link" href="/validation">{t.validation.title}</Link>{project ? ` · ${project.name}` : ""}</p>
+    {workspace.isPending ? <Loading /> : workspace.isError ? <ErrorState retry={workspace.refetch} /> : !project ? <Empty title={t.common.noProject} /> : <SessionController key={`${projectId}:${sessionId}`} projectId={projectId} sessionId={sessionId} />}
   </>;
 }

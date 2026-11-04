@@ -1,13 +1,14 @@
 "use client";
+import { useI18n } from "./i18n-provider";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, FileText } from "lucide-react";
 import { api } from "@/lib/api/client";
-import { ru } from "@/lib/i18n";
 import type { DocumentRecord } from "@/lib/api/types";
 import { JobProgress } from "./job-progress";
 import { Empty, ErrorState, Loading } from "./feedback";
 function DocumentRow({ document }: { document: DocumentRecord }) {
+  const { t } = useI18n();
   const jobs = useQuery({
     queryKey: ["jobs", document.id],
     queryFn: () => api.jobs(document.id),
@@ -26,7 +27,7 @@ function DocumentRow({ document }: { document: DocumentRecord }) {
           <span>
             <strong>{document.filename_original}</strong>
             <small>
-              {{ contract: ru.projects.contract, boq: ru.projects.boq }[
+              {{ contract: t.projects.contract, boq: t.projects.boq }[
                 document.doc_type
               ] ?? document.doc_type}{" "}
               · PDF
@@ -35,17 +36,17 @@ function DocumentRow({ document }: { document: DocumentRecord }) {
         </Link>
       </td>
       <td>
-        {ru.languages[document.language as keyof typeof ru.languages] ??
+        {t.languages[document.language as keyof typeof t.languages] ??
           document.language}
       </td>
       <td>
         {jobs.isError ? (
-          <span className="error">{ru.common.error}</span>
+          <span className="error">{t.common.error}</span>
         ) : latest ? (
           <JobProgress initial={latest} />
         ) : (
           <span className="muted">
-            {jobs.isPending ? ru.common.loading : ru.projects.noJobs}
+            {jobs.isPending ? t.common.loading : t.projects.noJobs}
           </span>
         )}
       </td>
@@ -53,7 +54,7 @@ function DocumentRow({ document }: { document: DocumentRecord }) {
         <Link
           className="table-link"
           href={`/analyzer?document=${document.id}`}
-          aria-label={`${ru.common.open}: ${document.filename_original}`}
+          aria-label={`${t.common.open}: ${document.filename_original}`}
         >
           <ArrowUpRight size={17} />
         </Link>
@@ -62,6 +63,7 @@ function DocumentRow({ document }: { document: DocumentRecord }) {
   );
 }
 export function DocumentsList({ projectId }: { projectId: string }) {
+  const { t, formatLocale } = useI18n();
   const query = useQuery({
     queryKey: ["documents", projectId],
     queryFn: () => api.documents(projectId),
@@ -70,25 +72,25 @@ export function DocumentsList({ projectId }: { projectId: string }) {
   return (
     <div className="panel">
       <div className="panel-toolbar">
-        <h2>{ru.common.documents}</h2>
-        <span className="count">{query.data?.length.toLocaleString("ru-RU") ?? "—"}</span>
+        <h2>{t.common.documents}</h2>
+        <span className="count">{query.data?.length.toLocaleString(formatLocale) ?? "—"}</span>
       </div>
       {query.isPending ? (
         <Loading />
       ) : query.isError ? (
         <ErrorState retry={query.refetch} error={query.error} />
       ) : !query.data.length ? (
-        <Empty title={ru.projects.documentsEmpty} />
+        <Empty title={t.projects.documentsEmpty} />
       ) : (
         <div className="table-scroll">
           <table>
             <thead>
               <tr>
-                <th>{ru.common.name}</th>
-                <th>{ru.common.language}</th>
-                <th>{ru.common.status}</th>
+                <th>{t.common.name}</th>
+                <th>{t.common.language}</th>
+                <th>{t.common.status}</th>
                 <th>
-                  <span className="sr-only">{ru.common.actions}</span>
+                  <span className="sr-only">{t.common.actions}</span>
                 </th>
               </tr>
             </thead>

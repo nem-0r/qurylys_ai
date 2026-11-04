@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
 import type { Project } from "@/lib/api/types";
+import { I18nProvider } from "./i18n-provider";
 interface Workspace {
   projectId: string;
   setProjectId: (id: string) => void;
@@ -46,9 +47,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
       }),
   );
   return (
-    <QueryClientProvider client={client}>
+    <I18nProvider><QueryClientProvider client={client}>
       <WorkspaceProvider>{children}</WorkspaceProvider>
-    </QueryClientProvider>
+    </QueryClientProvider></I18nProvider>
   );
 }
 export function useWorkspace() {

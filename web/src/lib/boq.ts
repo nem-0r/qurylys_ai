@@ -1,6 +1,6 @@
 import type { BoqLine, DocumentPage } from "./api/types";
 import { scalePdfBbox, type PdfEvidence } from "./bbox";
-import { ru } from "./i18n";
+import { ru as defaultRu, type Dictionary } from "./i18n";
 
 export interface BoqSource {
   key: string;
@@ -8,24 +8,24 @@ export interface BoqSource {
   page: number;
   evidence?: PdfEvidence;
 }
-export function boqCellLabel(role: string): string {
+export function boqCellLabel(role: string, ru: Dictionary = defaultRu): string {
   return ru.boq.cells[role as keyof typeof ru.boq.cells] ?? role;
 }
-export function boqFlagLabel(flag: string): string {
+export function boqFlagLabel(flag: string, ru: Dictionary = defaultRu): string {
   const known = ru.boq.flagLabels[flag as keyof typeof ru.boq.flagLabels];
   if (known) return known;
   const [kind, role] = flag.split(":");
   if (role && (kind === "unparseable" || kind === "ambiguous")) {
-    return `${ru.boq[kind]}: ${boqCellLabel(role)}`;
+    return `${ru.boq[kind]}: ${boqCellLabel(role, ru)}`;
   }
   return flag;
 }
 /** A split row can cite cells on another page. Never reuse the row's dimensions there. */
-export function boqSources(line: BoqLine, pages?: DocumentPage[]): BoqSource[] {
+export function boqSources(line: BoqLine, pages?: DocumentPage[], ru: Dictionary = defaultRu): BoqSource[] {
   const locations = [
     { key: "row", label: ru.boq.rowSource, page: line.page_no, bbox: line.row_bbox },
     ...Object.entries(line.cells).map(([role, cell]) => ({
-      key: `cell:${role}`, label: boqCellLabel(role), page: cell.page_no, bbox: cell.bbox,
+      key: `cell:${role}`, label: boqCellLabel(role, ru), page: cell.page_no, bbox: cell.bbox,
     })),
   ];
   return locations.filter((s) => Number.isInteger(s.page) && s.page > 0).map(({ bbox, ...source }) => {

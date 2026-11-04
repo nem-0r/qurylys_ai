@@ -1,4 +1,5 @@
 import { formatDecimal } from "./decimal";
+import { dictionaries, type Locale } from "./locale-store";
 
 export const durationUnits = {
   calendar_day: ["календарный день", "календарных дня", "календарных дней"],
@@ -53,7 +54,14 @@ export function parseParty(value: string | null): Party | null {
     : null;
 }
 
-export function formatDuration(amount: number, unit: DurationUnit): string {
+const kazakhDurationUnits: Record<DurationUnit, string> = {
+  calendar_day: "күнтізбелік күн", working_day: "жұмыс күні", month: "ай", year: "жыл",
+};
+export function durationUnitLabel(unit: DurationUnit, locale: Locale = "ru"): string {
+  return locale === "kk" ? kazakhDurationUnits[unit] : durationUnits[unit][2];
+}
+export function formatDuration(amount: number, unit: DurationUnit, locale: Locale = "ru"): string {
+  if (locale === "kk") return `${amount} ${kazakhDurationUnits[unit]}`;
   const n = Math.abs(amount);
   const form = n % 100 >= 11 && n % 100 <= 14 ? 2 : n % 10 === 1 ? 0 :
     n % 10 >= 2 && n % 10 <= 4 ? 1 : 2;
@@ -61,14 +69,14 @@ export function formatDuration(amount: number, unit: DurationUnit): string {
 }
 
 export interface FieldDisplay { text: string; raw: boolean; title?: string }
-export function displayFieldValue(value: string | null, type: string): FieldDisplay {
-  if (value === null) return { text: "Не найдено", raw: false };
+export function displayFieldValue(value: string | null, type: string, locale: Locale = "ru"): FieldDisplay {
+  if (value === null) return { text: dictionaries[locale].ui.notFound, raw: false };
   const fallback = { text: value, raw: true };
   if (type === "deadline") {
     const deadline = parseDeadline(value);
     if (!deadline) return fallback;
     return deadline.kind === "duration"
-      ? { text: formatDuration(deadline.amount, deadline.unit), raw: false }
+      ? { text: formatDuration(deadline.amount, deadline.unit, locale), raw: false }
       : { text: formatDate(deadline.date)!, title: deadline.date, raw: false };
   }
   if (type === "party") {

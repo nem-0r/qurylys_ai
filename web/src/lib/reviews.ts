@@ -1,6 +1,6 @@
 import type { PendingReview, ReviewDecision, SessionDecisionInput } from "./api/review-types";
 import { api, ApiError } from "./api/client";
-import { ru } from "./i18n";
+import { ru as defaultRu, type Dictionary } from "./i18n";
 
 export function reviewRoutesUnavailable(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404 && error.problem.type?.split("/").pop() === "http-404";
@@ -9,7 +9,7 @@ export function reviewRoutesUnavailable(error: unknown): boolean {
 export interface CorrectionSnapshot { documentId: string; reviewSeq: number }
 /** Reject detectable stale corrections before calling resume. The server still must
  * enforce these checks atomically; this preflight cannot close a concurrent race. */
-export async function resumeReviewedSession(projectId: string, sessionId: string, input: SessionDecisionInput, snapshot?: CorrectionSnapshot) {
+export async function resumeReviewedSession(projectId: string, sessionId: string, input: SessionDecisionInput, snapshot?: CorrectionSnapshot, ru: Dictionary = defaultRu) {
   if (input.decision === "correct") {
     if (!snapshot || !input.field_id) throw new Error(ru.reviewSession.invalidCorrection);
     if (typeof input.expected_field_seq !== "number" || !Number.isSafeInteger(input.expected_field_seq) || input.expected_field_seq < 0) throw new Error(ru.reviewSession.correctionSnapshotUnavailable);
@@ -37,7 +37,7 @@ export function reviewDecisions(pending: PendingReview): ReviewDecision[] {
   );
 }
 /** Build from the currently displayed finding, never from the advisory suggestion. */
-export function sessionDecision(pending: PendingReview, decision: ReviewDecision, comment: string, correction?: { fieldId: string; value: string }): SessionDecisionInput {
+export function sessionDecision(pending: PendingReview, decision: ReviewDecision, comment: string, correction?: { fieldId: string; value: string }, ru: Dictionary = defaultRu): SessionDecisionInput {
   if (!reviewDecisions(pending).includes(decision)) throw new Error(ru.reviewSession.invalidDecision);
   if (comment.length > 2000) throw new Error(ru.reviewSession.commentLimit);
   const result: SessionDecisionInput = {

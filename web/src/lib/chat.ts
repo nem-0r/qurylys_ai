@@ -1,3 +1,4 @@
+import { ru as defaultRu, type Dictionary } from "./i18n";
 import { ApiError } from "./api/client";
 import type { Citation } from "./api/chat-types";
 import type { DocumentPage } from "./api/types";
@@ -74,21 +75,10 @@ export function chatErrorKind(
     return "unavailable";
   return "other";
 }
-export function warningText(warning: string): string {
+export function warningText(warning: string, ru: Dictionary = defaultRu): string {
   const [code, ...rest] = warning.split(":");
   const detail = rest.join(":");
-  const labels: Record<string, string> = {
-    ungrounded_numbers: "Непроверенные числа — не подтверждены источниками",
-    unknown_citation_ref: "Неизвестные ссылки на источники",
-    document_contains_instruction_like_text:
-      "В документе найден текст, похожий на инструкции модели. Проверьте источник",
-    answer_without_citations: "Ответ не содержит ссылок на источники",
-    empty_answer: "Модель вернула пустой ответ",
-    timeout: "Превышено время ответа",
-    tool_arguments_invalid: "Некорректные аргументы инструментов",
-    max_iterations_reached: "Достигнут лимит шагов",
-    synthetic_data: "Синтетические данные: модель и инструменты не вызывались",
-  };
+  const labels: Record<string, string> = ru.chatWarnings;
   return `${labels[code] ?? code}${detail ? `: ${detail}` : ""}`;
 }
 /** Defense in depth for providers that include private reasoning tags in answer text. */
