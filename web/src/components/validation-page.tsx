@@ -2,9 +2,9 @@
 import { useI18n } from "./i18n-provider";
 import { enumLabel } from "@/lib/enum-label";
 import Link from "next/link";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Info } from "lucide-react";
-import { api, USE_MOCKS } from "@/lib/api/client";
+import { api, ApiError, USE_MOCKS } from "@/lib/api/client";
 import { FINDING_CATEGORIES, type FindingCategory, type FindingsPage } from "@/lib/api/types";
 import { useWorkspace } from "./providers";
 import { ApiProblem } from "./api-problem";
@@ -14,6 +14,7 @@ import { FINDING_TONES, statusTone, VALIDATION_RUN_TONES } from "@/lib/status";
 import { Badge } from "./ui/badge";
 import { StatusSummary } from "./ui/status-summary";
 import { Button } from "./ui/button";
+import { validationActionKey } from "@/lib/validation";
 
 export function ValidationResults({ data }: { data: FindingsPage }) {
   const { t, formatLocale } = useI18n();
@@ -50,18 +51,31 @@ function ValidationProject({ projectId }: { projectId: string }) {
   const { t } = useI18n();
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["findings", projectId], queryFn: () => api.findings(projectId) });
+  const mutationKey = [...validationActionKey(projectId), "run"];
+  const busy = useIsMutating({ mutationKey: validationActionKey(projectId) }) > 0;
+  const running = useIsMutating({ mutationKey, exact: true }) > 0;
   const mutation = useMutation({
+    mutationKey,
     mutationFn: () => api.validate(projectId),
-    onSuccess: async () => { await client.invalidateQueries({ queryKey: ["findings", projectId] }); },
+    retry: false,
+    // A lost POST response can still mean the run committed. Never replay it;
+    // read authoritative findings on both success and failure, even after navigation.
+    onSettled: async () => {
+      await client.invalidateQueries({ queryKey: ["findings", projectId] }).catch(() => {});
+    },
   });
   return <>
     <div className="validation-actions">
-      <Button disabled={mutation.isPending || query.isFetching} onClick={() => mutation.mutate()}>{mutation.isPending ? t.validation.starting : t.validation.start}</Button>
-      <Button variant="outline" disabled={mutation.isPending || query.isFetching} onClick={() => query.refetch()}>{t.validation.refresh}</Button>
+      <Button disabled={busy || query.isFetching} onClick={() => {
+        // MutationCache updates synchronously; React's pending render may follow later.
+        if (!client.isMutating({ mutationKey: validationActionKey(projectId) }) && !query.isFetching) mutation.mutate();
+      }}>{running ? t.validation.starting : t.validation.start}</Button>
+      <Button variant="outline" disabled={busy || query.isFetching} onClick={() => query.refetch()}>{t.validation.refresh}</Button>
       <Button asChild variant="outline"><Link href={`/reviews?project=${encodeURIComponent(projectId)}`}>{t.reviewSession.title}</Link></Button>
     </div>
     {USE_MOCKS && <p className="dataset-note">{t.validation.mockNote}</p>}
     <ApiProblem error={mutation.error} />
+    {mutation.error && (!(mutation.error instanceof ApiError) || mutation.error.status >= 500) && <p role="status" className="small muted">{t.validation.runUncertain}</p>}
     {query.isPending ? <Loading /> : query.isError ? <ErrorState retry={query.refetch} error={query.error} /> : <ValidationResults data={query.data} />}
   </>;
 }

@@ -14,6 +14,7 @@
     "smoke:http": "node scripts/smoke-http.mjs",
     "smoke:chat": "vitest run --config vitest.chat-smoke.config.mts",
     "smoke:validation": "vitest run --config vitest.validation-smoke.config.mts",
+    "smoke:validation-actions": "vitest run --config vitest.validation-actions-smoke.config.mts",
     "smoke:auth": "vitest run --config vitest.auth-smoke.config.mts",
     "smoke:projects": "vitest run --config vitest.projects-smoke.config.mts",
     "smoke:field-history": "vitest run --config vitest.field-history-smoke.config.mts",

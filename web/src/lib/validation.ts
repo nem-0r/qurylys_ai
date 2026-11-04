@@ -25,3 +25,6 @@ export function findingSources(finding: Pick<Finding, "evidence" | "document_id"
   }
   return Array.from(sources, ([href, label]) => ({ href, label }));
 }
+/** Shared per-project lock: a new run must not supersede a decision in flight. */
+export const validationActionKey = (projectId: string) => ["validation-action", projectId];
+export const findingActionKey = (projectId: string, id: string) => [...validationActionKey(projectId), "finding", id];

@@ -2,13 +2,13 @@
 import { useI18n } from "./i18n-provider";
 import { enumLabel } from "@/lib/enum-label";
 import Link from "next/link";
-import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
 import { api, ApiError } from "@/lib/api/client";
 import type { Finding, FindingUserStatus } from "@/lib/api/types";
 import { formatDecimal } from "@/lib/decimal";
-import { findingSources, findingTransitions } from "@/lib/validation";
+import { findingActionKey, findingSources, findingTransitions, validationActionKey } from "@/lib/validation";
 import { ApiProblem } from "./api-problem";
 import { ErrorState, Loading } from "./feedback";
 import { FINDING_TONES, statusTone } from "@/lib/status";
@@ -52,24 +52,34 @@ export function FindingHistory({ finding }: { finding: Finding }) {
   </details>;
 }
 
-function FindingReview({ id, projectId, close }: { id: string; projectId: string; close: () => void }) {
+function FindingReview({ id, projectId, close, onSaving }: { id: string; projectId: string; close: () => void; onSaving: (saving: boolean) => void }) {
   const { t } = useI18n();
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["finding", id], queryFn: () => api.finding(id), staleTime: 0 });
   const [status, setStatus] = useState<FindingUserStatus>("confirmed");
   const [comment, setComment] = useState("");
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const busy = useIsMutating({ mutationKey: validationActionKey(projectId) }) > 0;
   const mutation = useMutation({
+    mutationKey: findingActionKey(projectId, id),
+    retry: false,
     mutationFn: ({ version, target }: { version: number; target: FindingUserStatus }) => api.updateFinding(id, { status: target, expected_version: version, comment: comment.trim() || null }),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["findings", projectId] });
-      close();
+    onSuccess: async (receipt) => {
+      await client.cancelQueries({ queryKey: ["finding", id], exact: true });
+      client.setQueryData(["finding", id], receipt);
+      // A successful PATCH stays successful if a subsequent list read fails.
+      await client.invalidateQueries({ queryKey: ["findings", projectId] }).catch(() => {});
+      if (mounted.current) close();
     },
-    onError: (error) => {
-      if (error instanceof ApiError && error.status === 409) {
-        client.invalidateQueries({ queryKey: ["finding", id] });
-        client.invalidateQueries({ queryKey: ["findings", projectId] });
-      }
+    onError: async () => {
+      // A network/5xx failure can happen after commit just like a version conflict.
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["finding", id], exact: true }).catch(() => {}),
+        client.invalidateQueries({ queryKey: ["findings", projectId] }).catch(() => {}),
+      ]);
     },
+    onSettled: () => { if (mounted.current) onSaving(false); },
   });
   if (query.isPending) return <Loading />;
   if (query.isError) return <ErrorState error={query.error} retry={query.refetch} />;
@@ -79,17 +89,21 @@ function FindingReview({ id, projectId, close }: { id: string; projectId: string
   return <>
     <p>{finding.explanation}</p>
     <p className="small muted"><Badge tone={statusTone(FINDING_TONES, finding.status)}>{enumLabel(t.validation.statuses, finding.status, t.ui.unknownStatus)}</Badge> · v{finding.version}</p>
-    <form className="finding-review" onSubmit={(event) => {
+    <form className="finding-review" aria-busy={mutation.isPending} onSubmit={(event) => {
       event.preventDefault();
-      if (target && !query.isFetching && !mutation.isPending) mutation.mutate({ version: finding.version, target });
+      if (target && !query.isFetching && !client.isMutating({ mutationKey: validationActionKey(projectId) })) {
+        onSaving(true);
+        mutation.mutate({ version: finding.version, target });
+      }
     }}>
-      <label>{t.validation.decision}<select value={target ?? ""} onChange={(e) => setStatus(e.target.value as FindingUserStatus)} disabled={mutation.isPending || query.isFetching || !target}>
+      <label>{t.validation.decision}<select value={target ?? ""} onChange={(e) => setStatus(e.target.value as FindingUserStatus)} disabled={busy || query.isFetching || !target}>
         {options.map((option) => <option key={option} value={option}>{t.validation.statuses[option]}</option>)}
       </select></label>
       <label>{t.validation.comment}<textarea value={comment} onChange={(e) => setComment(e.target.value)} maxLength={2000} rows={3} disabled={mutation.isPending} /></label>
       <ApiProblem error={mutation.error} />
       {mutation.error instanceof ApiError && mutation.error.status === 409 && <p role="alert">{t.validation.conflict}</p>}
-      <Button type="submit" disabled={mutation.isPending || query.isFetching || !target}>{mutation.isPending ? t.validation.saving : t.validation.save}</Button>
+      {mutation.error && (!(mutation.error instanceof ApiError) || mutation.error.status >= 500) && <p role="status" className="small muted">{t.validation.decisionUncertain}</p>}
+      <Button type="submit" disabled={busy || query.isFetching || !target}>{mutation.isPending ? t.validation.saving : t.validation.save}</Button>
     </form>
     <FindingHistory finding={finding} />
   </>;
@@ -98,12 +112,17 @@ function FindingReview({ id, projectId, close }: { id: string; projectId: string
 export function FindingCard({ finding }: { finding: Finding }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const savingNow = useRef(false);
+  const onSaving = (next: boolean) => { savingNow.current = next; setSaving(next); };
   return <article className="finding">
     <FindingSummary finding={finding} />
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(next) => {
+      if (!savingNow.current) setOpen(next);
+    }}>
       <DialogTrigger asChild><Button variant="outline" size="sm">{t.validation.review}</Button></DialogTrigger>
-      <DialogContent title={t.validation.reviewTitle} description={t.validation.reviewDescription}>
-        {open && <FindingReview id={finding.id} projectId={finding.project_id} close={() => setOpen(false)} />}
+      <DialogContent title={t.validation.reviewTitle} description={t.validation.reviewDescription} dismissible={!saving}>
+        {open && <FindingReview id={finding.id} projectId={finding.project_id} onSaving={onSaving} close={() => { onSaving(false); setOpen(false); }} />}
       </DialogContent>
     </Dialog>
   </article>;

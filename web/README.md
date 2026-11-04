@@ -636,3 +636,38 @@ labels, glyphs and locale changes without introducing another job poll.
 The read-only `smoke:analyzer` command above also renders the new project summary
 from real job DTOs, checks its counts and verifies field method/source cues. It uses
 only the identified existing synthetic smoke project and does not upload or run models.
+
+## Validation action lifecycle
+
+Validation runs and finding decisions share a per-project mutation lock. Rapid
+events are checked against React Query's synchronous mutation cache before another
+POST/PATCH can start; pending renders also disable the controls. The lock survives
+navigation and prevents a rerun from superseding a decision still being saved.
+Finding dialogs stay open through saving and the findings refresh, including
+Escape, outside clicks and the close button. Locale changes preserve the operation.
+
+Neither operation retries automatically. After every validation attempt the client
+reads authoritative findings, including when a response is lost after commit.
+Failed finding saves refresh the detail, history and summary counts before allowing
+another decision. A confirmed PATCH cancels older detail reads and caches the actual
+receipt; a subsequent list-read failure cannot turn it into a failed save.
+RU/KK notices explain uncertain outcomes separately from definite API rejections.
+
+```sh
+npm test -- src/components/validation-actions.test.ts
+NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false \
+  WEB_VALIDATION_ACTIONS_SMOKE_PROJECT=<existing-validation-smoke-project-id> \
+  npm run smoke:validation-actions
+```
+
+The mounted jsdom smoke requires the project created by `smoke:validation`, checks
+its exact synthetic name/description and two fixture filenames before any mutation,
+then creates a new validation run and one finding decision through the real API.
+It simulates loss of the PATCH response after a real commit and verifies the new
+detail/version/history, refreshed list and RU/KK notices. It uploads no documents
+and calls no models. Evidence: `.smoke/validation-actions-api-smoke.json`.
+
+`WEB_STATUS_EVIDENCE=true npm test -- src/components/validation-actions.test.ts`
+also writes eight synthetic mounted DOM snapshots under `.smoke/validation-actions/`:
+`saving` and `uncertain` × RU/KK × light/dark. These supplement the status previews;
+they do not verify native focus, layout, wrapping or pixels in a browser.
