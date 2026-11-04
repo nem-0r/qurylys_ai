@@ -15,6 +15,9 @@ for i in $(seq 1 "$MAX_ITERS"); do
   while [ -n "$(git -C "$REPO" status --porcelain -- web)" ] && [ $waited -lt "$WAIT_COMMIT" ]; do
     sleep 60; waited=$((waited+60))
   done
+  # re-check after the (possibly long) waits so a STOP/GOAL_DONE set meanwhile is honoured
+  [ -f "$O/codex_reports/GOAL_DONE" ] && { echo "goal done"; exit 0; }
+  [ -f "$O/CODEX_STOP" ] && { echo "stop requested"; exit 0; }
   echo "[$(date '+%F %T')] iteration $i" >> "$LOGDIR/loop.log"
   "$O/codex_run.sh" "$O/CODEX_GOAL.md" "$LOGDIR/iter_$i.log" workspace-write
   echo "[$(date '+%F %T')] iteration $i rc=$?" >> "$LOGDIR/loop.log"
