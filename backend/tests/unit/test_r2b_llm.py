@@ -103,6 +103,6 @@ def test_r12_apply_llm_stage_carries_audit_record() -> None:
     new = apply_llm_stage(result, out, Path("x.pdf"), lambda _p: (mock(dict(GOOD)), None))
     a = new.llm_audit
     assert a is not None
-    assert a["provider"] == "mock" and a["prompt_version"] == "llmx-v1"
+    assert a["provider"] == "mock" and a["prompt_version"] == "llmx-v2"
     assert "СМР-45/2024" in a["raw_output"]["raw_text"]
     assert a["params"]["temperature"] == 0.0

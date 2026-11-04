@@ -127,7 +127,7 @@ def test_reprocess_with_llm_fills_only_the_unparsable_field(
 
     second = fields(client, doc_id)
     dl = second["completion_deadline"]
-    assert dl["method"] == "llm" and dl["rule_id"] == "llm.extract.llmx-v1"
+    assert dl["method"] == "llm" and dl["rule_id"] == "llm.extract.llmx-v2"
     assert dl["normalized_value"] == "2025-12-31" or "2025-12-31" in str(dl["normalized_value"])
     assert dl["evidence_status"] == "located"
     (ev,) = dl["evidence"]
@@ -139,10 +139,10 @@ def test_reprocess_with_llm_fills_only_the_unparsable_field(
     with session_factory() as s:
         run = s.scalars(select(ExtractionRun).order_by(ExtractionRun.created_at.desc())).first()
         assert run is not None
-        assert "llm" in run.methods and "llmx-v1:mock/mock-model" in run.pipeline_version
+        assert "llm" in run.methods and "llmx-v2:mock/mock-model" in run.pipeline_version
         # round-2 #12: invocation metadata and the raw model response are kept for audit
         assert run.provider == "mock" and run.model_id == "mock-model"
-        assert run.prompt_version == "llmx-v1" and run.params is not None
+        assert run.prompt_version == "llmx-v2" and run.params is not None
         assert run.raw_output is not None
         assert "HALLUCINATED-1" in run.raw_output["raw_text"]
         rows = s.scalars(

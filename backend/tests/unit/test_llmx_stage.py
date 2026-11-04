@@ -285,7 +285,7 @@ def test_rule_values_are_never_overwritten() -> None:
     assert by["customer"].method == "llm" and by["customer"].evidence
     assert by["total_amount"].normalized_decimal == Decimal("1250000.50")
     assert by["contract_date"].normalized_date is not None
-    assert "llm" in new.methods and "llmx-v1:mock/mock-model" in new.pipeline_version
+    assert "llm" in new.methods and "llmx-v2:mock/mock-model" in new.pipeline_version
     assert "llm" in new.stage_timings and not new.stage_errors
 
 

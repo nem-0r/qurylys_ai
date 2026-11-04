@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
+from qurylys.extraction.llm.guard import ROLE_MISMATCH, check_role, roles_key
 from qurylys.extraction.llm.locate import InvalidValue, Normalized, resolve
+from qurylys.extraction.llm.normalize import prenormalize
 from qurylys.extraction.llm.prompt import PROMPT_VERSION, build_request
 from qurylys.extraction.rules.text import PageText
 from qurylys.inference.base import LlmCallError, LlmProvider, ModelConfig
@@ -45,6 +47,8 @@ class LlmStageResult:
     raw_text: str | None = None  # model response, bounded to RAW_TEXT_LIMIT
     finish_reason: str | None = None
     prompt_version: str = PROMPT_VERSION
+    model_values: dict[str, str] = field(default_factory=dict)  # field -> string as returned
+    normalized: dict[str, str] = field(default_factory=dict)  # field -> "returned -> rewritten"
 
 
 def run_llm_stage(
@@ -82,8 +86,13 @@ def run_llm_stage(
         if not isinstance(value, str):
             res.rejected[name] = "non_string_value"
             continue
+        res.model_values[name] = value
+        fixed = prenormalize(vtype, value)
+        if fixed != value:
+            res.normalized[name] = f"{value} -> {fixed}"
         try:
-            r = resolve(name, vtype, value, pages)
+            r = resolve(name, vtype, fixed, pages)
+            check_role(name, r.parsed.raw, r.span, pages)
         except InvalidValue as exc:
             res.rejected[name] = str(exc)
             continue
@@ -107,4 +116,15 @@ def run_llm_stage(
                 evidence=ev,
             )
         )
+    _reject_identical_parties(res)
     return res
+
+
+def _reject_identical_parties(res: LlmStageResult) -> None:
+    """Customer and contractor are different parties; the same name for both is a role swap."""
+    by_name = {f.field_name: f for f in res.fields}
+    c, k = by_name.get("customer"), by_name.get("contractor")
+    if c is None or k is None or roles_key(c.raw_value) != roles_key(k.raw_value):
+        return
+    res.fields = [f for f in res.fields if f.field_name not in ("customer", "contractor")]
+    res.rejected["customer"] = res.rejected["contractor"] = ROLE_MISMATCH
