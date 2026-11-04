@@ -19,7 +19,8 @@ you can find. Read CLAUDE.md, README.md, docs/DECISIONS.md, .orchestrator/BOARD.
 2. B2 Playwright e2e (dev dependency, pinned): one happy path against the real local stack (backend 8001, mock or real LLM): create project → upload synthetic contract PDF → wait job → analyzer shows field + bbox overlay → approve field → validation page → assistant question renders tool trace. Plus axe accessibility checks on 5 main pages. Script `npm run e2e`; document how to run. (Browser control in your sandbox may be denied — then make it runnable and verify by HTTP+jsdom, and say so.)
 3. B3 documents list N+1: use the backend's project-level latest-job data (the orchestrator is adding `latest_job` to the documents list payload — check backend/src/qurylys/api/schemas.py; until it exists keep current behaviour) and poll once per project while any job is live; virtualize tables > 100 rows.
 4. B10 upload Idempotency-Key created once per file selection (retries reuse it); client-side size/type checks; upload progress (XHR).
-5. B6 error boundaries (global-error.tsx, boundaries around PdfViewer and chat), B12 chat abort button.
+5. Show `ChatAnswer.verified=false` prominently (answer was replaced because it contained numbers no tool returned) and the new review-session `resumable` flag + POST /reviews/{id}/recover action; documents list now has `latest_job` + `index_status` (show "индексируется/не проиндексирован").
+6. B6 error boundaries (global-error.tsx, boundaries around PdfViewer and chat), B12 chat abort button.
 
 ## OWNER PRIORITY (design — mostly done)
 Visual design pass on status communication, in the calm enterprise style of construction-tech
