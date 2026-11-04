@@ -58,7 +58,7 @@ class Settings(BaseSettings):
     # started with methods ["rule", "llm"]. Local Ollama by default; hosted needs
     # hosted_llm_enabled AND project.allow_hosted_llm.
     extraction_llm_provider: Literal["ollama", "openai_compatible", "mock"] = "ollama"
-    extraction_llm_model_id: str = "qwen3:4b"
+    extraction_llm_model_id: str = "qwen3:4b-instruct-2507-q4_K_M"
     extraction_llm_base_url: str | None = None  # openai_compatible only
     extraction_llm_max_chars: int = Field(default=30000, ge=500)
     extraction_llm_max_output_tokens: int = Field(default=512, ge=64)

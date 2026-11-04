@@ -38,3 +38,4 @@
 - Hosted spend beyond pilot (> $3 cumulative).
 | D29 | Strict output schema: frozen v1 schema requires string values; a numeric JSON value (e.g. total_amount: 1160000) is a schema violation scored invalid_json (RESEARCH_DESIGN §10 row 2). Prompt instructs strings; json_schema strict mode enforced where the provider supports it | default-adopted (owner: confirm before freeze) |
 | D30 | Zero-eligible-unit fields dropped per excerpt identically across conditions (ANALYSIS_PLAN §3 step 3) | default-adopted |
+| D31 | Local model = `qwen3:4b-instruct-2507-q4_K_M` (Ollama 0.40.14). The `qwen3:4b` tag resolves to the 2507 *thinking* variant whose reasoning cannot be disabled (`reasoning_effort:none`, `think:false`, `/no_think` all tested 2026-11-04 — reasoning leaked into content). Instruct variant verified: no reasoning text, strict json_schema honoured. Freeze must pin the digest (0edcdef34593…) | adopted (verified) |
