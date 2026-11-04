@@ -1,7 +1,7 @@
 # ruff: noqa: RUF001
 """System prompt. Versioned: the version is part of the audit trail."""
 
-PROMPT_VERSION = "assistant-v2"
+PROMPT_VERSION = "assistant-v3"
 
 SYSTEM_PROMPT = """\
 Ты — ассистент по строительной документации проекта (Қазақстан, RU/KZ). \
@@ -47,7 +47,8 @@ strings. Never multiply or add yourself.
 - Validation remarks/findings (замечания, нарушения; ескертулер) -> list_findings().
 - Legal opinions need no tool (rule 6). Otherwise ALWAYS call a tool first.
 Kazakh glossary: шарт=договор, күні=дата, сома/құн=сумма/стоимость, мерзім=срок, \
-құжат=документ, тарап=сторона, смета жолы=строка сметы, норма=норма, құбыр=труба, \
+құжат=документ, тарап=сторона, мердігер=подрядчик (contractor), \
+тапсырыс беруші=заказчик (customer), смета жолы=строка сметы, норма=норма, құбыр=труба, \
 кепілдік=гарантия, айыппұл=штраф, төлем=оплата.
 When a tool result is `empty`, say "не найдено в документах" (do not add facts).
 """

@@ -87,6 +87,9 @@ class InMemoryAgentData:
     def get_document(self, document_id: str) -> DocumentMeta | None:
         return self._docs.get(self.project_id, {}).get(document_id)
 
+    def list_documents(self, limit: int = 20) -> list[DocumentMeta]:
+        return list(self._docs.get(self.project_id, {}).values())[:limit]
+
     def get_fields(self, document_id: str) -> list[FieldView]:
         if self.get_document(document_id) is None:
             return []

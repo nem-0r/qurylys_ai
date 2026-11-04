@@ -139,7 +139,11 @@ class AgentRunner:
     ) -> ChatAnswer:
         started = time.monotonic()
         tools = self._rt.langchain_tools()
-        messages: list[BaseMessage] = [SystemMessage(SYSTEM_PROMPT), HumanMessage(message)]
+        messages: list[BaseMessage] = [SystemMessage(SYSTEM_PROMPT)]
+        catalog = self._rt.document_catalog()
+        if catalog:
+            messages.append(SystemMessage(catalog))
+        messages.append(HumanMessage(message))
         citations: dict[str, Citation] = {}
         tool_texts: list[str] = [message]
         warnings: list[str] = []

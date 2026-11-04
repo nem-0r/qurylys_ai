@@ -198,3 +198,16 @@ def test_runner_requires_guarded_chat() -> None:
 
 def test_llm_error_type_is_infra() -> None:
     assert issubclass(AgentFailure, Exception) and LlmCallError("x").kind.value == "infra"
+
+
+def test_model_context_lists_real_document_ids_of_the_bound_project_only() -> None:
+    """QA regression: a 4B model invented 'doc_123' for field questions and then gave up, so the
+    server now tells it the project's real ids (and never another project's)."""
+    not_found = ai("не найдено в документах")
+    runner, model, _ledger, _sink = make([not_found, ai("не найдено в документах")])
+    runner.run("Кто подрядчик?")
+    first_call = model.seen[0]
+    catalog = [m for m in first_call if isinstance(m, SystemMessage)][1].content
+    assert f"document_id={DOC_P}" in catalog
+    assert DOC_Q not in catalog
+    assert "never invent ids" in catalog

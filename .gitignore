@@ -25,3 +25,4 @@ datasets/research/*
 .DS_Store
 !.env.prod.example
 backups/
+celerybeat-schedule*

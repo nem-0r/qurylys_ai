@@ -131,3 +131,22 @@ def test_failed_pipeline_is_a_permanent_error(error_type: str, category: str) ->
     with pytest.raises(PermanentPipelineError) as exc:
         adapt(result)
     assert exc.value.category == category
+
+
+@pytest.mark.parametrize(
+    ("pdf_name", "expected"),
+    [
+        ("contract_ru.pdf", "ru"),
+        ("contract_kk.pdf", "kk"),
+        ("contract_mixed.pdf", {"mixed", "kk"}),
+    ],
+)
+def test_runner_sets_document_language_not_unknown(pdf_name: str, expected: str | set[str]) -> None:
+    """QA regression: documents.language stayed 'unknown' for every upload (runner never set it)."""
+    from pathlib import Path
+
+    from qurylys.jobs.pymupdf_runner import PymupdfPipelineRunner
+
+    path = Path(__file__).resolve().parents[3] / "datasets" / "synthetic" / pdf_name
+    language = PymupdfPipelineRunner().run(path).language
+    assert language in (expected if isinstance(expected, set) else {expected})

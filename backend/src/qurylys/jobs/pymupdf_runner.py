@@ -26,6 +26,7 @@ from qurylys.jobs.runner import (
     PermanentPipelineError,
     PipelineOutput,
 )
+from qurylys.retrieval.chunking import detect_language
 
 PIPELINE_VERSION = "pymupdf-rules-1"
 
@@ -298,6 +299,21 @@ def apply_llm_stage(
     )
 
 
+def detect_document_language(pages: Sequence[PageText]) -> str:
+    """ru | kk | mixed | unknown from page text (documents.language; never left at the default).
+
+    Pages are classified one by one; both ru and kk pages -> ``mixed``. A single page (or a
+    document whose pages agree) takes the whole-text verdict, so Kazakh-only letters in a mostly
+    Russian page still yield ``kk`` per ``detect_language``'s threshold."""
+    per_page = {detect_language(p.text) for p in pages} - {"und"}
+    if per_page == {"ru", "kk"}:
+        return "mixed" if len(pages) > 1 else "kk"
+    if len(per_page) == 1:
+        return per_page.pop()
+    whole = detect_language("\n".join(p.text for p in pages))
+    return "unknown" if whole == "und" else whole
+
+
 class PymupdfPipelineRunner:
     def __init__(
         self,
@@ -310,8 +326,10 @@ class PymupdfPipelineRunner:
 
     def run(self, pdf_path: Path, methods: Sequence[str] | None = None) -> PipelineOutput:
         result = pipeline.run(pdf_path)
-        ocr_text = {t.page_no: t.text for t in _page_texts(result) if t.page_no in result.ocr_pages}
+        texts = _page_texts(result)
+        ocr_text = {t.page_no: t.text for t in texts if t.page_no in result.ocr_pages}
         output = extract_boq(pdf_path, adapt(result), ocr_text=ocr_text)
+        output = replace(output, language=detect_document_language(texts))
         if "llm" not in (methods or ("rule",)):
             return output
         from qurylys.core.config import get_settings

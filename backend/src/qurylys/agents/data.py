@@ -173,6 +173,28 @@ class SqlAgentData:
             created_at=d.created_at.isoformat(),
         )
 
+    def list_documents(self, limit: int = 20) -> list[DocumentMeta]:
+        """Newest-first documents of the bound project (ids the model may pass to tools)."""
+        with self._db() as s:
+            rows = s.scalars(
+                select(Document)
+                .where(Document.project_id == self._project_id)
+                .order_by(Document.created_at.desc(), Document.id.desc())
+                .limit(limit)
+            )
+            return [
+                DocumentMeta(
+                    document_id=str(d.id),
+                    filename=d.filename_original,
+                    doc_type=d.doc_type,
+                    language=d.language,
+                    page_count=d.page_count,
+                    status=d.status,
+                    created_at=d.created_at.isoformat(),
+                )
+                for d in rows
+            ]
+
     def get_fields(self, document_id: str) -> list[FieldView]:
         with self._db() as s:
             return self._get_fields(s, document_id)
