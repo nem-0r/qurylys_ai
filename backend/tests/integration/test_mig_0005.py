@@ -295,7 +295,11 @@ def test_reserve_release_and_expiry(sf: sessionmaker[Session]) -> None:
     led.release(r1)  # idempotent
     r2 = led.reserve("chat", Decimal("0.60"), cap, ttl_s=0.0)  # expires immediately
     assert r2 is not None
-    led.reserve("chat", Decimal("0.90"), cap)  # expired reservation ignored
+    # r2.0 expired unreleased: NOT forgotten (r2 round-2 #5) -- charged to the ledger
+    with pytest.raises(BudgetExceededError):
+        led.reserve("chat", Decimal("0.50"), cap)
+    led.reserve("chat", Decimal("0.30"), cap)
+    assert led.hosted_spend_usd() == Decimal("0.90")
     with sf() as s:
         assert s.scalar(select(func.count()).select_from(LlmBudgetReservation)) == 3
 

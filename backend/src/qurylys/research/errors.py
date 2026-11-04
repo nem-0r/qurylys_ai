@@ -49,3 +49,10 @@ class RunRefusedError(ResearchError):
 class InvalidTransitionError(ResearchError):
     slug = "invalid-run-transition"
     status = 409
+
+
+class ModelIdentityError(ResearchError):
+    """The model actually served differs from the frozen identity (digest). Nothing was sent."""
+
+    slug = "model-identity-mismatch"
+    status = 409

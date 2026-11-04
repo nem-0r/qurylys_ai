@@ -258,7 +258,7 @@ def test_migration_0006_up_down_up_and_check(engine: Engine) -> None:
     cfg.set_main_option(
         "sqlalchemy.url", url.render_as_string(hide_password=False).replace("%", "%%")
     )
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["0006"]
+    assert ScriptDirectory.from_config(cfg).get_heads() == ["0007"]
 
     def has_methods() -> bool:
         with engine.connect() as c:
@@ -304,3 +304,24 @@ def test_migration_0006_up_down_up_and_check(engine: Engine) -> None:
         c.execute(text("SET LOCAL session_replication_role = replica"))
         c.execute(text("TRUNCATE project CASCADE"))
     create_engine(url).dispose()
+
+
+def test_r2b_unlocated_llm_finding_for_upload_without_doc_type(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    """Round-2 #13: an upload without doc_type (stored as 'unknown') still gets the warning."""
+    from dataclasses import replace
+
+    r = upload(client, project_id, make_pdf("c"), "c.pdf")
+    run_job(
+        uuid.UUID(r.json()["job_id"]),
+        session_factory=session_factory,
+        storage=storage,
+        runner=StubRunner(replace(_llm_output(), doc_type="unknown")),
+    )
+    validate(client, project_id)
+    (f,) = by_rule(findings(client, project_id), "llm.unlocated.v1")
+    assert f["details"]["field"] == "completion_deadline"

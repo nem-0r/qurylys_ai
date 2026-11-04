@@ -7,6 +7,7 @@ hosted calls must pass the budget guard first.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any, Protocol
@@ -122,3 +123,19 @@ class LlmProvider(Protocol):
     def is_hosted(self) -> bool: ...
 
     def complete_structured(self, request: StructuredRequest) -> LlmResponse: ...
+
+
+@dataclass(frozen=True)
+class HeldReservation:
+    """A budget reservation a guard left OPEN for its caller to settle atomically with the
+    attempt's ledger row (the research runner). `estimate_usd` is the pessimistic charge."""
+
+    id: Any
+    estimate_usd: Decimal
+
+
+class ReservationHolding(Protocol):
+    """Optional provider hook (additive): hand over the reservation of the last call made on
+    this thread, if the provider was built to retain it. Absent / None = nothing to settle."""
+
+    def take_held_reservation(self) -> HeldReservation | None: ...

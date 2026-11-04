@@ -46,6 +46,7 @@ from qurylys.inference.base import (
     BudgetExceededError,
     CallPurpose,
     FailureKind,
+    HeldReservation,
     LedgerEntry,
     LedgerWriter,
     LlmCallError,
@@ -53,7 +54,7 @@ from qurylys.inference.base import (
     ModelConfig,
     StructuredRequest,
 )
-from qurylys.research.errors import ResearchError
+from qurylys.research.errors import ModelIdentityError, ResearchError
 from qurylys.research.experiments import recover_orphans
 from qurylys.research.freeze import verify_frozen
 from qurylys.research.invocation import (
@@ -61,7 +62,7 @@ from qurylys.research.invocation import (
     invocation_mismatch,
     retry_policy,
 )
-from qurylys.research.ledger import ledger_row
+from qurylys.research.ledger import ledger_row, lock_budget, release_in_session
 from qurylys.research.plan import build_call_plan as build_call_plan  # re-export
 
 log = logging.getLogger(__name__)
@@ -186,6 +187,7 @@ def _commit_attempt(
     claim: _Claim,
     entry: LedgerEntry | None,
     terminal: dict[str, Any] | None,
+    held: HeldReservation | None = None,
 ) -> bool:
     """One transaction: (optional) fenced terminal write + the attempt's ledger row.
 
@@ -193,6 +195,8 @@ def _commit_attempt(
     happened and may be billed) and marked as not used.
     """
     with session_factory.begin() as s:
+        if held is not None:
+            lock_budget(s)  # ledger row + release become visible to reserve() together
         won = _mark_terminal(s, claim, terminal) if terminal is not None else True
         if entry is not None:
             if not won:
@@ -201,14 +205,22 @@ def _commit_attempt(
                     update={"error": f"{note}; {entry.error}" if entry.error else note}
                 )
             s.add(ledger_row(entry))
+        if held is not None:
+            s.flush()
+            release_in_session(s, held.id)
     return won
 
 
 def _release(
-    session_factory: sessionmaker[Session], claim: _Claim, entry: LedgerEntry | None
+    session_factory: sessionmaker[Session],
+    claim: _Claim,
+    entry: LedgerEntry | None,
+    held: HeldReservation | None = None,
 ) -> None:
     """Budget refusal / refused invocation: no request was made, so the attempt does not count."""
     with session_factory.begin() as s:
+        if held is not None:
+            lock_budget(s)
         s.execute(
             update(ModelCall)
             .where(_fenced(claim))
@@ -216,6 +228,20 @@ def _release(
         )
         if entry is not None:
             s.add(ledger_row(entry))
+        if held is not None:
+            s.flush()
+            release_in_session(s, held.id)
+
+
+def _take_held(provider: Any) -> HeldReservation | None:
+    take = getattr(provider, "take_held_reservation", None)
+    held: HeldReservation | None = take() if callable(take) else None
+    return held
+
+
+def _charge(held: HeldReservation | None, possibly_billed: bool) -> Decimal | None:
+    """Pessimistic charge for an attempt that may have been billed (Codex round-2 #3)."""
+    return held.estimate_usd if (held is not None and possibly_billed) else None
 
 
 def _unclaim(session_factory: sessionmaker[Session], claim: _Claim) -> None:
@@ -277,39 +303,68 @@ def execute_call(
         attempts = bumped
         try:
             resp = active.complete_structured(claim.request)
+        except ModelIdentityError as exc:  # nothing was sent: the attempt does not count
+            _release(session_factory, claim, None, _take_held(active))
+            raise InvocationMismatchError(str(exc)) from exc
         except BudgetExceededError as exc:
             _release(
                 session_factory,
                 claim,
                 entry(attempts, "budget_refused", failure_kind=FailureKind.INFRA, error=str(exc)),
+                _take_held(active),
             )
             return CallResult.BUDGET_STOP
         except LlmCallError as exc:
+            held = _take_held(active)
+            charged = _charge(held, exc.possibly_billed)
             if exc.kind is FailureKind.MODEL:
                 _commit_attempt(
                     session_factory,
                     claim,
-                    entry(attempts, "model_failure", failure_kind=exc.kind, error=str(exc)),
+                    entry(
+                        attempts,
+                        "model_failure",
+                        failure_kind=exc.kind,
+                        error=str(exc),
+                        cost_usd=charged,
+                    ),
                     {"outcome": "schema_error", "failure_kind": "model", "error": str(exc)},
+                    held,
                 )
                 return CallResult.EXECUTED
             last_error = str(exc)
             if not _commit_attempt(
                 session_factory,
                 claim,
-                entry(attempts, "infra_failure", failure_kind=exc.kind, error=last_error),
+                entry(
+                    attempts,
+                    "infra_failure",
+                    failure_kind=exc.kind,
+                    error=last_error,
+                    cost_usd=charged,
+                ),
                 None,
+                held,
             ):
                 return CallResult.SKIPPED
         except Exception as exc:  # adapter bug / unknown error: treat as infra, keep the text
+            held = _take_held(active)
             last_error = f"{type(exc).__name__}: {exc}"
             _commit_attempt(
                 session_factory,
                 claim,
-                entry(attempts, "infra_failure", failure_kind=FailureKind.INFRA, error=last_error),
+                entry(
+                    attempts,
+                    "infra_failure",
+                    failure_kind=FailureKind.INFRA,
+                    error=last_error,
+                    cost_usd=_charge(held, True),  # unknown whether it was billed: charge
+                ),
                 None,
+                held,
             )
         else:
+            held = _take_held(active)
             # Outcome from the raw text against the frozen schema (same rule as the scorer).
             outcome, err = classify_output(claim.doc_type, resp.raw_text, schema)
             if outcome == "ok" and output_validator is not None:
@@ -317,6 +372,9 @@ def execute_call(
                 if err:
                     outcome = "schema_error"
             kind = "none" if outcome == "ok" else "model"
+            cost = resp.cost_usd
+            if cost is None:
+                cost = _charge(held, True)  # hosted response without usage: pessimistic
             _commit_attempt(
                 session_factory,
                 claim,
@@ -327,7 +385,7 @@ def execute_call(
                     error=err,
                     input_tokens=resp.input_tokens,
                     output_tokens=resp.output_tokens,
-                    cost_usd=resp.cost_usd,
+                    cost_usd=cost,
                     latency_ms=resp.latency_ms,
                 ),
                 {
@@ -338,6 +396,7 @@ def execute_call(
                     "parsed_output": resp.parsed,
                     "error": err,
                 },
+                held,
             )
             return CallResult.EXECUTED
         if attempts < max_attempts:

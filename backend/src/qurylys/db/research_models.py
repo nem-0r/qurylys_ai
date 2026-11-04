@@ -429,6 +429,9 @@ class LlmBudgetReservation(Base):
     created_at: Mapped[datetime] = _ts()
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # provenance, so an expired unreleased hold can be charged to the ledger (never forgotten)
+    provider: Mapped[str | None] = mapped_column(Text)
+    model_id: Mapped[str | None] = mapped_column(Text)
 
 
 class LlmCallLedger(Base):

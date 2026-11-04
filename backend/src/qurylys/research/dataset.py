@@ -590,7 +590,9 @@ def freeze_dataset(
     kappa_fn: KappaFn | None = None,
 ) -> ResearchDataset:
     """Validate then freeze: stores content_hash and frozen_at (server time). Caller commits."""
-    dataset = session.get(ResearchDataset, dataset_id)
+    # Lock FIRST (#8): child writers take FOR SHARE on the dataset in their triggers, so nothing
+    # can change between the validation/hash reads below and the frozen_at write.
+    dataset = session.get(ResearchDataset, dataset_id, with_for_update=True)
     if dataset is None:
         raise NotFoundError("dataset not found")
     if dataset.frozen_at is not None:

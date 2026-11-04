@@ -11,21 +11,30 @@ from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
+import httpx
 from sqlalchemy.orm import Session, sessionmaker
 
 from qurylys.core.config import Settings, get_settings
 from qurylys.db.research_models import ExperimentConfig
 from qurylys.inference.base import (
+    CallPurpose,
+    HeldReservation,
     LedgerEntry,
     LlmProvider,
     LlmResponse,
     ModelConfig,
     StructuredRequest,
 )
-from qurylys.inference.factory import build_guarded_provider, build_provider
+from qurylys.inference.budget import BudgetGuard
+from qurylys.inference.factory import build_provider
 from qurylys.inference.mock import MockLlm
-from qurylys.research.errors import NotFoundError, ResearchError
+from qurylys.research.errors import ModelIdentityError, NotFoundError, ResearchError
 from qurylys.research.ledger import DbLedgerWriter
+from qurylys.research.model_identity import (
+    DigestFetcher,
+    normalize_digest,
+    ollama_digest_fetcher,
+)
 
 PROVIDER_FOR_KIND = {"mock": "mock", "ollama": "ollama", "hosted": "openai_compatible"}
 ProviderFactory = Callable[[ModelConfig], LlmProvider]
@@ -55,9 +64,11 @@ class DefaultMock:
         return self._inner.complete_structured(request)
 
 
-class SpendOnlyLedger:
-    """BudgetGuard reads spend from the DB but does not write: the runner already records every
-    attempt (with run/call ids); a second writer would double-count hosted spend."""
+class ResearchLedger:
+    """Ledger handed to the BudgetGuard of a research provider. The guard RESERVES budget through
+    the DB (cross-process, advisory-locked) but never records or releases: the runner writes the
+    attempt row, the terminal result and the reservation release in ONE transaction (a second
+    writer would double-count, a separate release would open a gap)."""
 
     def __init__(self, real: DbLedgerWriter) -> None:
         self._real = real
@@ -67,6 +78,25 @@ class SpendOnlyLedger:
 
     def hosted_spend_usd(self) -> Decimal:
         return self._real.hosted_spend_usd()
+
+    def reserve(
+        self,
+        purpose: str,
+        estimate_usd: Decimal,
+        budget_usd: Decimal,
+        *,
+        provider: str | None = None,
+        model_id: str | None = None,
+    ) -> Any:
+        return self._real.reserve(
+            purpose, estimate_usd, budget_usd, provider=provider, model_id=model_id
+        )
+
+    def release(self, reservation_id: Any) -> None:  # pragma: no cover - guard retains instead
+        self._real.release(reservation_id)
+
+
+SpendOnlyLedger = ResearchLedger  # old name
 
 
 class CostFilling:
@@ -85,11 +115,43 @@ class CostFilling:
     def is_hosted(self) -> bool:
         return bool(self._inner.is_hosted)
 
+    def take_held_reservation(self) -> HeldReservation | None:
+        take = getattr(self._inner, "take_held_reservation", None)
+        held: HeldReservation | None = take() if callable(take) else None
+        return held
+
     def complete_structured(self, request: StructuredRequest) -> LlmResponse:
         resp: LlmResponse = self._inner.complete_structured(request)
         if resp.cost_usd is None and self.is_hosted:
             resp = resp.model_copy(update={"cost_usd": self._inner.estimate_cost_usd(request)})
         return resp
+
+
+class DigestVerified:
+    """Refuses to call a local model whose served digest differs from the frozen one (#14)."""
+
+    def __init__(self, inner: LlmProvider, expected_digest: str, fetch: DigestFetcher) -> None:
+        self._inner = inner
+        self._expected = normalize_digest(expected_digest)
+        self._fetch = fetch
+
+    @property
+    def config(self) -> ModelConfig:
+        return self._inner.config
+
+    @property
+    def is_hosted(self) -> bool:
+        return self._inner.is_hosted
+
+    def complete_structured(self, request: StructuredRequest) -> LlmResponse:
+        model_id = self._inner.config.model_id
+        actual = normalize_digest(self._fetch(model_id))
+        if actual != self._expected:
+            raise ModelIdentityError(
+                f"served model {model_id!r} digest {actual or 'unknown'} != frozen "
+                f"{self._expected}; refusing to call"
+            )
+        return self._inner.complete_structured(request)
 
 
 def build_provider_factory(
@@ -99,6 +161,7 @@ def build_provider_factory(
     ledger: DbLedgerWriter,
     *,
     confirmed_hosted: bool,
+    transport: httpx.BaseTransport | None = None,
 ) -> ProviderFactory:
     """Factory for ``config`` (kind = mock | ollama | hosted); refuses unsafe hosted use."""
     if PROVIDER_FOR_KIND.get(kind) != config.provider:
@@ -120,10 +183,27 @@ def build_provider_factory(
             if kind == "mock":
                 cache[key] = DefaultMock(cfg)
             elif kind == "ollama":
-                cache[key] = build_provider(cfg, settings)
+                local = build_provider(cfg, settings, transport=transport)
+                cache[key] = (
+                    DigestVerified(
+                        local,
+                        config.model_digest,
+                        ollama_digest_fetcher(settings.ollama_base_url, transport=transport),
+                    )
+                    if config.model_digest
+                    else local
+                )
             else:
                 cache[key] = CostFilling(
-                    build_guarded_provider(cfg, settings, SpendOnlyLedger(ledger))
+                    BudgetGuard(
+                        build_provider(cfg, settings, transport=transport),
+                        ResearchLedger(ledger),
+                        hosted_enabled=settings.hosted_llm_enabled,
+                        budget_usd=settings.hosted_llm_budget_usd,
+                        prices=settings.llm_prices,
+                        purpose=CallPurpose.RESEARCH,
+                        retain_reservation=True,
+                    )
                 )
         return cache[key]
 
