@@ -13,7 +13,24 @@ CODEX_MODEL="${CODEX_MODEL:-gpt-6.1-sol}"; CODEX_EFFORT="${CODEX_EFFORT:-high}"
 NET=(-c sandbox_workspace_write.network_access=true -m "$CODEX_MODEL" -c model_reasoning_effort="$CODEX_EFFORT")
 
 : > "$LOG"; echo "[$(date '+%F %T')] start $TASK_FILE" >> "$LOG"
-codex exec -C "$REPO" -s "$SANDBOX" "${NET[@]}" --skip-git-repo-check - < "$TASK_FILE" >> "$LOG" 2>&1
+# Stall watchdog: kill the run if the log has not grown for CODEX_STALL_S seconds (default 1200).
+STALL="${CODEX_STALL_S:-1200}"
+run_with_watchdog() {
+  "$@" >> "$LOG" 2>&1 &
+  local pid=$! last size idle=0
+  last=$(wc -c < "$LOG")
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep 30; size=$(wc -c < "$LOG")
+    if [ "$size" -eq "$last" ]; then idle=$((idle+30)); else idle=0; last=$size; fi
+    if [ "$idle" -ge "$STALL" ]; then
+      echo "[$(date '+%F %T')] STALLED ${STALL}s without output — killing pid $pid" >> "$LOG"
+      pkill -P "$pid" 2>/dev/null; kill "$pid" 2>/dev/null; sleep 5; kill -9 "$pid" 2>/dev/null
+      wait "$pid" 2>/dev/null; return 124
+    fi
+  done
+  wait "$pid"
+}
+run_with_watchdog codex exec -C "$REPO" -s "$SANDBOX" "${NET[@]}" --skip-git-repo-check - < "$TASK_FILE"
 rc=$?
 while [ $rc -ne 0 ] && tail -n 40 "$LOG" | grep -Eqi "$LIMIT_RE"; do
   if [ "$(date +%s)" -ge "$deadline" ]; then
