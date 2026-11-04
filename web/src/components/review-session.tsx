@@ -136,13 +136,23 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
   const router = useRouter();
   const client = useQueryClient();
   const [restore, setRestore] = useState("");
+  // One action owns both its request and reconciliation, including the event
+  // batch before React renders disabled controls.
+  const sending = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const queryKey = ["review-session", projectId, sessionId];
   const query = useQuery({
     queryKey, queryFn: () => api.reviewSession(sessionId), enabled: !!sessionId,
     staleTime: 0, refetchOnWindowFocus: false, retry: false,
   });
   const invalidateProject = async () => {
-    await Promise.all([
+    // Refresh failures must not turn an accepted decision into a failed POST
+    // or overwrite its receipt with a reconciliation read.
+    await Promise.allSettled([
       client.invalidateQueries({ queryKey: ["findings", projectId] }),
       client.invalidateQueries({ queryKey: ["fields"] }),
       client.invalidateQueries({ queryKey: ["finding"] }),
@@ -153,30 +163,38 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
     mutationFn: () => api.startReview(projectId), retry: false,
     onSuccess: async (session) => {
       client.setQueryData(["review-session", projectId, session.session_id], session);
-      router.push(sessionHref(projectId, session.session_id));
+      if (mounted.current) router.push(sessionHref(projectId, session.session_id));
       await invalidateProject();
     },
     onError: invalidateProject,
+    onSettled: () => { sending.current = false; },
   });
   const resume = useMutation({
     mutationFn: ({ input, snapshot }: { input: SessionDecisionInput; snapshot?: CorrectionSnapshot }) => resumeReviewedSession(projectId, sessionId, input, snapshot, t), retry: false,
     onSuccess: async (session) => { client.setQueryData(queryKey, session); await invalidateProject(); },
     // A resume can advance the graph even when it returns 409/422 or loses its response.
     // Always inspect checkpoint/history before allowing another manual decision.
-    onError: async () => { await query.refetch(); await invalidateProject(); },
+    onError: async () => { await Promise.allSettled([query.refetch(), invalidateProject()]); },
+    onSettled: () => { sending.current = false; },
   });
   const wrongProject = query.data && query.data.project_id !== projectId;
-  const active = query.data?.status === "awaiting_review" && !wrongProject;
+  const active = (query.data?.status === "awaiting_review" && !wrongProject) || start.data?.status === "awaiting_review";
   const busy = start.isPending || resume.isPending || query.isFetching;
-  return <section className="panel review-session" aria-label={text.title}>
+  const startBlocked = busy || !!active || (!!sessionId && (!query.data || query.isError));
+  const linkedSessionId = sessionId || start.data?.session_id;
+  return <section className="panel review-session" aria-label={text.title} aria-busy={busy}>
     <h2>{text.title}</h2><p>{text.description}</p><p className="small muted">{USE_MOCKS ? text.mockNote : text.startNote}</p>
     <div className="validation-actions">
-      <Button onClick={() => start.mutate()} disabled={busy || !!active || (!!sessionId && (!query.data || query.isError))}>{start.isPending ? text.starting : text.start}</Button>
+      <Button onClick={() => {
+        if (sending.current || startBlocked) return;
+        sending.current = true;
+        start.mutate();
+      }} disabled={startBlocked}>{start.isPending ? text.starting : text.start}</Button>
       {sessionId && <Button variant="outline" disabled={busy} onClick={() => query.refetch()}>{text.refresh}</Button>}
-      {sessionId && <Link className="text-link" href={sessionHref(projectId, sessionId)}>{text.permalink}</Link>}
+      {linkedSessionId && <Link className="text-link" href={sessionHref(projectId, linkedSessionId)}>{text.permalink}</Link>}
       {sessionId && <Link className="text-link" href={sessionHref(projectId)}>{text.clear}</Link>}
     </div>
-    {!sessionId && <form className="review-restore" onSubmit={(event) => { event.preventDefault(); if (restore.trim()) router.push(sessionHref(projectId, restore.trim())); }}>
+    {!sessionId && <form className="review-restore" onSubmit={(event) => { event.preventDefault(); if (!sending.current && !busy && restore.trim()) router.push(sessionHref(projectId, restore.trim())); }}>
       <label>{text.sessionId}<input value={restore} onChange={(event) => setRestore(event.target.value)} required maxLength={120} /></label>
       <Button variant="outline" type="submit" disabled={busy || !restore.trim()}>{text.open}</Button>
     </form>}
@@ -189,7 +207,11 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
       {resume.error && <p role="alert">{text.reloadError}</p>}
       {query.data.pending && query.data.status === "awaiting_review" && <ReviewDecisionForm
         key={`${query.data.pending.finding.id}:${query.data.pending.finding.version}:${JSON.stringify(query.data.pending.finding.field_seqs)}:${query.data.history.length}`}
-        pending={query.data.pending} projectId={projectId} busy={busy} submit={(input, snapshot) => resume.mutate({ input, snapshot })}
+        pending={query.data.pending} projectId={projectId} busy={busy} submit={(input, snapshot) => {
+          if (sending.current || busy || !active) return;
+          sending.current = true;
+          resume.mutate({ input, snapshot });
+        }}
       />}
     </>)}
   </section>;

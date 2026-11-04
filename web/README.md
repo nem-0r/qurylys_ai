@@ -354,6 +354,37 @@ transaction. Confirmation/dismissal
 use the backend's finding-version check. Every resume error refreshes session and
 project data; decisions are never automatically replayed.
 
+Start and resume share a synchronous action guard. Rapid clicks or submit events
+cannot issue duplicate POSTs before React renders disabled controls. The session
+panel exposes its busy state and remains locked through project-data refresh and,
+after a failed resume, checkpoint reconciliation. A failed checkpoint read hides
+the decision form until an explicit successful refresh. A confirmed POST receipt
+stays successful when refreshing related queries fails.
+
+Navigating to another project/session unmounts the old controller. Its pending
+request can still populate the original session cache, but cannot navigate back
+over the current page. A start receipt also exposes a session link while router
+navigation is pending and prevents starting the same active workflow again.
+There is no server-side start idempotency or session-list API: an explicit retry
+after a lost start response can still create another session.
+
+`npm test -- src/components/review-session-lifecycle.test.ts` mounts React in jsdom
+and checks rapid events, deferred requests/refreshes, project/session navigation,
+success versus refresh errors, reconciliation and RU/KK changes. API calls and
+router navigation are stubbed; browser focus, keyboard and layout need separate QA.
+
+```sh
+NEXT_PUBLIC_API_URL=http://localhost:8001 NEXT_PUBLIC_USE_MOCKS=false npm run smoke:review-start
+```
+
+This focused HTTP check creates two empty synthetic projects, starts isolated
+sessions, restores their persisted receipts and verifies that a terminal-session
+decision returns 409 without modifying the checkpoint. It records whether the
+running schema exposes `expected_field_seq`, without claiming correction coverage.
+No uploads, workers or model analysis are involved. Evidence:
+`.smoke/review-start-api-smoke.json`. The broader `smoke:reviews` below separately
+requires the current correction schema and exercises pending decisions.
+
 Model suggestions are labelled advisory, with their own real evidence links, and
 never preselect a decision or correction. History includes applied and rejected
 server decisions. Incomplete/truncated reports remain warnings, and the raw server
