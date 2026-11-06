@@ -7,6 +7,8 @@ import { ApiError, USE_MOCKS } from "@/lib/api/client";
 import { packageCopy } from "@/lib/packages-copy";
 import { enumLabel } from "@/lib/enum-label";
 import { useWorkspace } from "./providers";
+import { DisplayDate } from "./display-date";
+import { formatDisplayDateTime } from "@/lib/date-time";
 import { useI18n } from "./i18n-provider";
 import { ApiProblem } from "./api-problem";
 import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
@@ -42,7 +44,7 @@ function ChecklistForm({ projectId, previous, done }: { projectId: string; previ
 function RowReview({ row, busy, reclassify, submit }: { row: PackageDocument | PackageRequirement; busy: boolean; reclassify: boolean; submit: (body: { action: PackageDecision["action"]; expected_seq: number; classification?: PackageKind; comment?: string }) => void }) {
   const { locale } = useI18n(); const c = packageCopy(locale); const [action, setAction] = useState<PackageDecision["action"]>("confirm");
   return <details><summary>{c.history} ({row.history?.length ?? 0})</summary>
-    <ol>{row.history?.map((item) => <li key={item.seq}>{item.seq} · {({ confirm: c.confirmed, reclassify: c.reclassified, dismiss: c.dismissed })[item.action]}{item.classification ? ` · ${enumLabel(c.kinds, item.classification, c.unknown)}` : ""} · {item.actor}<p>{item.comment}</p><time dateTime={item.created_at}>{item.created_at}</time></li>)}</ol>
+    <ol>{row.history?.map((item) => <li key={item.seq}>{item.seq} · {({ confirm: c.confirmed, reclassify: c.reclassified, dismiss: c.dismissed })[item.action]}{item.classification ? ` · ${enumLabel(c.kinds, item.classification, c.unknown)}` : ""} · {item.actor}<p>{item.comment}</p><DisplayDate value={item.created_at} /></li>)}</ol>
     <form className="form-stack" onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); submit({ action, expected_seq: row.review_seq ?? 0, ...(action === "reclassify" ? { classification: data.get("classification") as PackageKind } : {}), comment: String(data.get("comment")).trim() || undefined }); }}>
       <label>{c.save}<select name="decision" value={action} disabled={busy} onChange={(e) => setAction(e.target.value as PackageDecision["action"])}><option value="confirm">{c.confirm}</option>{reclassify && <option value="reclassify">{c.reclassify}</option>}<option value="dismiss">{c.dismiss}</option></select></label>
       {action === "reclassify" && <label>{c.reclassify}<select name="classification" disabled={busy}>{[...kinds, "unknown" as const].map((kind) => <option key={kind} value={kind}>{c.kinds[kind]}</option>)}</select></label>}
@@ -59,7 +61,7 @@ export function PackageReportView({ run, busy = false, decide }: { run: PackageR
   const decision = (action: string | null | undefined) => action ? enumLabel({ confirm: c.confirmed, reclassify: c.reclassified, dismiss: c.dismissed }, action, c.unknown) : c.proposed;
   return <section className="panel form-stack">
     <h2>{enumLabel(states, run.status, c.unknown)}</h2>
-    <p>{c.stale}</p><p className="small muted">{run.classifier_version} · {run.created_at}</p><p>{c.scope}</p>
+    <p>{c.stale}</p><p className="small muted">{run.classifier_version} · <DisplayDate value={run.created_at} /></p><p>{c.scope}</p>
     <p>{report.template ? `${c.user}: ${report.template.name} v${report.template.version}` : c.none}</p>
     {report.template && <section><h3>{c.requirements}</h3>{report.requirements.map((row) => <article key={row.row_id} className="finding"><h4>{row.label}</h4><Badge>{decision(row.decision_action)}</Badge><Badge tone={row.status === "present" ? "success" : "warning"}>{enumLabel(states, row.status, c.unknown)}</Badge><p>{c.required}: {row.min_count} · {c.found}: {row.found_count}</p>{decide && <RowReview key={`${row.row_id}:${row.review_seq}`} row={row} busy={busy} reclassify={false} submit={(body) => decide(row.row_id, body)} />}</article>)}</section>}
     <h3>{c.documents}</h3>{!report.documents.length && <Empty title={c.empty} />}
@@ -101,7 +103,7 @@ function ProjectPackages({ projectId }: { projectId: string }) {
       {create.error instanceof ApiError && create.error.problem.type?.endsWith("/package-limit") ? <p role="alert" className="error">{c.limit}</p> : <ApiProblem error={create.error} />}
     </div>
     <details open={editVersion}><summary>{editVersion ? c.version : c.create}</summary><ChecklistForm key={editVersion ? selected : "new"} projectId={projectId} previous={editVersion ? previous : undefined} done={(id) => { void client.invalidateQueries({ queryKey: ["package-templates", projectId] }); setSelected(id); setEditVersion(false); }} /></details>
-    <div className="panel form-stack"><label>{c.history}<select name="package-run" value={runId} onChange={(e) => setRunId(e.target.value)}><option value="">{c.noRuns}</option>{runs.data.map((row) => <option key={row.id} value={row.id}>{row.created_at} · {enumLabel({ completed: c.completed, partial: c.partial, failed: c.failed }, row.status, c.unknown)}</option>)}</select></label></div>
+    <div className="panel form-stack"><label>{c.history}<select name="package-run" value={runId} onChange={(e) => setRunId(e.target.value)}><option value="">{c.noRuns}</option>{runs.data.map((row) => <option key={row.id} value={row.id} title={row.created_at}>{formatDisplayDateTime(row.created_at, locale)} · {enumLabel({ completed: c.completed, partial: c.partial, failed: c.failed }, row.status, c.unknown)}</option>)}</select></label></div>
     {runId && <RunPanel key={runId} projectId={projectId} runId={runId} />}
   </>;
 }

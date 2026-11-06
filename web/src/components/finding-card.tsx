@@ -1,4 +1,5 @@
 "use client";
+import { DisplayDate } from "./display-date";
 import { useI18n } from "./i18n-provider";
 import { enumLabel } from "@/lib/enum-label";
 import Link from "next/link";
@@ -8,7 +9,7 @@ import { ArrowUpRight } from "lucide-react";
 import { api, ApiError } from "@/lib/api/client";
 import type { Finding, FindingUserStatus } from "@/lib/api/types";
 import { formatAmount, formatDecimal } from "@/lib/decimal";
-import { findingCopy, findingDate, findingVariantLabel, type FindingCopyInput } from "@/lib/finding-copy";
+import { findingCopy, findingVariantLabel, type FindingCopyInput } from "@/lib/finding-copy";
 import { findingActionKey, findingSources, findingTransitions, validationActionKey } from "@/lib/validation";
 import { ApiProblem } from "./api-problem";
 import { ErrorState, Loading } from "./feedback";
@@ -67,7 +68,7 @@ export function FindingHistory({ finding }: { finding: Finding }) {
     <summary>{t.validation.history} ({finding.events?.length ?? 0})</summary>
     {finding.events?.length ? <ol>{finding.events.map((event) => <li key={event.seq}>
       <span>{event.from_status ? `${enumLabel(t.validation.statuses, event.from_status, t.ui.unknownStatus)} → ` : ""}{enumLabel(t.validation.statuses, event.to_status, t.ui.unknownStatus)}</span>
-      <div className="small muted">{findingDate(event.created_at)} · {event.actor}</div>
+      <div className="small muted"><DisplayDate value={event.created_at} /> · {event.actor}</div>
       {event.comment && <p>{event.comment}</p>}
     </li>)}</ol> : <p className="small muted">{t.validation.noHistory}</p>}
   </details>;

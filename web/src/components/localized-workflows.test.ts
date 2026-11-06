@@ -71,6 +71,11 @@ describe.each(["ru", "kk"] as const)("%s interface workflows", (locale) => {
     expect(html).toContain(expected);
     expect(html).not.toContain("<script>");
   });
+  it("renders project card/table dates as dd.mm.yyyy and retains ISO attributes", () => {
+    const html = render(locale, createElement(ProjectsPage));
+    expect(html).toContain('<time dateTime="2026-01-01" title="2026-01-01">01.01.2026</time>');
+    expect(html.replace(/<[^>]*>/g, "")).not.toContain("2026-01-01");
+  });
   it("labels native language controls and keeps language names readable in both locales", () => {
     const html = render(locale, createElement(LocaleSelect, { compact: true }));
     expect(html).toContain(t.settings.locale);

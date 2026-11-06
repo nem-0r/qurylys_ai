@@ -72,9 +72,5 @@ export function findingVariantLabel(label: unknown, locale: Locale): string | nu
   const suffix = !match[2] ? "" : match[2] === "+ НДС" ? (i ? `; ҚҚС қосылған (${match[3]}%)` : `; с добавлением НДС (${match[3]}%)`) : (i ? `; ҚҚС алынып тасталған (${match[3]}%)` : `; за вычетом НДС (${match[3]}%)`);
   return bases[match[1]][i] + suffix;
 }
-export function findingDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${pad(date.getDate())}.${pad(date.getMonth() + 1)}.${date.getFullYear()}, ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
+// Compatibility export; all presentation uses the shared formatter.
+export { formatDisplayDateTime as findingDate } from "./date-time";

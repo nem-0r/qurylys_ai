@@ -1,8 +1,8 @@
 "use client";
+import { DisplayDate } from "./display-date";
 import { useI18n } from "./i18n-provider";
 import { enumLabel } from "@/lib/enum-label";
 import { apiErrorCopy } from "@/lib/api-error-copy";
-import { findingDate } from "@/lib/finding-copy";
 import { statusTone } from "@/lib/status";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -100,7 +100,7 @@ export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
       <summary>{text.history} ({session.history.length})</summary>
       {!session.history.length ? <p>{text.noHistory}</p> : <ol>{session.history.map((entry) => <li key={entry.seq}>
         <strong>{enumLabel(text.decisions, entry.decision, t.ui.unknownResult)} · {enumLabel(text.outcomes, entry.outcome, t.ui.unknownResult)}</strong>
-        <div className="small muted">{findingDate(entry.decided_at)} · {entry.actor} · <code>{entry.rule_id}</code></div>
+        <div className="small muted"><DisplayDate value={entry.decided_at} /> · {entry.actor} · <code>{entry.rule_id}</code></div>
         {entry.comment && <p>{entry.comment}</p>}
         {entry.corrected_value !== null && <p className="field-raw">{entry.corrected_value}</p>}
         {entry.problem && <p className="error">{apiErrorCopy({ status: entry.problem.status, title: "", type: `urn:qurylys:${entry.problem.slug}` }, locale)}</p>}

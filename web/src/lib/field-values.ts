@@ -1,3 +1,4 @@
+import { formatCalendarDate as formatDate } from "./date-time";
 import { formatDecimal } from "./decimal";
 import { dictionaries, type Locale } from "./locale-store";
 
@@ -25,14 +26,7 @@ export function parseObject(value: string | null): Record<string, unknown> | nul
   }
 }
 
-export function formatDate(value: string): string | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (!match) return null;
-  const date = new Date(`${value}T00:00:00Z`);
-  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value)
-    return null;
-  return `${match[3]}.${match[2]}.${match[1]}`;
-}
+export { formatCalendarDate as formatDate } from "./date-time";
 
 export function parseDeadline(value: string | null): Deadline | null {
   const obj = parseObject(value);
@@ -77,14 +71,14 @@ export function displayFieldValue(value: string | null, type: string, locale: Lo
     if (!deadline) return fallback;
     return deadline.kind === "duration"
       ? { text: formatDuration(deadline.amount, deadline.unit, locale), raw: false }
-      : { text: formatDate(deadline.date)!, title: deadline.date, raw: false };
+      : { text: formatDate(deadline.date, locale)!, title: deadline.date, raw: false };
   }
   if (type === "party") {
     const party = parseParty(value);
     return party ? { text: `${party.legal_form} «${party.name}»`, raw: false } : fallback;
   }
   if (type === "date") {
-    const date = formatDate(value);
+    const date = formatDate(value, locale);
     return date ? { text: date, title: value, raw: false } : fallback;
   }
   if (type === "decimal") return { text: formatDecimal(value), raw: false };

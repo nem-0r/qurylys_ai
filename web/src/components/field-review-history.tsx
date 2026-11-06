@@ -5,6 +5,7 @@ import { api } from "@/lib/api/client";
 import type { ExtractedField } from "@/lib/api/types";
 import { enumLabel, reviewReasonLabel } from "@/lib/enum-label";
 import { displayFieldValue } from "@/lib/field-values";
+import { DisplayDate } from "./display-date";
 import { useI18n } from "./i18n-provider";
 import { ApiProblem } from "./api-problem";
 import { Button } from "./ui/button";
@@ -53,7 +54,7 @@ export function FieldReviewHistory({ field, documentId }: { field: ExtractedFiel
           return <li key={review.id} value={review.seq}>
             <strong>{enumLabel({ approve: t.analyzer.approved, reject: t.ui.rejected, correct: t.analyzer.corrected }, review.action, t.ui.unknownResult)}</strong>
             {" · "}{review.reviewer}{" · "}
-            <time dateTime={review.created_at}>{new Date(review.created_at).toLocaleString(formatLocale)}</time>
+            <DisplayDate value={review.created_at} />
             {review.action === "correct" && <p><span className={value.raw ? "field-raw" : undefined} title={value.title}>{value.text}</span></p>}
             <p>{review.reason_code && reviewReasonLabel(review.reason_code, t)} {review.comment}</p>
           </li>;

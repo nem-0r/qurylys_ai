@@ -23,7 +23,7 @@ const page: FindingsPage = { items: [], next_cursor: null, counts: { total: 0, b
 describe("validation presentation", () => {
   it.each(["ru", "kk"] as const)("formats the main validation timestamp consistently in %s", (locale) => {
     const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(ValidationResults, { data: page })));
-    expect(html).toContain("01.01.2026"); expect(html).not.toContain("2026-01-01");
+    expect(html).toContain("01.01.2026"); expect(html.replace(/<[^>]*>/g, "")).not.toContain("2026-01-01");
   });
   it("renders backend severity, field names, row numbers and exact decimals, escaping document text", () => {
     const html = renderToStaticMarkup(createElement(FindingSummary, { finding }));

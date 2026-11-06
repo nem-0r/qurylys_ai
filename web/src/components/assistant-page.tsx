@@ -1,4 +1,5 @@
 "use client";
+import { formatDisplayDateTime } from "@/lib/date-time";
 import { useI18n } from "./i18n-provider";
 import { useEffect, useRef, useState } from "react";
 import { Bot, Send } from "lucide-react";
@@ -87,7 +88,7 @@ export function Conversation({ projectId }: { projectId: string }) {
     <div className="research-controls">
       <label>{copy.history}<select id="assistant-history" name="assistant-history" aria-label={copy.history} value={conversationId} onChange={(event) => choose(event.target.value, true)}>
         {!choices.some((row) => row.id === conversationId) && <option value={conversationId}>{existing ? conversationId : copy.fresh}</option>}
-        {choices.map((row) => <option key={row.id} value={row.id}>{row.created_at.slice(0, 16).replace("T", " ")} · {row.id.slice(0, 12)}</option>)}
+        {choices.map((row) => <option key={row.id} value={row.id} title={row.created_at}>{formatDisplayDateTime(row.created_at, locale)} · {row.id.slice(0, 12)}</option>)}
       </select></label>
       <Button variant="outline" onClick={() => choose(crypto.randomUUID(), false)}>{copy.fresh}</Button>
       <Button variant="ghost" onClick={() => { void conversations.refetch(); if (existing) void history.refetch(); }}>{copy.refresh}</Button>

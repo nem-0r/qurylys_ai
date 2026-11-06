@@ -27,6 +27,6 @@ describe.each(["ru", "kk"] as const)("%s finding cards", (locale) => {
   });
   it("renders history dates in day.month.year order and escapes user comments", () => {
     const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(FindingHistory, { finding: { ...finding, events: [{ seq: 1, event_type: "status_changed", from_status: "open", to_status: "confirmed", actor: "local", comment: "<script>user data</script>", created_at: finding.created_at }] } })));
-    expect(html).toContain("04.11.2026,"); expect(html).not.toContain("2026-11-04"); expect(html).not.toContain("<script>");
+    expect(html).toContain("04.11.2026 17:34"); expect(html.replace(/<[^>]*>/g, "")).not.toContain("2026-11-04"); expect(html).not.toContain("<script>");
   });
 });

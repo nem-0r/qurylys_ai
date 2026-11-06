@@ -1,4 +1,5 @@
 "use client";
+import { DisplayDate } from "./display-date";
 import { useI18n } from "./i18n-provider";
 import { conditionLabel, enumLabel } from "@/lib/enum-label";
 import { useRef, useState } from "react";
@@ -77,7 +78,8 @@ export function ResearchAnalysisResults({ analysis }: { analysis: ResearchAnalys
     {analysis.is_pilot && <p className="dataset-note">{t.ui.pilotHint}</p>}
     <p className="small muted">{t.ui.persistedHint}</p>
     <dl className="config-grid">
-      {Object.entries({ "Run ID": analysis.run_id, "Analysis IDs": analysis.analysis_run_ids.join(", "), "Scoring version": analysis.scoring_version, "Analysis plan SHA-256": analysis.analysis_plan_sha256, "Code commit": analysis.code_commit, [t.ui.created]: analysis.created_at }).map(([label, value]) => <div key={label}><dt>{t.researchFacts[label as keyof typeof t.researchFacts] ?? label}</dt><dd><code>{value ?? "—"}</code></dd></div>)}
+      {Object.entries({ "Run ID": analysis.run_id, "Analysis IDs": analysis.analysis_run_ids.join(", "), "Scoring version": analysis.scoring_version, "Analysis plan SHA-256": analysis.analysis_plan_sha256, "Code commit": analysis.code_commit }).map(([label, value]) => <div key={label}><dt>{t.researchFacts[label as keyof typeof t.researchFacts] ?? label}</dt><dd><code>{value ?? "—"}</code></dd></div>)}
+      <div><dt>{t.ui.created}</dt><dd><DisplayDate value={analysis.created_at} /></dd></div>
     </dl>
     <div className="research-controls">
       <label>{t.ui.analysisVariant}<select id="analysis-variant" name="analysis-variant" value={variant} onChange={(event) => setVariant(event.target.value)}>{variants.map((value) => <option key={value} value={value}>{enumLabel(t.enums.analysisVariant, value, t.ui.unknownVariant)}</option>)}</select></label>

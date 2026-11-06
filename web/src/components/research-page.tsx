@@ -1,4 +1,5 @@
 "use client";
+import { DisplayDate } from "./display-date";
 import { useI18n } from "./i18n-provider";
 import { callLabel, conditionLabel, enumLabel } from "@/lib/enum-label";
 import { useEffect, useState } from "react";
@@ -41,7 +42,7 @@ function Json({ value }: { value: unknown }) {
 function Problem({ error }: { error: unknown }) {
   return error ? <ApiProblem error={error instanceof Error ? error : new Error("Research request failed")} /> : null;
 }
-function Facts({ values }: { values: Record<string, unknown> }) {
+function Facts({ values, dates = {} }: { values: Record<string, unknown>; dates?: Record<string, string | null> }) {
   const { t } = useI18n();
   return (
     <dl className="config-grid">
@@ -53,6 +54,7 @@ function Facts({ values }: { values: Record<string, unknown> }) {
           </dd>
         </div>
       ))}
+      {Object.entries(dates).map(([label, value]) => <div key={label}><dt>{t.researchFacts[label as keyof typeof t.researchFacts] ?? label}</dt><dd>{value ? <DisplayDate value={value} /> : "—"}</dd></div>)}
     </dl>
   );
 }
@@ -198,6 +200,7 @@ function ExperimentDetail({ id }: { id: string }) {
           </Badge>
         </div>
         <Facts
+          dates={{ "Frozen at": e.frozen_at }}
           values={{
             ID: e.id,
             Path: e.path,
@@ -208,7 +211,6 @@ function ExperimentDetail({ id }: { id: string }) {
             "Model seed": e.model_seed,
             "Bootstrap seed": e.bootstrap_seed,
             "Freeze SHA-256": e.freeze_sha256,
-            "Frozen at": e.frozen_at,
             "Derived from": e.derived_from_id,
             "Budget cap USD": e.budget_cap_usd,
           }}

@@ -33,6 +33,6 @@ describe.each(["ru", "kk"] as const)("%s deterministic finding copy", (locale) =
   });
 });
 it("formats history date explicitly as dd.mm.yyyy with time", () => {
-  expect(findingDate("2026-11-04T12:34:56Z")).toMatch(/^04\.11\.2026, \d{2}:\d{2}:56$/);
+  expect(findingDate("2026-11-04T12:34:56Z")).toBe("04.11.2026 17:34");
   expect(findingDate("invalid")).toBe("—");
 });

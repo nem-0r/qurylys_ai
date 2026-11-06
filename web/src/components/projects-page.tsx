@@ -1,4 +1,5 @@
 "use client";
+import { DisplayDate } from "./display-date";
 import { useI18n } from "./i18n-provider";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
@@ -91,10 +92,7 @@ export function ProjectsPage() {
                       </Badge>
                     </td>
                     <td data-label={t.projects.created} className="tabular-nums muted">
-                      {new Date(project.created_at).toLocaleDateString(
-                        formatLocale,
-                        { timeZone: "UTC" },
-                      )}
+                      <DisplayDate value={project.created_at} withTime={false} />
                     </td>
                     <td className="project-actions">
                       <ProjectDialog project={project} /> <ProjectArchiveDialog project={project} />
