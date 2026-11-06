@@ -14,7 +14,7 @@ Row handling
 - the column-number row ("1 2 3 4 5 6") and repeated headers are skipped.
 """
 
-# ruff: noqa: RUF001, RUF002
+# ruff: noqa: RUF001, RUF002, RUF003
 
 from __future__ import annotations
 
@@ -85,6 +85,7 @@ _COST_COMPONENT = re.compile(
 # category labels are cost lines too; without a currency unit they may be real positions.
 _MONEY_LINE = re.compile(r"^(?:оборудование|перевозки)\b", re.IGNORECASE)
 UNIT_COLUMN_SUSPECT_FLAG = "unit_column_suspect"
+THOUSAND_FLAG = "cost_unit:thousand"
 _CURRENCY_UNIT = re.compile(r"^(?:в)?(?:тенге|теңге|тг|тнг|руб|рублей|₸|kzt)\.?$", re.IGNORECASE)
 _LEADING_PUNCT = re.compile(r"^[\s\-–—•*·:.,;]+")
 
@@ -105,6 +106,47 @@ def cost_component_flags(description: str | None, *, money_unit: bool = False) -
     if _COST_ADDITIVE.match(text):
         return (COST_COMPONENT_FLAG, COST_ADDITIVE_FLAG)
     return (COST_COMPONENT_FLAG,)
+
+
+# Signature, approval and requisites blocks printed under or inside a table ("Составил", "Проверил",
+# "Фамилия И.О.", "М.П.", "Утверждаю", "Главный инженер проекта", "Жасаған", "Тексерген"). A row is
+# one of them only when the whole row is made of this bounded vocabulary, person names with
+# initials and punctuation / signature lines, and holds no digit at all.
+def _fragmented(word: str) -> str:
+    """Pattern of a caption word that a PDF text layer may split into letter groups
+    ("долж ност ь")."""
+    return r"\s?".join(word)
+
+
+_SIGNATURE_TERM = re.compile(
+    r"""
+      главн\w*\s+инженер\w*(?:\s+проекта)? | жоба\s+бас\s+инженері | бас\s+инженер\w*
+    | составил[аи]? | проверил[аи]? | утвердил[аи]? | разработал[аи]? | утверждаю | согласовано
+    | руководитель | директор | {должность} | {подпись} | {инициалы} | {фамилия} | и\.\s?о\.
+    | м\.\s?п\. | дата | жасаған | тексерген | бекітемін | келісілді | басшы | лауазымы
+    | қолы | тегі | аты-жөні
+    """.format(
+        должность=_fragmented("должность"),
+        подпись=_fragmented("подпись"),
+        инициалы=_fragmented("инициалы"),
+        фамилия=_fragmented("фамилия"),
+    ),
+    re.VERBOSE | re.IGNORECASE,
+)
+_PERSON = re.compile(
+    r"[А-ЯЁӘҒҚҢӨҰҮІ][а-яёәғқңөұүі\-]+\s+[А-ЯЁӘҒҚҢӨҰҮІ]\.\s?[А-ЯЁӘҒҚҢӨҰҮІ]\.?"
+    r"|[А-ЯЁӘҒҚҢӨҰҮІ]\.\s?[А-ЯЁӘҒҚҢӨҰҮІ]\.\s?[А-ЯЁӘҒҚҢӨҰҮІ][а-яёәғқңөұүі\-]+"
+)
+
+
+def is_signature_block(text: str) -> bool:
+    """The row text is a signature / approval / requisites line, not an item (see above)."""
+    if not text.strip() or re.search(r"\d", text) or _SIGNATURE_TERM.search(text) is None:
+        return False
+    # terms and person names can overlap ("Утверждаю М.П." looks like a name): either order clears
+    terms_first = _PERSON.sub(" ", _SIGNATURE_TERM.sub(" ", text))
+    persons_first = _SIGNATURE_TERM.sub(" ", _PERSON.sub(" ", text))
+    return any(not re.search(r"[^\W\d_]", rest) for rest in (terms_first, persons_first))
 
 
 _TOTAL_START = re.compile(
@@ -397,6 +439,11 @@ class _Builder:
             return
         if _is_repeated_header(row):
             return
+        if is_signature_block(" ".join(c.text for c in row.cells if c.text.strip())):
+            self._flush_pending()  # never an item, a section or a total; a wrapped line of the
+            self.last_item = None  # item above must not continue across it
+            self.last_was_item = False
+            return
         d = _draft(row, roles, mode, schema_flags)
         if _is_column_number_row(d, row):
             return
@@ -622,7 +669,7 @@ class _SummaryBuilder:
             f"column_confidence:{table.confidence:.2f}",
         ]
         if is_thousand_unit(texts):
-            flags.append("cost_unit:thousand")
+            flags.append(THOUSAND_FLAG)
         rows = table.rows
         for n, row in enumerate(rows[:_NUMBERING_SCAN_ROWS]):
             if _is_numbering_tokens(" ".join(c.text for c in row.cells).split()):
@@ -795,7 +842,12 @@ def build_boq_lines(tables: Sequence[ExtractedTable]) -> list[BoqLineRecord]:
         b.last_was_item = False
         b.has_row_no = _numbers_items(table)
         b.qty_two_columns = _quantity_split(table)
-        schema_flags = (f"table_schema:{table.schema}", f"column_confidence:{table.confidence:.2f}")
+        schema_flags: tuple[str, ...] = (
+            f"table_schema:{table.schema}",
+            f"column_confidence:{table.confidence:.2f}",
+        )
+        if table.cost_unit_evidence:  # amounts printed in thousands: validation reads the flag
+            schema_flags += (THOUSAND_FLAG, f"cost_unit_evidence:{table.cost_unit_evidence}")
         for row in table.rows:
             b.row(row, table.roles, table.mode, schema_flags)
         b.finish()

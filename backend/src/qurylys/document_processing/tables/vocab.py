@@ -108,6 +108,21 @@ def is_thousand_unit(texts: list[str]) -> bool:
     return bool(_THOUSAND.search(joined) and _CURRENCY.search(joined))
 
 
+# A standalone unit note ("(в тыс. тенге)", "Единица измерения: тыс. тенге", "мың теңге"): the whole
+# line says it and nothing else. A stamp sentence that merely mentions a sum in thousands
+# ("Сметная стоимость 721,017 тыс. тенге") states one figure, not the unit of the table.
+_THOUSAND_NOTE = re.compile(
+    r"^[\s(\[]*(?:(?:единиц[аы]\s+измерения|өлшем\s+бірлігі|сумма|суммы|сомасы)\s*[:\-–]?\s*)?"
+    r"(?:в\s+)?(?:тыс|мың)\.?\s*(?:тенге|теңге|тнг|тг)\.?[\s)\].]*$",
+    re.IGNORECASE,
+)
+
+
+def is_thousand_unit_note(line: str) -> bool:
+    """The whole line is a unit note stating thousands of tenge."""
+    return _THOUSAND_NOTE.match(line.lower().replace("ё", "е")) is not None
+
+
 def is_header_roles(roles: set[str]) -> bool:
     """A header needs at least three distinct roles, one of them quantity or line_total."""
     return len(roles) >= 3 and bool(roles & {"quantity", "line_total"})

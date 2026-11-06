@@ -646,8 +646,142 @@ def cost_summary(lang: str) -> None:
     s.save("rp_cost_summary.pdf" if ru else "rp_cost_summary_kk.pdf")
 
 
+# --- RD5: unit-column overflow, signature blocks, thousand-scale totals --------------------------
+
+R5_LEFT = [40.0, 66.0, 140.0, 360.0, 420.0, 470.0, 520.0]
+R5_RIGHT = [62.0, 136.0, 340.0, 400.0, 466.0, 516.0, 566.0]
+R5_ALIGN = ["l", "l", "l", "l", "r", "r", "r"]
+
+
+def _r5_sheet(total_caption: str = "") -> Sheet:
+    """Seven-column borderless estimate with a header, a numbering row and a wide unit gap."""
+    s = Sheet(R5_LEFT, R5_RIGHT, R5_ALIGN)
+    s.text(40, "Ведомость (вымышленный пример)")
+    s.gap(22)
+    s.row(
+        ["№", "Шифр", "Наименование работ", "Единица", "Количество", "Цена", "Стоимость"],
+        ["l", "l", "l", "l", "r", "r", "r"],
+    )
+    if total_caption:
+        s.row(["", "", "", "", "", "", total_caption], ["l", "l", "l", "l", "r", "r", "r"])
+    s.numbering()
+    return s
+
+
+def _r5_item(
+    s: Sheet,
+    no: str,
+    code: str,
+    descr: str,
+    unit: str,
+    values: tuple[str, str, str],
+    *,
+    spill: str = "",
+    spill_x: float = 0.0,
+    unit_x: float = 360.0,
+) -> None:
+    """One printed line. ``spill`` is the tail of a wrapped description that runs past the
+    description column; it is printed at ``spill_x`` (inside the unit column band)."""
+    s.text(40, no)
+    s.text(66, code)
+    s.text(140, descr)
+    if spill:
+        s.text(spill_x, spill)
+    if unit:
+        s.text(unit_x, unit)
+    for v, right in zip(values, (466.0, 516.0, 566.0), strict=True):
+        s.text(right - s.font.text_length(v, fontsize=SIZE), v)
+    s.y += LINE
+
+
+def unit_overflow_table() -> None:
+    """Borderless table whose wrapped descriptions straddle the unit column boundary: tail words
+    ("РК", "с") sit left of the unit column, others ("мм") touch it; the unit follows."""
+    s = _r5_sheet()
+    q = ("0,5", "1000,00", "500,00")
+    _r5_item(s, "1", "АБ-01-001", "Арматура периодического профиля класса А-III СТ", "т", q,
+             spill="РК", spill_x=346.0)  # fmt: skip
+    _r5_item(s, "2", "АБ-01-002", "Электроды марки УОНИ-13/45 диаметром 4", "кг", q,
+             spill="мм", spill_x=348.0, unit_x=366.0)  # fmt: skip
+    _r5_item(s, "3", "АБ-01-003", "Разработка грунта вручную глубиной до 2 м без креплений", "м3",
+             q, spill="с", spill_x=346.0)  # fmt: skip
+    _r5_item(s, "4", "АБ-01-004", "Засыпка траншей", "м3", ("10", "100,00", "1000,00"))
+    _r5_item(s, "5", "АБ-01-005", "Устройство основания", "100 м2", ("2", "50,00", "100,00"))
+    _r5_item(s, "6", "АБ-01-006", "Планировка площади", "м3 грунта", ("3", "10,00", "30,00"))
+    _r5_item(s, "7", "АБ-01-007", "Монтаж трубы", "м3, маш.-ч", ("4", "10,00", "40,00"))
+    _r5_item(s, "8", "АБ-01-008", "Бетон тяжелый класса В25", "м3", ("6", "20,00", "120,00"))
+    s.new_page()
+    _r5_item(s, "9", "АБ-02-001", "Сталь листовая марки БНД", "т", q, spill="СТ", spill_x=346.0)
+    _r5_item(s, "10", "АБ-02-002", "Прокладка кабеля", "м", ("5", "10,00", "50,00"))
+    s.save("rp_unit_overflow.pdf")
+
+
+def signature_block_table() -> None:
+    """Item rows followed by the approval and signature block printed in the table columns."""
+    s = _r5_sheet()
+    for n, (code, descr, unit) in enumerate(
+        [
+            ("АБ-03-001", "Разборка перегородок", "м2"),
+            ("АБ-03-002", "Устройство основания", "м3"),
+            ("АБ-03-003", "Проверка герметичности швов", "м"),
+        ],
+        start=1,
+    ):
+        _r5_item(s, str(n), code, descr, unit, ("2", "100,00", "200,00"))
+    s.row(["", "", "Итого по смете", "", "", "", "600,00"])
+    s.row(["", "", "Составил", "", "", "", ""])
+    s.row(["", "", "Проверил", "", "", "", ""])
+    s.row(["", "", "Главный инженер проекта", "", "", "", ""])
+    s.row(["", "", "Фамилия И.О.", "", "", "", ""])
+    s.row(["", "", "Утверждаю", "М.П.", "", "", ""])
+    s.row(["", "", "Жасаған", "", "", "", ""])
+    s.row(["", "", "Тексерген", "Сидоров П.Р.", "", "", ""])
+    s.save("rp_signature_block.pdf")
+
+
+def thousand_scale_tables() -> None:
+    """Totals printed in thousands of tenge (total = quantity x price / 1000). Evidence is in the
+    header, in a unit note above the table, or only in a stamp sentence (no evidence for lines)."""
+    rows = [
+        ("1", "АБ-04-001", "Разработка грунта", "м3", ("10", "5000,00", "50,000")),
+        ("2", "АБ-04-002", "Засыпка траншей", "м3", ("20", "1500,00", "30,000")),
+    ]
+    s = _r5_sheet("тыс. тенге")
+    for r in rows:
+        _r5_item(s, *r)
+    s.save("rp_thousand_header.pdf")
+
+    s = Sheet(R5_LEFT, R5_RIGHT, R5_ALIGN)
+    s.text(40, "Ведомость (вымышленный пример)")
+    s.gap(10)
+    s.text(40, "(в тыс. тенге)")
+    s.gap(40)
+    s.row(
+        ["№", "Шифр", "Наименование работ", "Единица", "Количество", "Цена", "Стоимость"],
+        ["l", "l", "l", "l", "r", "r", "r"],
+    )
+    s.numbering()
+    for r in rows:
+        _r5_item(s, *r)
+    s.save("rp_thousand_page_note.pdf")
+
+    s = Sheet(R5_LEFT, R5_RIGHT, R5_ALIGN)
+    s.text(40, "Ведомость (вымышленный пример)")
+    s.gap(10)
+    s.text(40, "Сметная стоимость 721,017 тыс. тенге, в том числе возвратных сумм нет")
+    s.gap(40)
+    s.row(
+        ["№", "Шифр", "Наименование работ", "Единица", "Количество", "Цена", "Стоимость"],
+        ["l", "l", "l", "l", "r", "r", "r"],
+    )
+    s.numbering()
+    for r in rows:
+        _r5_item(s, *r)
+    s.save("rp_thousand_stamp_only.pdf")
+
+
 def main() -> None:
-    """Regenerate every fixture, or only the named ones: ``... build_real_patterns.py rd4``."""
+    """Regenerate every fixture, or only a named group: ``... build_real_patterns.py rd4`` or ``rd5``."""
     old = (
         multiline_header_item_table,
         group_header_item_table,
@@ -664,8 +798,14 @@ def main() -> None:
         lambda: cost_summary("ru"),
         lambda: cost_summary("kk"),
     )
-    only_new = sys.argv[1:] == ["rd4"]
-    for fn in rd4 if only_new else (*old, *rd4):
+    rd5 = (unit_overflow_table, signature_block_table, thousand_scale_tables)
+    if sys.argv[1:] == ["rd5"]:
+        selected = rd5
+    elif sys.argv[1:] == ["rd4"]:
+        selected = rd4
+    else:
+        selected = (*old, *rd4, *rd5)
+    for fn in selected:
         fn()
     print("written to", OUT, file=sys.stderr)
 

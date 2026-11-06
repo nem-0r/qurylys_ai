@@ -1,6 +1,6 @@
 """Unit-of-measure normalization (RU/KZ spellings -> canonical code). Pure lookup, no guessing."""
 
-# ruff: noqa: RUF001
+# ruff: noqa: RUF001, RUF002
 from __future__ import annotations
 
 import re
@@ -146,6 +146,43 @@ def _distinct_compound(raw: str) -> str | None:
         if tok.strip(".") and (_lookup(tok) is not None or _with_base(tok) is not None):
             return None
     return unit
+
+
+def _exact(raw: str) -> str | None:
+    return _lookup(raw) or _with_base(raw) or _thousand_units(raw)
+
+
+def is_exact_unit(raw: str) -> bool:
+    """The whole cell is one known unit spelling (with an optional pricing base)."""
+    return _exact(raw) is not None
+
+
+def split_trailing_unit(raw: str) -> tuple[str, str] | None:
+    """``"<words> <known unit>"`` -> (words, unit cell), else None.
+
+    A wrapped description that straddles the unit column leaves its last words in front of the
+    unit ("РК т", "мм кг", "с м3"). The split is made at the shortest tail that is a known unit
+    (optionally followed by description overflow, "м³ грунта"); a pricing base in front of it
+    ("100 м2") stays with the unit. Nothing is dropped: ``head + " " + tail`` is the input.
+    Never split: a cell that already reads as a unit (``"м3"``, ``"м3 грунта"``), a head made of
+    known units only or ending in a unit with a separator (``"м3, маш.-ч"`` holds two units),
+    a currency word."""
+    tokens = raw.split()
+    if len(tokens) < 2 or _exact(raw) or _overflow(raw):
+        return None
+    for i in range(len(tokens) - 1, 0, -1):
+        tail = " ".join(tokens[i:])
+        if not (_exact(tail) or _overflow(tail)) or _key(tail) in _NOT_UNITS:
+            continue
+        while i > 1 and tokens[i - 1].isdigit() and int(tokens[i - 1]) in UNIT_BASES:
+            i -= 1  # "100" belongs to "100 м2"
+        head = tokens[:i]
+        if all(_exact(t) for t in head):
+            return None
+        if head[-1][-1] in ",;" and _exact(head[-1]):
+            return None
+        return " ".join(head), " ".join(tokens[i:])
+    return None
 
 
 def normalize_unit(raw: str | None) -> str | None:

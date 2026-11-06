@@ -12,6 +12,7 @@ Every cell keeps its bbox (displayed space, PDF points, top-left origin; docs/DA
 The module never interprets numbers; see ``extraction/rules/boq.py``.
 """
 
+# ruff: noqa: RUF003
 # mypy: disable-error-code="no-untyped-call,no-any-return"
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ import os
 import re
 import statistics
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -29,10 +30,17 @@ import pymupdf
 
 from qurylys.document_processing import pdf
 from qurylys.document_processing.tables.numbers import parse_number
+from qurylys.document_processing.tables.units import (
+    is_exact_unit,
+    normalize_unit,
+    split_trailing_unit,
+)
 from qurylys.document_processing.tables.vocab import (
     header_kind,
     header_role,
     is_header_roles,
+    is_thousand_unit,
+    is_thousand_unit_note,
 )
 
 BBox = tuple[float, float, float, float]
@@ -89,6 +97,8 @@ class Carry:
     schema: str = "item"
     confidence: float = 0.0
     header_texts: tuple[tuple[int, str], ...] = ()
+    unit_left: float | None = None  # left edge of the unit column text (borderless)
+    cost_unit_evidence: str = ""  # "header" | "page_note": amounts are in thousands
 
 
 @dataclass
@@ -106,6 +116,10 @@ class ExtractedTable:
     schema: str = "item"
     confidence: float = 0.0
     header_texts: dict[int, str] = field(default_factory=dict)
+    # Evidence that the money columns are printed in thousands of tenge: "header" (the column
+    # captions say so) or "page_note" (a standalone unit note such as "(в тыс. тенге)" on the
+    # page). Empty: no evidence. The values are never rescaled.
+    cost_unit_evidence: str = ""
 
 
 @dataclass
@@ -424,6 +438,7 @@ def _grid_tables(
 class _Phrase:
     text: str
     bbox: BBox
+    words: tuple[Word, ...] = ()
 
 
 def _phrases(line: list[Word], gap: float) -> list[_Phrase]:
@@ -433,7 +448,10 @@ def _phrases(line: list[Word], gap: float) -> list[_Phrase]:
             out[-1].append(w)
         else:
             out.append([w])
-    return [_Phrase(" ".join(w.text for w in grp), _union([w.bbox for w in grp])) for grp in out]
+    return [
+        _Phrase(" ".join(w.text for w in grp), _union([w.bbox for w in grp]), tuple(grp))
+        for grp in out
+    ]
 
 
 def _bands(header_phrases: list[tuple[int, _Phrase]]) -> list[tuple[float, float]]:
@@ -537,7 +555,7 @@ def _borderless_by_header_gap(
     else:
         return None
 
-    rows: list[TableRow] = []
+    staged: Staged = []
     prev_bottom: float | None = None
     pitches: list[float] = []
     for phs in line_phrases[start:]:
@@ -550,23 +568,21 @@ def _borderless_by_header_gap(
                 break
             pitches.append(max(pitch, 0.0) + (bottom - top))
         prev_bottom = bottom
-        per_col: list[list[_Phrase]] = [[] for _ in bands]
+        per_col: list[list[Word]] = [[] for _ in bands]
         for p in phs:
-            per_col[_band_of(p, bands)].append(p)
-        cells = tuple(
-            Cell(" ".join(p.text for p in grp), _union([p.bbox for p in grp]))
-            if grp
-            else Cell("", None)
-            for grp in per_col
-        )
-        rows.append(TableRow(page_no, cells, _union([p.bbox for p in phs])))
+            per_col[_band_of(p, bands)].extend(p.words)
+        staged.append((per_col, _union([p.bbox for p in phs])))
+    rows, unit_left = _staged_rows(
+        staged, page_no, roles_by_col, carry.unit_left if carry else None
+    )
     if not rows:
         return None
     boxes = [r.bbox for r in rows] + ([header_row.bbox] if header_row else [])
     return ExtractedTable(
         page_no, MODE_BORDERLESS, roles_by_col, rows, header_row, _union(boxes),
         Carry(
-            MODE_BORDERLESS, roles_by_col, len(bands), bands, schema, conf, tuple(texts.items())
+            MODE_BORDERLESS, roles_by_col, len(bands), bands, schema, conf, tuple(texts.items()),
+            unit_left,
         ),
         _gate_schema(schema, roles_by_col, rows, conf), conf, dict(texts),
     )  # fmt: skip
@@ -712,13 +728,16 @@ def _numbered_table(
         tuple(Cell(texts[k], _union(boxes[k]) if boxes[k] else None) for k in range(len(bands))),
         _union([w.bbox for ln in header_lines for w in ln]),
     )
-    rows = _borderless_rows(data_lines, bands, page_no)
+    rows, unit_left = _borderless_rows(data_lines, bands, page_no, roles)
     if not rows:
         return None
     return ExtractedTable(
         page_no, MODE_BORDERLESS, roles, rows, header_row,
         _union([r.bbox for r in rows] + [header_row.bbox]),
-        Carry(MODE_BORDERLESS, roles, len(bands), bands, schema, conf, tuple(texts.items())),
+        Carry(
+            MODE_BORDERLESS, roles, len(bands), bands, schema, conf, tuple(texts.items()),
+            unit_left,
+        ),
         _gate_schema(schema, roles, rows, conf), conf, texts,
     )  # fmt: skip
 
@@ -733,10 +752,87 @@ def _split_phrases(line: list[Word], gap: float) -> list[list[Word]]:
     return out
 
 
+# Unit-column repair. A wrapped description that straddles the unit column leaves words in the
+# unit cell ("РК т", "мм кг", "с м3"). The unit text of rows whose unit cell is a known unit gives
+# the left edge of the unit column; words of a not-a-unit cell that start left of it, and the words
+# in front of a trailing known unit, are description. Words only move between the two cells.
+UNIT_LEFT_TOLERANCE = 1.0
+MIN_CLEAN_UNIT_ROWS = 3
+UNIT_LEFT_QUANTILE = 0.1
+
+Staged = list[tuple[list[list[Word]], BBox]]  # per row: words per column, row bbox
+
+
+def _words_text(words: list[Word]) -> str:
+    return " ".join(w.text for w in words)
+
+
+def _repair_unit_columns(
+    staged: Staged, roles: dict[int, str], hint: float | None = None
+) -> float | None:
+    """Move description words out of the unit cells (in place); returns the unit column's left
+    edge estimate (``hint`` when this page has too few clean unit cells to measure it)."""
+    unit_col = next((i for i, r in roles.items() if r == "unit"), None)
+    desc_col = next((i for i, r in roles.items() if r == "description"), None)
+    qty_col = next((i for i, r in roles.items() if r == "quantity"), None)
+    if unit_col is None or desc_col is None or unit_col == desc_col:
+        return hint
+    lefts = sorted(
+        min(w.bbox[0] for w in cols[unit_col])
+        for cols, _ in staged
+        if cols[unit_col]
+        and is_exact_unit(_words_text(cols[unit_col]))
+        and (qty_col is None or parse_number(_words_text(cols[qty_col])).value is not None)
+    )
+    edge = hint
+    if len(lefts) >= MIN_CLEAN_UNIT_ROWS:
+        edge = lefts[int(UNIT_LEFT_QUANTILE * (len(lefts) - 1))]
+    for cols, _ in staged:
+        unit_words = cols[unit_col]
+        if not unit_words:
+            continue
+        if edge is not None and normalize_unit(_words_text(unit_words)) is None:
+            n = 0
+            while n < len(unit_words) and unit_words[n].bbox[0] < edge - UNIT_LEFT_TOLERANCE:
+                n += 1
+            has_qty = qty_col is not None and bool(cols[qty_col])
+            if n and (n < len(unit_words) or not has_qty):
+                cols[desc_col] = [*cols[desc_col], *unit_words[:n]]
+                cols[unit_col] = unit_words = unit_words[n:]
+        split = split_trailing_unit(_words_text(unit_words)) if unit_words else None
+        if split is not None:
+            k = len(split[0].split())
+            cols[desc_col] = [*cols[desc_col], *unit_words[:k]]
+            cols[unit_col] = unit_words[k:]
+    return edge
+
+
+def _staged_rows(
+    staged: Staged, page_no: int, roles: dict[int, str], hint: float | None = None
+) -> tuple[list[TableRow], float | None]:
+    edge = _repair_unit_columns(staged, roles, hint)
+    rows = [
+        TableRow(
+            page_no,
+            tuple(
+                Cell(_words_text(grp), _union([w.bbox for w in grp])) if grp else Cell("", None)
+                for grp in cols
+            ),
+            bbox,
+        )
+        for cols, bbox in staged
+    ]
+    return rows, edge
+
+
 def _borderless_rows(
-    data_lines: list[list[Word]], bands: tuple[tuple[float, float], ...], page_no: int
-) -> list[TableRow]:
-    rows: list[TableRow] = []
+    data_lines: list[list[Word]],
+    bands: tuple[tuple[float, float], ...],
+    page_no: int,
+    roles: dict[int, str],
+    hint: float | None = None,
+) -> tuple[list[TableRow], float | None]:
+    staged: Staged = []
     prev_bottom: float | None = None
     pitches: list[float] = []
     for ln in data_lines:
@@ -752,14 +848,8 @@ def _borderless_rows(
         per_col: list[list[Word]] = [[] for _ in bands]
         for w in ln:
             per_col[_band_of_word(w, bands)].append(w)
-        cells = tuple(
-            Cell(" ".join(w.text for w in grp), _union([w.bbox for w in grp]))
-            if grp
-            else Cell("", None)
-            for grp in per_col
-        )
-        rows.append(TableRow(page_no, cells, _union([w.bbox for w in ln])))
-    return rows
+        staged.append((per_col, _union([w.bbox for w in ln])))
+    return _staged_rows(staged, page_no, roles, hint)
 
 
 def _borderless_table(
@@ -787,13 +877,15 @@ def _borderless_table(
         )
         if again is not None:
             lines = lines[again + 1 :]
-        rows = _borderless_rows(lines, carry.bands, page_no)
+        rows, unit_left = _borderless_rows(
+            lines, carry.bands, page_no, carry.roles, carry.unit_left
+        )
         if not rows:
             return None
         return ExtractedTable(
             page_no, MODE_BORDERLESS, dict(carry.roles), rows, None,
             _union([r.bbox for r in rows]),
-            carry,
+            replace(carry, unit_left=unit_left),
             _gate_schema(carry.schema, carry.roles, rows, carry.confidence),
             carry.confidence,
             dict(carry.header_texts),
@@ -809,6 +901,27 @@ def _has_header_vocab(words: list[Word]) -> bool:
     return is_header_roles(roles)
 
 
+def _mark_cost_unit(tables: list[ExtractedTable], words: list[Word], carry: Carry | None) -> None:
+    """Record, per item table, whether the money columns are printed in thousands of tenge:
+    ``header`` (column captions), ``page_note`` (a standalone unit note on the page, inherited by
+    the continuation of a table without a repeated header). No evidence: left empty."""
+    note: bool | None = None
+    for t in tables:
+        if t.schema not in ("item", "quantity_statement"):
+            continue
+        evidence = "header" if is_thousand_unit(list(t.header_texts.values())) else ""
+        if not evidence:
+            if note is None:
+                note = any(is_thousand_unit_note(_words_text(ln)) for ln in _lines_of(words))
+            if note:
+                evidence = "page_note"
+            elif carry is not None and t.header is None and carry.cost_unit_evidence:
+                evidence = carry.cost_unit_evidence
+        t.cost_unit_evidence = evidence
+        if t.carry is not None:
+            t.carry = replace(t.carry, cost_unit_evidence=evidence)
+
+
 def extract_page_tables(
     page: pymupdf.Page, page_no: int, carry: Carry | None = None
 ) -> list[ExtractedTable]:
@@ -818,12 +931,14 @@ def extract_page_tables(
         return []
     if carry is None and not _has_header_vocab(words):
         return []  # cheap pre-check: skip find_tables on pages without BoQ header words
+    tables: list[ExtractedTable] = []
     if page.rotation == 0:
-        grid = _grid_tables(page, page_no, words, carry)
-        if grid:
-            return grid
-    tbl = _borderless_table(words, page_no, carry)
-    return [tbl] if tbl else []
+        tables = _grid_tables(page, page_no, words, carry)
+    if not tables:
+        tbl = _borderless_table(words, page_no, carry)
+        tables = [tbl] if tbl else []
+    _mark_cost_unit(tables, words, carry)
+    return tables
 
 
 def extract_tables(
