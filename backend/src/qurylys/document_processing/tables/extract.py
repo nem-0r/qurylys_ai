@@ -21,6 +21,7 @@ import os
 import re
 import statistics
 import time
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from pathlib import Path
@@ -50,6 +51,13 @@ MAX_TABLE_PAGES = 200  # default; override with QURYLYS_TABLE_MAX_PAGES (1..5000
 TABLE_PAGES_ENV = "QURYLYS_TABLE_MAX_PAGES"
 TABLE_PAGES_CEILING = 5000
 MAX_SECONDS = 60.0
+# Scanned pages read through OCR word boxes: page cap per document and time budget per page.
+OCR_TABLE_PAGES_ENV = "QURYLYS_OCR_TABLE_MAX_PAGES"
+# EXPERIMENTAL, OFF by default: on the real public corpus it recovered 0 rows from the only
+# scanned estimate pages and produced junk rows on a synthetic KK local-estimate scan.
+MAX_OCR_TABLE_PAGES = 0
+OCR_TABLE_PAGES_CEILING = 500
+OCR_PAGE_SECONDS = 20.0
 # A vertical gap above this multiple of the median row pitch ends a borderless table.
 BORDERLESS_END_GAP = 2.5
 
@@ -65,6 +73,19 @@ def table_page_cap() -> int:
     except ValueError:
         return MAX_TABLE_PAGES
     return min(max(n, 1), TABLE_PAGES_CEILING)
+
+
+def ocr_table_page_cap() -> int:
+    """Scanned pages read for tables per document: ``QURYLYS_OCR_TABLE_MAX_PAGES`` (clamped to
+    0..500; 0 disables OCR tables) or the default. A bad value falls back to the default."""
+    raw = os.environ.get(OCR_TABLE_PAGES_ENV)
+    if raw is None or not raw.strip():
+        return MAX_OCR_TABLE_PAGES
+    try:
+        n = int(raw.strip())
+    except ValueError:
+        return MAX_OCR_TABLE_PAGES
+    return min(max(n, 0), OCR_TABLE_PAGES_CEILING)
 
 
 @dataclass(frozen=True)
@@ -132,6 +153,8 @@ class TablesResult:
     pages_skipped: int = 0  # pages beyond the cap, never scanned
     # Every page whose tables were NOT read: beyond the cap, past the time budget, or failed.
     unread_pages: list[int] = field(default_factory=list)
+    # Pages whose tables were read from OCR word boxes (a subset of ``pages_scanned``).
+    ocr_pages_read: list[int] = field(default_factory=list)
 
 
 # --------------------------------------------------------------------------- geometry
@@ -923,16 +946,23 @@ def _mark_cost_unit(tables: list[ExtractedTable], words: list[Word], carry: Carr
 
 
 def extract_page_tables(
-    page: pymupdf.Page, page_no: int, carry: Carry | None = None
+    page: pymupdf.Page,
+    page_no: int,
+    carry: Carry | None = None,
+    *,
+    ocr_words: Sequence[Word] | None = None,
 ) -> list[ExtractedTable]:
-    """BoQ-like tables of one page: ruled grid first, then borderless word clustering."""
-    words = page_words(page)
+    """BoQ-like tables of one page: ruled grid first, then borderless word clustering.
+
+    ``ocr_words`` (a scanned page): the OCR word boxes replace the text layer and only the
+    borderless path runs (the OCR image has no vector rulings to trust)."""
+    words = list(ocr_words) if ocr_words is not None else page_words(page)
     if not words:
         return []
     if carry is None and not _has_header_vocab(words):
         return []  # cheap pre-check: skip find_tables on pages without BoQ header words
     tables: list[ExtractedTable] = []
-    if page.rotation == 0:
+    if ocr_words is None and page.rotation == 0:
         tables = _grid_tables(page, page_no, words, carry)
     if not tables:
         tbl = _borderless_table(words, page_no, carry)
@@ -942,11 +972,23 @@ def extract_page_tables(
 
 
 def extract_tables(
-    pdf_path: str | Path, *, max_pages: int | None = None, max_seconds: float = MAX_SECONDS
+    pdf_path: str | Path,
+    *,
+    max_pages: int | None = None,
+    max_seconds: float = MAX_SECONDS,
+    ocr_words: Mapping[int, Sequence[Word]] | None = None,
+    ocr_max_pages: int | None = None,
+    ocr_page_seconds: float = OCR_PAGE_SECONDS,
 ) -> TablesResult:
     """All BoQ-like tables of the document. Page failures are isolated and reported.
 
-    ``max_pages`` defaults to :func:`table_page_cap` (``QURYLYS_TABLE_MAX_PAGES``)."""
+    ``max_pages`` defaults to :func:`table_page_cap` (``QURYLYS_TABLE_MAX_PAGES``).
+    ``ocr_words`` maps a scanned page number to its OCR word boxes; such pages are read from
+    them, at most ``ocr_max_pages`` (default :func:`ocr_table_page_cap`) per document and
+    ``ocr_page_seconds`` per page. Pages over those bounds stay in ``unread_pages``."""
+    ocr_map = ocr_words or {}
+    ocr_cap = ocr_table_page_cap() if ocr_max_pages is None else ocr_max_pages
+    ocr_taken = 0
     cap = table_page_cap() if max_pages is None else max_pages
     result = TablesResult(page_cap=cap)
     deadline = time.monotonic() + max_seconds
@@ -966,13 +1008,42 @@ def extract_tables(
                 result.errors.append(f"page {n}: limit_exceeded: table time budget exhausted")
                 result.unread_pages.extend(range(n, min(doc.page_count, cap) + 1))
                 break
+            from_ocr = n in ocr_map
+            if from_ocr and ocr_taken >= ocr_cap:
+                if ocr_cap > 0:
+                    # A reached cap is a limit. Disabled OCR tables (cap 0, the default) keep the
+                    # legacy behaviour: the caller decides whether a skipped scan matters.
+                    result.errors.append(
+                        f"page {n}: limit_exceeded: ocr_table_page_cap: scanned page not read "
+                        f"for tables (limit {ocr_cap}, configurable via {OCR_TABLE_PAGES_ENV})"
+                    )
+                result.unread_pages.append(n)
+                carry = None
+                continue
+            t_page = time.monotonic()
             try:
                 page = doc.load_page(n - 1)
-                tables = extract_page_tables(page, n, carry)
+                if from_ocr:
+                    ocr_taken += 1
+                    tables = extract_page_tables(page, n, carry, ocr_words=ocr_map[n])
+                    if time.monotonic() - t_page > ocr_page_seconds:
+                        raise TimeoutError(
+                            f"limit_exceeded: ocr table page budget of {ocr_page_seconds}s"
+                        )
+                else:
+                    tables = extract_page_tables(page, n, carry)
             except Exception as exc:  # per-page isolation; recorded, not swallowed
                 result.errors.append(f"page {n}: {type(exc).__name__}: {exc}")
                 result.unread_pages.append(n)
+                if from_ocr:
+                    carry = None
                 continue
+            if from_ocr:
+                if not tables:  # nothing usable: the page keeps its 'unsupported' message
+                    result.unread_pages.append(n)
+                    carry = None
+                    continue
+                result.ocr_pages_read.append(n)
             result.pages_scanned += 1
             carry = tables[-1].carry if tables else None  # a table continues only on the next page
             result.tables.extend(tables)

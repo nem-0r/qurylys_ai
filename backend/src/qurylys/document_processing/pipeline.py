@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from qurylys.document_processing import cancel, pdf
 from qurylys.document_processing.ocr.base import OcrEngine, OcrError, OcrUnavailableError
+from qurylys.document_processing.ocr.boxes import OcrWordBox, ocr_page_to_word_boxes
 from qurylys.document_processing.ocr.convert import ocr_page_to_blocks
 from qurylys.document_processing.ocr.preprocess import preprocess
 from qurylys.document_processing.ocr.tesseract import TesseractCli
@@ -66,6 +67,10 @@ class PipelineResult(BaseModel):
     )
     ocr_engine: str | None = None
     ocr_page_ms: dict[int, float] = Field(default_factory=dict)
+    ocr_word_boxes: dict[int, list[OcrWordBox]] = Field(
+        default_factory=dict,
+        description="Per OCR page word boxes (PDF points) with engine confidence, for tables",
+    )
     ocr_mean_confidence: dict[int, float] = Field(
         default_factory=dict,
         description="Per OCR page mean word confidence, engine-native and UNCALIBRATED",
@@ -115,6 +120,7 @@ def _run_ocr(
                 prep = preprocess(png, deskew=deskew, binarize_image=binarize_image)
                 ocr_page = engine.recognize(prep.png, list(langs))
                 blocks = ocr_page_to_blocks(ocr_page, info.page_no, eff_dpi, prep.deskew)
+                boxes = ocr_page_to_word_boxes(ocr_page, eff_dpi, prep.deskew)
             except OcrUnavailableError as exc:
                 result.errors.append(StageError(stage="ocr", page_no=info.page_no,
                                                 error_type="ocr_unavailable",
@@ -135,6 +141,7 @@ def _run_ocr(
             if confs:
                 result.ocr_mean_confidence[info.page_no] = round(sum(confs) / len(confs), 2)
             result.ocr_pages.append(info.page_no)
+            result.ocr_word_boxes[info.page_no] = boxes
             new_text = PageText.from_blocks(info.page_no, info.width, info.height, blocks)
             replaced = False
             for pb in result.pages:

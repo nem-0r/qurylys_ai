@@ -11,7 +11,9 @@ from typing import Any
 
 from qurylys.core.table_coverage import build_coverage
 from qurylys.document_processing import pipeline
+from qurylys.document_processing.ocr.boxes import OcrWordBox
 from qurylys.document_processing.tables import extract_tables
+from qurylys.document_processing.tables.extract import Word
 from qurylys.document_processing.tables.vocab import header_role, is_header_roles
 from qurylys.extraction.llm.prompt import PROMPT_VERSION as LLM_PROMPT_VERSION
 from qurylys.extraction.llm.resolve import ProviderFactory, default_provider_factory
@@ -19,6 +21,7 @@ from qurylys.extraction.llm.stage import STAGE as LLM_STAGE
 from qurylys.extraction.llm.stage import LlmField, run_llm_stage
 from qurylys.extraction.models import ExtractedField, FieldStatus
 from qurylys.extraction.rules.boq import BoqLineRecord, build_boq_lines, numeric_range_note
+from qurylys.extraction.rules.boq_ocr import mark_ocr_lines
 from qurylys.extraction.rules.text import PageText
 from qurylys.jobs.runner import (
     EvidenceOutput,
@@ -161,25 +164,45 @@ def _looks_like_boq_header(text: str) -> bool:
 
 
 def extract_boq(
-    pdf_path: Path, output: PipelineOutput, *, ocr_text: Mapping[int, str] | None = None
+    pdf_path: Path,
+    output: PipelineOutput,
+    *,
+    ocr_text: Mapping[int, str] | None = None,
+    ocr_boxes: Mapping[int, Sequence[OcrWordBox]] | None = None,
 ) -> PipelineOutput:
     """Add BoQ lines (stage ``tables``) to ``output``. Never raises: a failure is recorded as a
     stage error (job becomes PARTIALLY_COMPLETED) and everything else is kept.
 
-    Tables are read from the text layer only. A scanned page whose OCR text carries a BoQ header
-    (``ocr_text``: page -> OCR text) therefore contributes no lines: that gap is recorded as a
-    ``tables`` stage error, so a partial BoQ is never presented as a complete one."""
+    Tables come from the text layer; a scanned page is read from its OCR word boxes
+    (``ocr_boxes``: page -> boxes) through the borderless path, bounded by
+    ``QURYLYS_OCR_TABLE_MAX_PAGES`` and a per-page time budget. Those lines carry
+    ``method="ocr"``, ``source:ocr`` and, for weak numeric cells, ``ocr_low_confidence``.
+    A scanned page that stays unread and whose OCR text carries a BoQ header (``ocr_text``:
+    page -> OCR text), or any scanned page when other lines exist, is recorded as a ``tables``
+    stage error, so a partial BoQ is never presented as a complete one."""
     t0 = time.perf_counter()
     errors = dict(output.stage_errors)
     lines: tuple[BoqLineRecord, ...] = ()
     coverage: dict[str, Any] | None = None
     try:
-        found = extract_tables(pdf_path)
-        lines = tuple(build_boq_lines(found.tables))
+        boxes = {n: list(b) for n, b in (ocr_boxes or {}).items() if b}
+        found = extract_tables(
+            pdf_path, ocr_words={n: [Word(w.text, w.bbox) for w in b] for n, b in boxes.items()}
+        )
+        lines = tuple(
+            mark_ocr_lines(
+                build_boq_lines(found.tables),
+                {n: boxes[n] for n in found.ocr_pages_read},
+            )
+        )
         notes = list(found.errors)
         if (range_note := numeric_range_note(lines)) is not None:
             notes.append(range_note)
-        scanned = [p.page_no for p in output.pages if p.is_probably_scanned]
+        scanned = [
+            p.page_no
+            for p in output.pages
+            if p.is_probably_scanned and p.page_no not in found.ocr_pages_read
+        ]
         if scanned and (
             lines
             or any(_looks_like_boq_header(t) for n, t in (ocr_text or {}).items() if n in scanned)
@@ -342,7 +365,9 @@ class PymupdfPipelineRunner:
         result = pipeline.run(pdf_path)
         texts = _page_texts(result)
         ocr_text = {t.page_no: t.text for t in texts if t.page_no in result.ocr_pages}
-        output = extract_boq(pdf_path, adapt(result), ocr_text=ocr_text)
+        output = extract_boq(
+            pdf_path, adapt(result), ocr_text=ocr_text, ocr_boxes=result.ocr_word_boxes
+        )
         output = replace(output, language=detect_document_language(texts))
         if "llm" not in (methods or ("rule",)):
             return output
