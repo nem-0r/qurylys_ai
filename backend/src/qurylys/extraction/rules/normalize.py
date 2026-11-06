@@ -1,5 +1,5 @@
 """Pure normalizers for dates and amounts (RU/KZ)."""
-# ruff: noqa: RUF001, RUF003
+# ruff: noqa: RUF001, RUF002, RUF003
 
 from __future__ import annotations
 
@@ -44,7 +44,13 @@ _Q_CLOSE = "»\"”“'"
 # Digits must not touch the token: no partial matches of longer digit runs (115.03.2025,
 # 15.03.20250, 1.15.03.2025).
 _ND = r"(?<!\d)(?<!\d\.)"
-NUMERIC_DATE = rf"{_ND}(?P<nd>\d{{1,2}})\.(?P<nm>\d{{1,2}})\.(?P<ny>\d{{4}})(?!\d)"
+_TIME = r"(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?"
+NUMERIC_DATE = rf"{_ND}(?P<nd>\d{{1,2}})\.(?P<nm>\d{{1,2}})\.(?P<ny>\d{{4}})(?!\d){_TIME}"
+# 2026-11-04, «2026-11-04», 2026-11-04 10:30 (no touching digits or identifier hyphens)
+ISO_DATE = (
+    rf"[{_Q_OPEN[:3]}]?(?<![\d\-/.])(?P<iy>\d{{4}})-(?P<im>\d{{2}})-(?P<id>\d{{2}})(?!\d)"
+    rf"(?![-/]\d){_TIME}[{_Q_CLOSE[:3]}]?"
+)
 # «15» марта 2025 г.  |  15 наурыз 2025 ж.
 TEXT_DATE_DMY = (
     rf"{_ND}[{_Q_OPEN}]?\s*(?P<td>\d{{1,2}})\s*[{_Q_CLOSE}]?\s*(?P<tm>{_MONTH_ALT})\s+"
@@ -55,7 +61,9 @@ TEXT_DATE_YDM = (
     r"(?<!\d)(?P<ky>\d{4})\s*(?:жылғы|жылдың|жылы|ж\.)\s*"
     rf"[{_Q_OPEN}]?\s*(?P<kd>\d{{1,2}})(?!\d)\s*[{_Q_CLOSE}]?\s*(?P<km>{_MONTH_ALT})"
 )
-DATE_RE = re.compile(rf"(?:{NUMERIC_DATE})|(?:{TEXT_DATE_YDM})|(?:{TEXT_DATE_DMY})", re.IGNORECASE)
+DATE_RE = re.compile(
+    rf"(?:{ISO_DATE})|(?:{NUMERIC_DATE})|(?:{TEXT_DATE_YDM})|(?:{TEXT_DATE_DMY})", re.IGNORECASE
+)
 
 
 def _month(token: str) -> int:
@@ -69,6 +77,8 @@ def date_from_match(m: re.Match[str]) -> date | None:
     """Build a valid date from a DATE_RE match, else None (e.g. 31.02.2025)."""
     g = m.groupdict()
     try:
+        if g["iy"]:
+            return date(int(g["iy"]), int(g["im"]), int(g["id"]))
         if g["nd"]:
             return date(int(g["ny"]), int(g["nm"]), int(g["nd"]))
         if g["td"]:
@@ -163,3 +173,92 @@ def format_decimal(value: Decimal) -> str:
             ctx.prec = max(ctx.prec, len(value.as_tuple().digits) + 10)
             value = value.quantize(Decimal("0.01"))
     return format(value, "f")
+
+
+# ------------------------------------------------------------------ legal forms / org names
+# Expanded legal forms as written in Russian and Kazakh contracts, mapped to the usual
+# abbreviation. Longest alternatives first: the regex alternation is ordered.
+_RU_STATE_SUFFIX = r"(?:\s+на\s+праве\s+(?:хозяйственного\s+ведения|оперативного\s+управления))?"
+EXPANDED_FORMS: tuple[tuple[str, str], ...] = (
+    (r"некоммерческое\s+акционерное\s+общество", "НАО"),
+    (r"публичное\s+акционерное\s+общество", "ПАО"),
+    (r"акционерное\s+общество", "АО"),
+    (r"товарищество\s+с\s+ограниченной\s+ответственностью", "ТОО"),
+    (r"республиканское\s+государственное\s+казенное\s+предприятие", "РГКП"),
+    (r"республиканское\s+государственное\s+предприятие" + _RU_STATE_SUFFIX, "РГП"),
+    (r"республиканское\s+государственное\s+учреждение", "РГУ"),
+    (r"коммунальное\s+государственное\s+казенное\s+предприятие", "КГКП"),
+    (r"государственное\s+коммунальное\s+казенное\s+предприятие", "ГККП"),
+    (r"коммунальное\s+государственное\s+предприятие" + _RU_STATE_SUFFIX, "КГП"),
+    (r"коммунальное\s+государственное\s+учреждение", "КГУ"),
+    (r"государственное\s+учреждение", "ГУ"),
+    (r"индивидуальный\s+предприниматель", "ИП"),
+    (r"крестьянское\s+хозяйство", "КХ"),
+    (r"фермерское\s+хозяйство", "ФХ"),
+)
+# Kazakh forms follow the quoted name ("Name" жауапкершілігі шектеулі серіктестігі).
+EXPANDED_FORMS_KK_POSTFIX: tuple[tuple[str, str], ...] = (
+    (r"жауапкершілігі\s+шектеулі\s+серіктестігі?", "ЖШС"),
+    (r"акционерлік\s+қоғамы?", "АҚ"),
+    (r"коммуналдық\s+мемлекеттік\s+мекемесі?", "КММ"),
+    (r"республикалық\s+мемлекеттік\s+мекемесі?", "РММ"),
+    (r"мемлекеттік\s+мекемесі?", "ММ"),
+    (r"мемлекеттік\s+корпорациясы", "МК"),
+    (r"мемлекеттік\s+коммуналдық\s+қазыналық\s+кәсіпорны", "МКҚК"),
+    (r"жеке\s+кәсіпкері?", "ЖК"),
+)
+ABBREVIATED_FORMS = (
+    "ТОО|ЖШС|НАО|АО|АҚ|ИП|ЖК|ГУ|КГУ|РГУ|ГККП|КГКП|КГП|РГП|РГКП|ММ|КММ|РММ|МКҚК|РМК|КМК|КХ|ФХ"
+)
+
+
+def canonical_legal_form(raw: str) -> str:
+    """Abbreviation for a legal form as written (expanded RU/KK or already abbreviated).
+
+    Abbreviations are returned upper-cased as written; unknown wording is returned collapsed
+    (never guessed).
+    """
+    collapsed = re.sub(r"\s+", " ", raw.strip())
+    low = collapsed.lower()
+    for table in (EXPANDED_FORMS, EXPANDED_FORMS_KK_POSTFIX):
+        for pattern, abbr in table:
+            if re.fullmatch(pattern, low):
+                return abbr
+    return collapsed.upper() if len(collapsed) <= 6 else collapsed
+
+
+def clean_org_name(raw: str) -> str:
+    """Name from a PDF text span: join line breaks and 'жилищно-⏎коммунального' hyphen wraps."""
+    s = re.sub(r"(?<=[^\W\d_])-\s+(?=[^\W\d_])", "-", raw)
+    return re.sub(r"\s+", " ", s).strip(" \t\n,;")
+
+
+# RU and KK spellings of the same legal form (the same party is printed once per language).
+_FORM_EQUIVALENTS: dict[str, str] = {
+    "ГУ": "state_institution", "ММ": "state_institution",
+    "КГУ": "communal_institution", "КММ": "communal_institution",
+    "РГУ": "republican_institution", "РММ": "republican_institution",
+    "ТОО": "llp", "ЖШС": "llp",
+    "АО": "jsc", "АҚ": "jsc",
+    "НАО": "njsc", "КЕАҚ": "njsc",
+    "ИП": "sole_proprietor", "ЖК": "sole_proprietor",
+}  # fmt: skip
+
+
+def equivalent_legal_form(a: str, b: str) -> bool:
+    """True when two abbreviations denote the same form in RU and KK (ГУ~ММ, ТОО~ЖШС ...)."""
+    ca, cb = _FORM_EQUIVALENTS.get(a), _FORM_EQUIVALENTS.get(b)
+    return ca is not None and ca == cb
+
+
+_KK_ONLY_LETTERS = frozenset("ӘәҒғҚқҢңӨөҰұҮүҺһІі")
+
+
+def text_language(text: str) -> str:
+    """'kk' when Kazakh-only letters are >=1.5% of Cyrillic letters, 'ru' for other Cyrillic
+    text of 20+ letters, else 'und' (same threshold as retrieval.chunking.detect_language)."""
+    letters = [c for c in text if "А" <= c <= "я" or c in "Ёё" or c in _KK_ONLY_LETTERS]
+    if len(letters) < 20:
+        return "und"
+    kk = sum(1 for c in letters if c in _KK_ONLY_LETTERS)
+    return "kk" if kk / len(letters) >= 0.015 else "ru"

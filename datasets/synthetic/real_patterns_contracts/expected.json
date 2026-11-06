@@ -1,0 +1,42 @@
+{
+  "_comment": "Invented text reproducing public-procurement PATTERNS; no real organisations, BIN/IIN or amounts. Pages are separated by <<<PAGE>>> lines, one text line per span.",
+  "ru_state_contract.txt": {
+    "contract_number": {"value": "999000000001/990001/00", "rule": "contract_number.header.v1"},
+    "customer": {"value": {"legal_form": "ГУ", "name": "Вымышленный отдел строительства района Альфа"}, "rule": "party.defined_before.v2"},
+    "contractor": {"value": {"legal_form": "ТОО", "name": "Тест-Стройсервис"}, "rule": "party.defined_before.v2"},
+    "total_amount": {"value": "1250000.50", "rule": "total_amount.v1"},
+    "currency": {"value": "KZT", "rule": "currency.amount_words.v1"},
+    "completion_deadline": {"value": {"kind": "duration", "amount": 7, "unit": "month"}, "rule": "completion_deadline.annex_column.v1"}
+  },
+  "kk_state_contract.txt": {
+    "contract_number": {"value": "999000000002/990002/00", "rule": "contract_number.header.v1"},
+    "customer": {"value": {"legal_form": "ММ", "name": "Вымышленный аудандық құрылыс бөлімі"}, "rule": "party.defined_after.v2"},
+    "contractor": {"value": {"legal_form": "ЖШС", "name": "Тест-Құрылыс"}, "rule": "party.defined_after.v2"},
+    "total_amount": {"value": "2000000.00", "rule": "total_amount.v1"},
+    "currency": {"value": "KZT", "rule": "currency.v1"},
+    "completion_deadline": {"value": {"kind": "duration", "amount": 120, "unit": "calendar_day"}, "rule": "completion_deadline.annex_column.v1"}
+  },
+  "supplement_mixed.txt": {
+    "contract_number": {"value": "99/7", "rule": "contract_number.supplement_base.v1", "flags": ["supplementary_agreement"]},
+    "customer": {"value": {"legal_form": "КММ", "name": "Вымышленный құрылыс басқармасы"}, "rule": "party.defined_after.v2"},
+    "contractor": {"value": {"legal_form": "ЖШС", "name": "Alfa Test Group"}, "rule": "party.defined_after.v2"},
+    "total_amount": {"value": "3000000.00", "rule": "total_amount.v1"},
+    "currency": {"value": "KZT", "rule": "currency.amount_words.v1"},
+    "completion_deadline": {"not_found": "no_deadline_marker"}
+  },
+  "electronic_contract.txt": {
+    "contract_number": {"value": "999000000004/990004/00", "rule": "contract_number.header.v1"},
+    "customer": {"value": {"legal_form": "ГУ", "name": "Вымышленный отдел строительства города Бета"}, "rule": "party.defined_before.v2"},
+    "contractor": {"value": {"legal_form": "РГП", "name": "Вымышленная экспертиза проектов"}, "rule": "party.defined_before.v2"},
+    "total_amount": {"value": "1278107.72", "rule": "total_amount.defined_as_price.v1"},
+    "currency": {"value": "KZT", "rule": "currency.amount_words.v1"},
+    "completion_deadline": {"value": {"kind": "duration", "amount": 45, "unit": "working_day"}, "rule": "completion_deadline.obligation.v1"}
+  },
+  "requisites_only.txt": {
+    "contract_number": {"value": "77/2025", "rule": "contract_number.v1"},
+    "customer": {"value": {"legal_form": "ММ", "name": "Вымышленный отдел образования"}, "rule": "party.requisites.v1"},
+    "contractor": {"value": {"legal_form": "ТОО", "name": "Образец Плюс"}, "rule": "party.requisites.v1"},
+    "total_amount": {"not_found": null},
+    "completion_deadline": {"not_found": "no_deadline_marker"}
+  }
+}
