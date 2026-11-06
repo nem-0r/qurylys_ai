@@ -5,19 +5,23 @@ from __future__ import annotations
 
 import re
 
-ROLES = ("code", "description", "unit", "quantity", "unit_price", "line_total")
+ROLES = ("row_no", "code", "description", "unit", "quantity", "unit_price", "line_total")
 
 _STRIP = re.compile(r"[\s.,;:()/\\\-_–—]+")
 
-# Checked in this order against the normalized header text (lowercase, no spaces/punctuation).
-_ROLE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("unit", re.compile(r"^(едизм|единица|едизмер|өлшбір|өлшембір|өлш)")),
-    ("quantity", re.compile(r"^(колво|количество|кол$|саны|көлемі|объем)")),
-    ("unit_price", re.compile(r"^(цена|бағасы|баға|стоимостьзаед|стоимостьед)")),
-    ("line_total", re.compile(r"^(сумма|сомасы|стоимость|құны|жалпықұны|итого)")),
-    ("description", re.compile(r"(наименован|атауы|атау|описан|сипаттам)")),
-    ("code", re.compile(r"^(№|n$|no$|номер|код|шифр|поз|нөмір|пп|рс)")),
-)
+_DESCRIPTION = re.compile(r"(наименован|атауы|атау|описан|сипаттам|содержан)")
+_COST = re.compile(r"(стоим|цена|баға|құны|сумма|сомасы)")
+_PER_UNIT = re.compile(r"(единиц|заед|наед|бірлік|бірл)")
+_TOTAL_WORD = re.compile(r"(всего|общ|итого|барлығ|жалпы|жиыны)")
+_UNIT = re.compile(r"^(едизм|едмер|ед$|единица|едизмер|өлшбір|өлшембір|өлш)")
+_UNIT_ANY = re.compile(r"(едизм|единицаизмер|өлшембірл|өлшбір)")
+_QUANTITY = re.compile(r"(колво|количеств|колич|^кол$|саны|көлем|объем|объём)")
+_CODE = re.compile(r"(шифр|обоснован|^код|код[аы]?ресурс|кодресурс|^рс|негіздем|нормативн)")
+_ROW_NO = re.compile(r"^(№|n$|no$|номер|пп|поз|нөмір|нп|реттік)|^п/?п")
+_ROW_NO_ONLY = re.compile(r"^(№|n|no|пп|нп|номер|номерпопорядку|нөмір|поз|позиция|т/?б)+$")
+# Words that make a header a resource statement / summary rather than an item table.
+_RESOURCE = re.compile(r"(ресурс|материал|машин|трудов)")
+_SUMMARY = re.compile(r"(глав|объект|сводн|смет[аы]?\b|документ|затрат.{0,3}всего)")
 
 
 def norm_header(text: str) -> str:
@@ -25,13 +29,54 @@ def norm_header(text: str) -> str:
 
 
 def header_role(text: str) -> str | None:
+    """Column role of a header text (one or several joined header lines)."""
     t = norm_header(text)
+    t = t.replace("сметная", "").replace("сметные", "").replace("сметн", "")
     if not t:
         return None
-    for role, pat in _ROLE_PATTERNS:
-        if pat.search(t):
-            return role
+    cost = bool(_COST.search(t))
+    if _DESCRIPTION.search(t) and not (cost and _COST.match(t)):
+        return "description"
+    if cost and _PER_UNIT.search(t) and "общ" not in t:
+        return "unit_price"
+    if cost and _TOTAL_WORD.search(t):
+        return "line_total"
+    if _UNIT.search(t):
+        return "unit"
+    if _QUANTITY.search(t):
+        return "quantity"
+    if re.match(r"^(цена|бағасы|баға)", t):
+        return "unit_price"
+    if re.match(r"^(сумма|сомасы|стоимость|құны|жалпықұны|итого|всего)", t):
+        return "line_total"
+    if _CODE.search(t):
+        return "code"
+    if _UNIT_ANY.search(t):
+        return "unit"
+    if _ROW_NO.search(t):
+        return "row_no"
     return None
+
+
+def is_row_number_header(text: str) -> bool:
+    return bool(_ROW_NO_ONLY.match(norm_header(text)))
+
+
+def header_kind(texts: list[str]) -> str:
+    """Table class from the joined header texts: item | quantity_statement | resource | summary.
+
+    Only ``item`` (quantity with price or total) and ``quantity_statement`` (quantity without
+    price) yield BoQ lines; resource statements and cost summaries have a different schema."""
+    roles = {header_role(t) for t in texts}
+    joined = norm_header(" ".join(texts))
+    desc = next((norm_header(t) for t in texts if header_role(t) == "description"), "")
+    if "quantity" not in roles:
+        return "summary"
+    if re.search(r"ресурс", desc) or re.search(r"ведомостьресурс", joined):
+        return "resource"
+    if roles & {"unit_price", "line_total"}:
+        return "item"
+    return "quantity_statement"
 
 
 def is_header_roles(roles: set[str]) -> bool:

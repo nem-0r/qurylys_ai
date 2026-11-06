@@ -107,7 +107,11 @@ def test_money_is_stored_as_numeric_not_float(
         assert row.line_total == Decimal("405000.0000")
         assert row.unit_raw == "куб.м" and row.unit_normalized == "м3"
         assert row.quantity_raw == "40,5" and row.line_total_raw == "405 000,00"
-        assert row.method == "rule" and row.parse_flags == []
+        assert row.method == "rule"
+        # the printed "2" is a row number (no code column): flagged, plus the table mapping record
+        assert set(row.parse_flags) == {
+            "code_is_row_number", "table_schema:item", "column_confidence:1.00",
+        }  # fmt: skip
         stage = s.scalars(select(JobStage).where(JobStage.stage == "tables")).one()
         assert stage.status == "succeeded"
     assert doc_id

@@ -211,7 +211,7 @@ def test_unknown_unit_is_none(raw: str | None) -> None:
 @pytest.mark.parametrize(
     ("text", "role"),
     [
-        ("№", "code"), ("№ п/п", "code"), ("Код", "code"),
+        ("№", "row_no"), ("№ п/п", "row_no"), ("Код", "code"),
         ("Наименование работ", "description"), ("Атауы", "description"),
         ("Жұмыс атауы", "description"),
         ("Ед.изм.", "unit"), ("Ед. изм", "unit"), ("Өлш.бір.", "unit"),

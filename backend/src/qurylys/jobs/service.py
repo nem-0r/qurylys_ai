@@ -4,7 +4,7 @@ import socket
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from enum import StrEnum
@@ -31,6 +31,7 @@ from qurylys.db.models import (
 )
 from qurylys.db.project_inputs import lock_project_inputs
 from qurylys.document_processing.cancel import PipelineCancelled, cancel_scope
+from qurylys.extraction.rules.boq import numeric_range_note, reject_out_of_range
 from qurylys.jobs import state
 from qurylys.jobs.runner import (
     PermanentPipelineError,
@@ -115,6 +116,20 @@ def _lock_job(session: Session, job_id: uuid.UUID) -> None:
     ).one()
 
 
+def _guard_boq_numbers(output: PipelineOutput) -> PipelineOutput:
+    """Validate every BoQ numeric against its column precision before any insert. A value the
+    column cannot hold rejects that cell only (flagged, raw kept) and downgrades the job to
+    PARTIALLY_COMPLETED via the ``tables`` stage error; no other line is lost."""
+    checked = tuple(reject_out_of_range(ln) for ln in output.boq_lines)
+    if all(a is b for a, b in zip(checked, output.boq_lines, strict=True)):
+        return output
+    errors = dict(output.stage_errors)
+    note = numeric_range_note(checked)
+    if note and note not in errors.get("tables", ""):
+        errors["tables"] = "; ".join(filter(None, (errors.get("tables"), note)))
+    return replace(output, boq_lines=checked, stage_errors=errors)
+
+
 def _persist_results(
     session: Session, job: ProcessingJob, attempt: JobAttempt, output: PipelineOutput
 ) -> uuid.UUID:
@@ -128,6 +143,7 @@ def _persist_results(
     if not session.scalar(select(attempt_is_current(job.id, attempt.id))):
         raise state.IllegalTransition(None, "result-write by a non-current attempt")
     document = session.get_one(Document, job.document_id)
+    output = _guard_boq_numbers(output)
     status = "partial" if output.stage_errors else "completed"
     run = ExtractionRun(
         id=new_id(),
@@ -380,6 +396,7 @@ def run_job(
         with session_factory() as session:
             return _fail(session, job_id, attempt_id, err, retry=False)
 
+    output = _guard_boq_numbers(output)  # unstorable numbers reject a cell, never the job
     with session_factory() as session:
         job = session.get_one(ProcessingJob, job_id)
         attempt = session.get_one(JobAttempt, attempt_id)

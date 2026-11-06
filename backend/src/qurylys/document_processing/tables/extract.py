@@ -15,6 +15,9 @@ The module never interprets numbers; see ``extraction/rules/boq.py``.
 # mypy: disable-error-code="no-untyped-call,no-any-return"
 from __future__ import annotations
 
+import itertools
+import os
+import re
 import statistics
 import time
 from dataclasses import dataclass, field
@@ -24,15 +27,35 @@ from typing import Any
 import pymupdf
 
 from qurylys.document_processing import pdf
-from qurylys.document_processing.tables.vocab import header_role, is_header_roles
+from qurylys.document_processing.tables.numbers import parse_number
+from qurylys.document_processing.tables.vocab import (
+    header_kind,
+    header_role,
+    is_header_roles,
+)
 
 BBox = tuple[float, float, float, float]
 MODE_RULED = "ruled"
 MODE_BORDERLESS = "borderless"
-MAX_TABLE_PAGES = 200
+MAX_TABLE_PAGES = 200  # default; override with QURYLYS_TABLE_MAX_PAGES (1..5000)
+TABLE_PAGES_ENV = "QURYLYS_TABLE_MAX_PAGES"
+TABLE_PAGES_CEILING = 5000
 MAX_SECONDS = 60.0
 # A vertical gap above this multiple of the median row pitch ends a borderless table.
 BORDERLESS_END_GAP = 2.5
+
+
+def table_page_cap() -> int:
+    """Pages scanned for tables per document: ``QURYLYS_TABLE_MAX_PAGES`` (clamped to
+    1..5000) or the default. A bad value falls back to the default, never to 'unlimited'."""
+    raw = os.environ.get(TABLE_PAGES_ENV)
+    if raw is None or not raw.strip():
+        return MAX_TABLE_PAGES
+    try:
+        n = int(raw.strip())
+    except ValueError:
+        return MAX_TABLE_PAGES
+    return min(max(n, 1), TABLE_PAGES_CEILING)
 
 
 @dataclass(frozen=True)
@@ -62,6 +85,9 @@ class Carry:
     roles: dict[int, str]
     col_count: int
     bands: tuple[tuple[float, float], ...] = ()
+    schema: str = "item"
+    confidence: float = 0.0
+    header_texts: tuple[tuple[int, str], ...] = ()
 
 
 @dataclass
@@ -73,6 +99,12 @@ class ExtractedTable:
     header: TableRow | None
     bbox: BBox
     carry: Carry | None = None
+    # Column mapping record: ``schema`` is item | quantity_statement | resource | summary; only
+    # the first two become BoQ lines. ``confidence`` is the share of header columns that mapped
+    # to a role; ``header_texts`` keeps the (multi-line) header text of every column.
+    schema: str = "item"
+    confidence: float = 0.0
+    header_texts: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -80,6 +112,9 @@ class TablesResult:
     tables: list[ExtractedTable] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     pages_scanned: int = 0
+    pages_total: int = 0
+    page_cap: int = 0
+    pages_skipped: int = 0  # pages beyond the cap, never scanned
 
 
 # --------------------------------------------------------------------------- geometry
@@ -138,15 +173,117 @@ def _inside(point: tuple[float, float], b: BBox) -> bool:
 # --------------------------------------------------------------------------- ruled grid
 
 
-def _roles_from_header(cells: tuple[Cell, ...]) -> dict[int, str]:
+def _assign_roles(texts: dict[int, str]) -> tuple[dict[int, str], float]:
+    """Column -> role (first column wins a role) and the share of non-empty header columns that
+    mapped."""
     roles: dict[int, str] = {}
     seen: set[str] = set()
-    for i, c in enumerate(cells):
-        role = header_role(c.text) if c.text else None
+    for i in sorted(texts):
+        role = header_role(texts[i]) if texts[i].strip() else None
         if role and role not in seen:
             roles[i] = role
             seen.add(role)
-    return roles
+    nonempty = sum(1 for t in texts.values() if t.strip())
+    return roles, (round(len(roles) / nonempty, 2) if nonempty else 0.0)
+
+
+def _schema_for(roles: dict[int, str], texts: dict[int, str]) -> str:
+    return header_kind([texts[i] for i in sorted(roles)])
+
+
+def _roles_from_header(cells: tuple[Cell, ...]) -> dict[int, str]:
+    return _assign_roles({i: c.text for i, c in enumerate(cells)})[0]
+
+
+_NUMERIC_CELL = re.compile(r"^[\d\s.,]+$")
+_HEADER_NOISE = re.compile(
+    r"(тенге|теңге|тнг|в\s*т\.?\s*ч|единиц|всего|общ|зарплат|оплат|эксплуат|машин|материал|"
+    r"на\s+ед|за\s+ед|тг)",
+    re.IGNORECASE,
+)
+
+
+MIN_ROWS_FOR_GATE = 4
+MIN_NUMERIC_SHARE = 0.25
+
+
+def _gate_schema(schema: str, roles: dict[int, str], rows: list[TableRow]) -> str:
+    """Row semantics on top of the header schema: a table whose quantity column holds numbers in
+    almost no row is running text that happened to contain header words (``unrelated``)."""
+    if schema not in ("item", "quantity_statement") or len(rows) < MIN_ROWS_FOR_GATE:
+        return schema
+    qty_col = next((i for i, r in roles.items() if r == "quantity"), None)
+    if qty_col is None:
+        return schema
+    filled = [r for r in rows if any(c.text.strip() for c in r.cells)]
+    numeric = sum(
+        1
+        for r in filled
+        if qty_col < len(r.cells) and parse_number(r.cells[qty_col].text).value is not None
+    )
+    if filled and numeric / len(filled) < MIN_NUMERIC_SHARE:
+        return "unrelated"
+    return schema
+
+
+def _is_header_continuation(row: TableRow) -> bool:
+    texts = [c.text.strip() for c in row.cells if c.text.strip()]
+    if not texts or any(_NUMERIC_CELL.match(t) for t in texts):
+        return False
+    return any(header_role(t) or _HEADER_NOISE.search(t) for t in texts)
+
+
+def _is_numbering(tokens: list[str]) -> bool:
+    """The column-number row of a form: 1 2 3 ... n (at least four consecutive integers)."""
+    if len(tokens) < 4 or not all(t.isdigit() and len(t) <= 2 for t in tokens):
+        return False
+    nums = [int(t) for t in tokens]
+    return nums[0] <= 2 and nums == list(range(nums[0], nums[0] + len(nums)))
+
+
+def _row_header_texts(rows: list[TableRow], ncols: int) -> dict[int, str]:
+    """Joined header text per column over several header rows. A spanning cell (PyMuPDF yields
+    ``None`` for the columns it covers) lends its text to every column it spans."""
+    parts: dict[int, list[str]] = {i: [] for i in range(ncols)}
+    for r in rows:
+        carry_text = ""
+        for i in range(ncols):
+            c = r.cells[i] if i < len(r.cells) else Cell("", None)
+            txt = " ".join(c.text.split())
+            if txt:
+                parts[i].append(txt)
+                carry_text = txt
+            elif c.bbox is None and carry_text:
+                parts[i].append(carry_text)
+            else:
+                carry_text = ""
+    return {i: " ".join(p) for i, p in parts.items()}
+
+
+def _find_ruled_header(rows: list[TableRow]) -> tuple[int, int, dict[int, str]] | None:
+    """(header_start, data_start, header texts) of a ruled table, or None. The column-number row
+    ends the header block when present; otherwise the header is the first row with enough
+    vocabulary plus any continuation rows below it."""
+    ncols = max(len(r.cells) for r in rows)
+    for n, r in enumerate(rows[:7]):
+        if n >= 1 and _is_numbering([c.text.strip() for c in r.cells if c.text.strip()]):
+            texts = _row_header_texts(rows[:n], ncols)
+            roles, _ = _assign_roles(texts)
+            if is_header_roles(set(roles.values())):
+                return 0, n + 1, texts
+            break
+    for i, r in enumerate(rows[:3]):
+        single = _assign_roles(_row_header_texts([r], ncols))[0]
+        if is_header_roles(set(single.values())):
+            end = i + 1
+            while end < len(rows) and end - i < 4 and _is_header_continuation(rows[end]):
+                end += 1
+            return i, end, _row_header_texts(rows[i:end], ncols)
+    for k in (2, 3):  # vocabulary spread over the first k rows
+        texts = _row_header_texts(rows[:k], ncols)
+        if len(rows) > k and is_header_roles(set(_assign_roles(texts)[0].values())):
+            return 0, k, texts
+    return None
 
 
 MIN_RULINGS = 6
@@ -196,28 +333,24 @@ def _grid_tables(
             continue
         tb = table.bbox
         bbox: BBox = (float(tb[0]), float(tb[1]), float(tb[2]), float(tb[3]))
-        header_at = next(
-            (
-                i
-                for i, r in enumerate(rows[:3])
-                if is_header_roles(set(_roles_from_header(r.cells).values()))
-            ),
-            None,
-        )
-        if header_at is not None:
-            roles = _roles_from_header(rows[header_at].cells)
-            header = rows[header_at]
-            data = rows[header_at + 1 :]
-        elif (
-            carry is not None and carry.mode == MODE_RULED and carry.col_count == len(rows[0].cells)
-        ):
+        ncols = max(len(r.cells) for r in rows)
+        found_header = _find_ruled_header(rows)
+        if found_header is not None:
+            h0, data0, texts = found_header
+            roles, conf = _assign_roles(texts)
+            header = rows[max(data0 - 1, h0)]
+            data = rows[data0:]
+            schema = _schema_for(roles, texts)
+        elif carry is not None and carry.mode == MODE_RULED and carry.col_count == ncols:
             roles, header, data = dict(carry.roles), None, rows
+            texts, conf, schema = dict(carry.header_texts), carry.confidence, carry.schema
         else:
             continue
         out.append(
             ExtractedTable(
                 page_no, MODE_RULED, roles, data, header, bbox,
-                Carry(MODE_RULED, roles, len(rows[0].cells)),
+                Carry(MODE_RULED, roles, ncols, (), schema, conf, tuple(texts.items())),
+                _gate_schema(schema, roles, data), conf, dict(texts),
             )
         )  # fmt: skip
     return out
@@ -268,12 +401,9 @@ def _band_of(
     return best
 
 
-def _borderless_table(
-    words: list[Word], page_no: int, carry: Carry | None
+def _borderless_by_header(
+    lines: list[list[Word]], words: list[Word], page_no: int, carry: Carry | None
 ) -> ExtractedTable | None:
-    lines = _lines_of(words)
-    if not lines:
-        return None
     heights = [w.bbox[3] - w.bbox[1] for w in words]
     gap = max(5.0, 0.8 * statistics.median(heights))
     line_phrases = [_phrases(ln, gap) for ln in lines]
@@ -289,6 +419,9 @@ def _borderless_table(
 
     roles_by_col: dict[int, str]
     bands: tuple[tuple[float, float], ...]
+    texts: dict[int, str]
+    conf: float
+    schema: str
     if header_idx is not None:
         seen: set[str] = set()
         uniq: list[tuple[int, _Phrase]] = []
@@ -299,6 +432,9 @@ def _borderless_table(
                 uniq.append((j, p))
         uniq.sort(key=lambda t: t[1].bbox[0])
         roles_by_col = {k: header_role(p.text) or "" for k, (_, p) in enumerate(uniq)}
+        texts = {k: p.text for k, (_, p) in enumerate(uniq)}
+        conf = 1.0
+        schema = header_kind([p.text for _, p in uniq])
         bands = tuple(_bands(uniq))
         start = header_idx + 1
         header_row = TableRow(
@@ -308,6 +444,7 @@ def _borderless_table(
         )
     elif carry is not None and carry.mode == MODE_BORDERLESS and carry.bands:
         roles_by_col, bands, start, header_row = dict(carry.roles), carry.bands, 0, None
+        texts, conf, schema = dict(carry.header_texts), carry.confidence, carry.schema
     else:
         return None
 
@@ -339,8 +476,165 @@ def _borderless_table(
     boxes = [r.bbox for r in rows] + ([header_row.bbox] if header_row else [])
     return ExtractedTable(
         page_no, MODE_BORDERLESS, roles_by_col, rows, header_row, _union(boxes),
-        Carry(MODE_BORDERLESS, roles_by_col, len(bands), bands),
+        Carry(
+            MODE_BORDERLESS, roles_by_col, len(bands), bands, schema, conf, tuple(texts.items())
+        ),
+        _gate_schema(schema, roles_by_col, rows), conf, dict(texts),
     )  # fmt: skip
+
+
+def _separators(centres: list[float], data_words: list[Word]) -> tuple[tuple[float, float], ...]:
+    """Column bands around the column-number centres. Between two neighbouring centres the cut
+    goes through the widest whitespace gap left by the data words (midpoint when none)."""
+    cuts: list[float] = []
+    for lo, hi in itertools.pairwise(centres):
+        spans = sorted(
+            (max(w.bbox[0], lo), min(w.bbox[2], hi))
+            for w in data_words
+            if w.bbox[2] > lo and w.bbox[0] < hi
+        )
+        best, best_w, cursor = (lo + hi) / 2, 0.0, lo
+        for a, b in spans:
+            if a - cursor > best_w:
+                best, best_w = (cursor + a) / 2, a - cursor
+            cursor = max(cursor, b)
+        if hi - cursor > best_w:
+            best = (cursor + hi) / 2
+        cuts.append(best)
+    edges = [float("-inf"), *cuts, float("inf")]
+    return tuple(itertools.pairwise(edges))
+
+
+def _band_of_word(w: Word, bands: tuple[tuple[float, float], ...]) -> int:
+    x = (w.bbox[0] + w.bbox[2]) / 2
+    for i, (lo, hi) in enumerate(bands):
+        if lo <= x < hi:
+            return i
+    return len(bands) - 1
+
+
+def _numbered_table(
+    lines: list[list[Word]], page_no: int, carry: Carry | None
+) -> ExtractedTable | None:
+    """Borderless table with a column-number row (1 2 3 ... n): the numbers fix the columns, the
+    lines above them (possibly several, with spanning group headers) are the header text."""
+    num_at = next(
+        (i for i, ln in enumerate(lines) if i >= 1 and _is_numbering([w.text for w in ln])),
+        None,
+    )
+    if num_at is None:
+        return None
+    all_words = [w for ln in lines for w in ln]
+    height = statistics.median(w.bbox[3] - w.bbox[1] for w in all_words)
+    # header block: lines directly above the number row, stopped by a larger vertical gap
+    top = num_at
+    while top > 0 and num_at - top < 8:
+        above, below = lines[top - 1], lines[top]
+        gap = min(w.bbox[1] for w in below) - max(w.bbox[3] for w in above)
+        if gap > height:
+            break
+        top -= 1
+    header_lines = lines[top:num_at]
+    if not header_lines:
+        return None
+    centres = [(w.bbox[0] + w.bbox[2]) / 2 for w in lines[num_at]]
+    data_lines = lines[num_at + 1 :]
+    data_words = [w for ln in data_lines[:80] for w in ln]
+    bands = _separators(centres, data_words)
+    gap_tol = max(5.0, 0.8 * height)
+    parts: dict[int, list[str]] = {k: [] for k in range(len(bands))}
+    boxes: dict[int, list[BBox]] = {k: [] for k in range(len(bands))}
+    for ln in header_lines:
+        for ph in _split_phrases(ln, gap_tol):
+            spanned = sorted({_band_of_word(w, bands) for w in ph})
+            text = " ".join(w.text for w in ph)
+            for k in spanned:  # a phrase over several columns is a group header for each
+                parts[k].append(text)
+                boxes[k].extend(w.bbox for w in ph)
+    texts = {k: " ".join(v) for k, v in parts.items()}
+    roles, conf = _assign_roles(texts)
+    if not is_header_roles(set(roles.values())):
+        return None
+    schema = _schema_for(roles, texts)
+    header_row = TableRow(
+        page_no,
+        tuple(Cell(texts[k], _union(boxes[k]) if boxes[k] else None) for k in range(len(bands))),
+        _union([w.bbox for ln in header_lines for w in ln]),
+    )
+    rows = _borderless_rows(data_lines, bands, page_no)
+    if not rows:
+        return None
+    return ExtractedTable(
+        page_no, MODE_BORDERLESS, roles, rows, header_row,
+        _union([r.bbox for r in rows] + [header_row.bbox]),
+        Carry(MODE_BORDERLESS, roles, len(bands), bands, schema, conf, tuple(texts.items())),
+        _gate_schema(schema, roles, rows), conf, texts,
+    )  # fmt: skip
+
+
+def _split_phrases(line: list[Word], gap: float) -> list[list[Word]]:
+    out: list[list[Word]] = [[line[0]]]
+    for w in line[1:]:
+        if w.bbox[0] - out[-1][-1].bbox[2] <= gap:
+            out[-1].append(w)
+        else:
+            out.append([w])
+    return out
+
+
+def _borderless_rows(
+    data_lines: list[list[Word]], bands: tuple[tuple[float, float], ...], page_no: int
+) -> list[TableRow]:
+    rows: list[TableRow] = []
+    prev_bottom: float | None = None
+    pitches: list[float] = []
+    for ln in data_lines:
+        top = min(w.bbox[1] for w in ln)
+        bottom = max(w.bbox[3] for w in ln)
+        if prev_bottom is not None:
+            pitch = top - prev_bottom
+            ref = statistics.median(pitches) if pitches else None
+            if ref is not None and pitch > max(ref * BORDERLESS_END_GAP, ref + 12.0):
+                break
+            pitches.append(max(pitch, 0.0) + (bottom - top))
+        prev_bottom = bottom
+        per_col: list[list[Word]] = [[] for _ in bands]
+        for w in ln:
+            per_col[_band_of_word(w, bands)].append(w)
+        cells = tuple(
+            Cell(" ".join(w.text for w in grp), _union([w.bbox for w in grp]))
+            if grp
+            else Cell("", None)
+            for grp in per_col
+        )
+        rows.append(TableRow(page_no, cells, _union([w.bbox for w in ln])))
+    return rows
+
+
+def _borderless_table(
+    words: list[Word], page_no: int, carry: Carry | None
+) -> ExtractedTable | None:
+    lines = _lines_of(words)
+    if not lines:
+        return None
+    numbered = _numbered_table(lines, page_no, carry)
+    if numbered is not None:
+        return numbered
+    if carry is not None and carry.mode == MODE_BORDERLESS and carry.bands:
+        # continuation page: a repeated header re-maps, otherwise the carried bands apply
+        legacy = _borderless_by_header(lines, words, page_no, None)
+        if legacy is not None:
+            return legacy
+        rows = _borderless_rows(lines, carry.bands, page_no)
+        if not rows:
+            return None
+        return ExtractedTable(
+            page_no, MODE_BORDERLESS, dict(carry.roles), rows, None,
+            _union([r.bbox for r in rows]),
+            carry, _gate_schema(carry.schema, carry.roles, rows), carry.confidence,
+            dict(carry.header_texts),
+        )  # fmt: skip
+    return _borderless_by_header(lines, words, page_no, None)
 
 
 # --------------------------------------------------------------------------- public API
@@ -369,19 +663,25 @@ def extract_page_tables(
 
 
 def extract_tables(
-    pdf_path: str | Path, *, max_pages: int = MAX_TABLE_PAGES, max_seconds: float = MAX_SECONDS
+    pdf_path: str | Path, *, max_pages: int | None = None, max_seconds: float = MAX_SECONDS
 ) -> TablesResult:
-    """All BoQ-like tables of the document. Page failures are isolated and reported."""
-    result = TablesResult()
+    """All BoQ-like tables of the document. Page failures are isolated and reported.
+
+    ``max_pages`` defaults to :func:`table_page_cap` (``QURYLYS_TABLE_MAX_PAGES``)."""
+    cap = table_page_cap() if max_pages is None else max_pages
+    result = TablesResult(page_cap=cap)
     deadline = time.monotonic() + max_seconds
     carry: Carry | None = None
     with pdf.open_pdf(pdf_path) as doc:
-        if doc.page_count > max_pages:  # never a silent truncation: the result is incomplete
+        result.pages_total = doc.page_count
+        result.pages_skipped = max(doc.page_count - cap, 0)
+        if doc.page_count > cap:  # never a silent truncation: the result is incomplete
             result.errors.append(
-                f"limit_exceeded: only the first {max_pages} of {doc.page_count} pages were "
-                "scanned for tables"
+                f"limit_exceeded: table_page_cap: only the first {cap} of {doc.page_count} pages "
+                f"were scanned for tables ({result.pages_skipped} skipped; limit {cap}, "
+                f"configurable via {TABLE_PAGES_ENV})"
             )
-        for n in range(1, min(doc.page_count, max_pages) + 1):
+        for n in range(1, min(doc.page_count, cap) + 1):
             if time.monotonic() > deadline:
                 result.errors.append(f"page {n}: limit_exceeded: table time budget exhausted")
                 break

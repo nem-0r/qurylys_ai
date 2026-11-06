@@ -20,12 +20,17 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
 
 from qurylys.document_processing.tables.extract import BBox, ExtractedTable, TableRow
-from qurylys.document_processing.tables.numbers import parse_number
+from qurylys.document_processing.tables.numbers import (
+    NUMERIC_PRECISION,
+    fits_numeric,
+    in_numeric_range,
+    parse_number,
+)
 from qurylys.document_processing.tables.units import normalize_unit
 from qurylys.document_processing.tables.vocab import (
     classify_label,
@@ -41,6 +46,9 @@ _TOTAL_START = re.compile(
 )
 _COL_NUMBERS = re.compile(r"^\d{1,2}$")
 _NUMERIC_ROLES = ("quantity", "unit_price", "line_total")
+# Table schemas whose rows become BoQ lines; resource statements, cost summaries and the like
+# have a different shape and are never forced into quantity / unit_price / line_total.
+LINE_SCHEMAS = ("item", "quantity_statement")
 
 
 @dataclass(frozen=True)
@@ -93,6 +101,8 @@ class _Draft:
     cells: dict[str, CellRef]
     bbox: BBox
     flags: list[str] = field(default_factory=list)
+    schema_flags: tuple[str, ...] = ()
+    code_from_row_no: bool = False
 
     def absorb(self, other: _Draft, *, join_description: bool) -> None:
         for role, text in other.texts.items():
@@ -114,8 +124,12 @@ class _Draft:
         self.bbox = _union(self.bbox, other.bbox) or self.bbox
 
 
-def _draft(row: TableRow, roles: dict[int, str], mode: str) -> _Draft:
-    texts: dict[str, str] = {r: "" for r in ("code", "description", "unit", *_NUMERIC_ROLES)}
+def _draft(
+    row: TableRow, roles: dict[int, str], mode: str, schema_flags: tuple[str, ...] = ()
+) -> _Draft:
+    texts: dict[str, str] = {
+        r: "" for r in ("row_no", "code", "description", "unit", *_NUMERIC_ROLES)
+    }
     cells: dict[str, CellRef] = {}
     for idx, role in roles.items():
         if idx >= len(row.cells):
@@ -123,7 +137,14 @@ def _draft(row: TableRow, roles: dict[int, str], mode: str) -> _Draft:
         c = row.cells[idx]
         texts[role] = " ".join(c.text.split())
         cells[role] = CellRef(texts[role], c.bbox, row.page_no)
-    return _Draft(row.page_no, mode, texts, cells, row.bbox)
+    from_row_no = False
+    if "code" not in roles.values():  # no printed-code column: the row number stands in, flagged
+        for idx, role in roles.items():
+            if role == "row_no" and idx < len(row.cells):
+                texts["code"] = texts["row_no"]
+                cells["code"] = cells["row_no"]
+                from_row_no = bool(texts["code"])
+    return _Draft(row.page_no, mode, texts, cells, row.bbox, [], schema_flags, from_row_no)
 
 
 def _label(d: _Draft) -> str:
@@ -163,13 +184,31 @@ class _Builder:
         for role in _NUMERIC_ROLES:
             raw = t.get(role, "")
             p = parse_number(raw)
-            parsed[role] = p.value
-            if not p.empty and p.value is None:
+            value = p.value
+            if p.multi_value:
+                flags += [f"unparseable:{role}", "multi_value_cell", f"multi_value_cell:{role}"]
+            elif value is not None and not in_numeric_range(value, *NUMERIC_PRECISION[role]):
+                # never clamped or rounded: the cell is rejected, the raw text is kept
+                value = None
+                flags += [
+                    f"unparseable:{role}",
+                    "numeric_out_of_range",
+                    f"numeric_out_of_range:{role}",
+                ]
+            elif not p.empty and value is None:
                 flags.append(f"unparseable:{role}")
-            if p.ambiguous:
+            elif value is not None and not fits_numeric(value, *NUMERIC_PRECISION[role]):
+                # more fractional digits than the column keeps: the database rounds; the exact
+                # digits stay in the *_raw field
+                flags.append(f"numeric_scale_rounded:{role}")
+            parsed[role] = value
+            if p.ambiguous and value is not None:
                 flags.append(f"ambiguous:{role}")
         if kind == "item" and not t["code"]:
             flags.append("missing_code")
+        if kind == "item" and d.code_from_row_no:
+            flags.append("code_is_row_number")
+        flags += d.schema_flags
         unit_raw = t["unit"] or None
         rec = BoqLineRecord(
             row_index=len(self.records),
@@ -210,12 +249,18 @@ class _Builder:
             self.last_was_item = True
 
     # -- rows ----------------------------------------------------------------------------
-    def row(self, row: TableRow, roles: dict[int, str], mode: str) -> None:
+    def row(
+        self,
+        row: TableRow,
+        roles: dict[int, str],
+        mode: str,
+        schema_flags: tuple[str, ...] = (),
+    ) -> None:
         if not any(c.text.strip() for c in row.cells):
             return
         if _is_repeated_header(row):
             return
-        d = _draft(row, roles, mode)
+        d = _draft(row, roles, mode, schema_flags)
         if _is_column_number_row(d, row):
             return
         no_qty_price = not d.texts["quantity"] and not d.texts["unit_price"]
@@ -278,8 +323,53 @@ def build_boq_lines(tables: Sequence[ExtractedTable]) -> list[BoqLineRecord]:
     """Structured BoQ lines from the extracted tables, in document order."""
     b = _Builder()
     for table in tables:
+        if table.schema not in LINE_SCHEMAS:
+            continue
         b.last_was_item = False
+        schema_flags = (f"table_schema:{table.schema}", f"column_confidence:{table.confidence:.2f}")
         for row in table.rows:
-            b.row(row, table.roles, table.mode)
+            b.row(row, table.roles, table.mode, schema_flags)
         b.finish()
     return b.records
+
+
+def reject_out_of_range(rec: BoqLineRecord) -> BoqLineRecord:
+    """Last line of defence before a ``boq_line`` insert: any numeric the column cannot store
+    (non-finite or too many integer digits for its NUMERIC precision) becomes ``None`` with the
+    ``numeric_out_of_range`` flags; the raw text is untouched. Returns ``rec`` itself when every
+    value fits."""
+    bad = [
+        role
+        for role in _NUMERIC_ROLES
+        if (v := getattr(rec, role)) is not None
+        and not in_numeric_range(v, *NUMERIC_PRECISION[role])
+    ]
+    if not bad:
+        return rec
+    extra = ["numeric_out_of_range"]
+    for role in bad:
+        extra += [f"unparseable:{role}", f"numeric_out_of_range:{role}"]
+    changes: dict[str, Any] = {role: None for role in bad}
+    changes["flags"] = tuple(dict.fromkeys((*rec.flags, *extra)))
+    return replace(rec, **changes)
+
+
+def numeric_range_note(lines: Sequence[BoqLineRecord]) -> str | None:
+    """Stage-error text for rejected out-of-range cells (None when there are none)."""
+    cells = {role: 0 for role in _NUMERIC_ROLES}
+    rows = 0
+    for ln in lines:
+        hit = False
+        for role in _NUMERIC_ROLES:
+            if f"numeric_out_of_range:{role}" in ln.flags:
+                cells[role] += 1
+                hit = True
+        rows += hit
+    total = sum(cells.values())
+    if not total:
+        return None
+    detail = ", ".join(f"{r}={n}" for r, n in cells.items() if n)
+    return (
+        f"numeric_out_of_range: {total} cell(s) in {rows} row(s) exceed the stored precision "
+        f"({detail}); values rejected, raw text kept, other rows unaffected"
+    )

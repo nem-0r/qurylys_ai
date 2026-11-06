@@ -17,7 +17,7 @@ from qurylys.extraction.llm.resolve import ProviderFactory, default_provider_fac
 from qurylys.extraction.llm.stage import STAGE as LLM_STAGE
 from qurylys.extraction.llm.stage import LlmField, run_llm_stage
 from qurylys.extraction.models import ExtractedField, FieldStatus
-from qurylys.extraction.rules.boq import BoqLineRecord, build_boq_lines
+from qurylys.extraction.rules.boq import BoqLineRecord, build_boq_lines, numeric_range_note
 from qurylys.extraction.rules.text import PageText
 from qurylys.jobs.runner import (
     EvidenceOutput,
@@ -175,6 +175,8 @@ def extract_boq(
         found = extract_tables(pdf_path)
         lines = tuple(build_boq_lines(found.tables))
         notes = list(found.errors)
+        if (range_note := numeric_range_note(lines)) is not None:
+            notes.append(range_note)
         scanned = [p.page_no for p in output.pages if p.is_probably_scanned]
         if scanned and (
             lines
