@@ -123,7 +123,7 @@ def test_rounding_edge_cases(qty: str, price: str, total: str, ok: bool) -> None
 
 
 def test_tolerance_is_configurable() -> None:
-    strict = ValidationConfig(line_tolerance=D("0"))
+    strict = ValidationConfig(line_tolerance=D("0"), precision_aware=False)
     d = rules.boq_findings(
         boq(item(1, "1", "10.00", "10.01"), total_row(2, "total", "10.01")), strict
     )

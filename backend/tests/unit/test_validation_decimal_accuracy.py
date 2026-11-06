@@ -62,7 +62,8 @@ def test_real_boq_findings_keep_exact_computed_details_at_low_precision() -> Non
     with localcontext() as ctx:
         ctx.prec = 3
         result = rules.boq_findings(
-            boq(item(1, "25", "12345.67", "308641.74")), ValidationConfig(line_tolerance=D(0))
+            boq(item(1, "25", "12345.67", "308641.74")),
+            ValidationConfig(line_tolerance=D(0), precision_aware=False),
         )
         (finding,) = by_rule(result, "boq.line_arithmetic.v1")
         assert finding.details["computed"] == "308641.75"

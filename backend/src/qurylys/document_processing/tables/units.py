@@ -33,15 +33,23 @@ _CANON: dict[str, tuple[str, ...]] = {
         "шаршым",
         "шаршы",
     ),
-    "м": ("м", "п.м", "пм", "пог.м", "погм", "погонныйметр", "метр", "мп"),
+    "м": ("м", "п.м", "пм", "пог.м", "погм", "погонныйметр", "метр", "мп", "метрі"),
     "км": ("км", "километр"),
-    "т": ("т", "тн", "тонна", "тонн", "тонна"),
+    "га": ("га", "гектар"),
+    "т": ("т", "тн", "тонна", "тонн", "тонна", "тонна."),
     "кг": ("кг", "килограмм"),
     "л": ("л", "литр"),
-    "шт": ("шт", "штука", "штук", "дана"),
-    "компл": ("компл", "комплект", "жиынтық", "жинақ"),
-    "маш.-ч": ("маш.-ч", "машч", "маш.ч", "машина-час"),
-    "чел.-ч": ("чел.-ч", "челч", "чел.ч", "адам-сағ"),
+    "шт": ("шт", "штука", "штук", "дана", "штуки"),
+    "усл.шт": ("усл.шт", "условнаяштука", "шартты дана"),
+    "компл": ("компл", "комплект", "жиынтық", "жинақ", "к-т", "ккт"),
+    "маш.-ч": ("маш.-ч", "машч", "маш.ч", "машина-час", "маш-ч", "маш.-час", "машсағ"),
+    "чел.-ч": ("чел.-ч", "челч", "чел.ч", "адам-сағ", "чел-ч", "чел.-час", "адамсағ"),
+    "чел.-дн": ("чел.-дн", "чел-дн", "челдн", "адам-күн"),
+    "т·км": ("т·км", "ткм", "т.км", "т-км", "т*км", "тоннокилометр", "тонна-километр"),
+    "сут": ("сут", "сутки", "день", "күн"),
+    "ч": ("ч", "час", "сағ"),
+    "рейс": ("рейс",),
+    "пара": ("пара", "пар", "жұп"),
     "%": ("%",),
 }
 
@@ -62,14 +70,100 @@ for _s_key in list(_LOOKUP):
     _LOOKUP.setdefault(_s_key.replace(".", ""), _LOOKUP[_s_key])
 
 
-def normalize_unit(raw: str | None) -> str | None:
-    """Canonical unit code, or None when the spelling is unknown (never a guess)."""
-    if raw is None:
-        return None
+# Estimate pricing bases: "100 м2", "1000 м3", "10 шт" price the work per that many units. The
+# base is part of the canonical code ("100 м2") because the quantity is expressed in it; a base
+# of 1 is a no-op and drops out ("1 т" -> "т"). Any other number is not a base (never a guess).
+UNIT_BASES = frozenset({10, 100, 1000, 10000})
+_BASE_PREFIX = re.compile(r"^(\d+)(\D.*)$")
+# thousands-of-units spellings of the same bases
+_THOUSAND_WORDS = {"тыс": 1000, "мың": 1000}
+# Currency words that a split cell can mimic ("т енге" = "тенге"): never read as a unit + overflow.
+_NOT_UNITS = frozenset({"тенге", "тг", "руб", "тыс"})
+# Compound units that are unambiguous even when the cell carries stray words around them
+# ("Работы по чел.-ч", "экипаж 1 чел.-ч").
+_DISTINCT = ("чел.-ч", "маш.-ч", "т·км", "чел.-дн")
+_WORD = re.compile(r"[^\W\d_]+(?:[-.][^\W\d_]+)*\.?", re.UNICODE)
+
+
+def _lookup(raw: str) -> str | None:
     k = _key(raw)
     if not k:
         return None
     return _LOOKUP.get(k) or _LOOKUP.get(k.replace(".", ""))
+
+
+def _with_base(raw: str) -> str | None:
+    k = _key(raw)
+    m = _BASE_PREFIX.match(k)
+    if m is None:
+        return None
+    base, rest = (
+        int(m.group(1)),
+        _LOOKUP.get(m.group(2)) or _LOOKUP.get(m.group(2).replace(".", "")),
+    )
+    if rest is None or rest == "%":
+        return None
+    if base == 1:
+        return rest
+    return f"{base} {rest}" if base in UNIT_BASES else None
+
+
+def _thousand_units(raw: str) -> str | None:
+    k = _key(raw)
+    for word in _THOUSAND_WORDS:
+        if k.startswith(word):
+            rest = _LOOKUP.get(k[len(word) :]) or _LOOKUP.get(k[len(word) :].replace(".", ""))
+            if rest and rest != "%":
+                return f"1000 {rest}"
+    return None
+
+
+def _overflow(raw: str) -> str | None:
+    """A unit followed by words of the neighbouring description cell ("м3 грунта", "т
+    конструкций"): the leading part is the unit, the rest is dropped from the code."""
+    tokens = raw.split()
+    for i in range(len(tokens) - 1, 0, -1):
+        rest = tokens[i:]
+        if len(rest) > 3 or not all(_WORD.fullmatch(t) for t in rest):
+            continue
+        if _key("".join(tokens[: i + 1])) in _NOT_UNITS:
+            continue
+        code = _lookup(" ".join(tokens[:i])) or _with_base(" ".join(tokens[:i]))
+        if code is not None and code != "%":
+            return code
+    return None
+
+
+def _distinct_compound(raw: str) -> str | None:
+    low = raw.lower().replace("ё", "е")
+    found = {u for u in _DISTINCT if u in low}
+    if len(found) != 1:
+        return None
+    (unit,) = found
+    remainder = low.replace(unit, " ")
+    # any other unit token in the cell makes the reading ambiguous ("м3, маш.-ч")
+    for tok in re.split(r"[\s,;()]+", remainder):
+        if tok.strip(".") and (_lookup(tok) is not None or _with_base(tok) is not None):
+            return None
+    return unit
+
+
+def normalize_unit(raw: str | None) -> str | None:
+    """Canonical unit code, or None when the spelling is unknown (never a guess).
+
+    Accepts the exact spellings in ``_CANON`` (RU and KK), a pricing base in front ("100 м2",
+    "1000 м3", "10 шт"; kept in the code), thousands ("тыс. шт" -> "1000 шт"), trailing
+    description overflow ("м3 грунта") and stray words around an unambiguous compound unit
+    ("Работы по чел.-ч")."""
+    if raw is None:
+        return None
+    return (
+        _lookup(raw)
+        or _with_base(raw)
+        or _thousand_units(raw)
+        or _overflow(raw)
+        or _distinct_compound(raw)
+    )
 
 
 KNOWN_UNITS = frozenset(_CANON)

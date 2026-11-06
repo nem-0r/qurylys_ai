@@ -39,16 +39,20 @@ class ValidationConfig:
     ``quantity * unit_price`` vs ``line_total``; the same amount per line is allowed on sums
     (a sum of n lines may differ by ``n * line_tolerance``). A difference equal to the tolerance
     is accepted. ``compare_tolerance`` is the absolute tolerance of the contract-vs-BoQ
-    comparison after VAT variants are rounded to 0.01."""
+    comparison after VAT variants are rounded to 0.01. ``precision_aware``: the line tolerance is
+    at least the rounding implied by the printed digits of quantity, price and total (estimates
+    round totals to whole tenge); False keeps the configured absolute tolerance alone."""
 
     line_tolerance: Decimal = Decimal("0.01")
     compare_tolerance: Decimal = Decimal("0.01")
+    precision_aware: bool = True
     vat_periods: tuple[VatPeriod, ...] = DEFAULT_VAT_PERIODS
 
     def as_json(self) -> dict[str, Any]:
         return {
             "line_tolerance": str(self.line_tolerance),
             "compare_tolerance": str(self.compare_tolerance),
+            "precision_aware": self.precision_aware,
             "vat_periods": [
                 {
                     "valid_from": p.valid_from.isoformat() if p.valid_from else None,

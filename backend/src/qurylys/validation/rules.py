@@ -17,13 +17,16 @@ from functools import partial
 from typing import Any
 
 from qurylys.extraction.rules.contract import homoglyph_candidate
+from qurylys.extraction.rules.units import normalize_unit
 from qurylys.validation import vat as vat_mod
 from qurylys.validation.arithmetic import (
+    PrecisionTolerance,
     check_line,
     check_sum,
     exact_difference,
     exact_product,
     exact_sum,
+    line_precision_tolerance,
 )
 from qurylys.validation.config import ValidationConfig
 from qurylys.validation.messages import render
@@ -93,8 +96,152 @@ def _line_ids(*lines: LineIn) -> tuple[Any, ...]:
 # --------------------------------------------------------------------------- BoQ rules
 
 
+SUBLINE_FLAG = "resource_subline"
+THOUSAND_FLAG = "cost_unit:thousand"
+_THOUSAND = Decimal(1000)
+
+
 def _items(doc: BoqDoc) -> list[LineIn]:
     return [ln for ln in doc.lines if ln.row_kind == "item"]
+
+
+def _priced_items(doc: BoqDoc) -> list[LineIn]:
+    """Items that carry their own price. Resource components (1.1, 1.1.1 under item 1) break the
+    parent's cost down instead of adding to it, so they never take part in missing-value,
+    line-arithmetic, duplicate or sum rules."""
+    return [ln for ln in _items(doc) if SUBLINE_FLAG not in ln.flags]
+
+
+def _text_only(ln: LineIn) -> bool:
+    """A row with a code / description but no unit, quantity, price or total at all: wrapped
+    text, a coefficient or a note that the table reader kept as an item, not a priced position
+    with missing values."""
+    return not any(
+        (getattr(ln, a) or "").strip()
+        for a in ("unit_raw", "quantity_raw", "unit_price_raw", "line_total_raw")
+    )
+
+
+def _has_thousand_evidence(ln: LineIn) -> bool:
+    return any(f.startswith(THOUSAND_FLAG) for f in ln.flags)
+
+
+def _tolerance(
+    ln: LineIn,
+    q: Decimal,
+    p: Decimal,
+    t: Decimal,
+    cfg: ValidationConfig,
+    *,
+    total_scale: int = 1,
+    price_scale: int = 1,
+) -> PrecisionTolerance:
+    if not cfg.precision_aware:
+        zero = Decimal(0)
+        scale = Decimal(max(total_scale, price_scale))
+        allowed = exact_product(cfg.line_tolerance, scale)
+        return PrecisionTolerance(allowed, cfg.line_tolerance, None, None, None, zero, zero, zero)
+    return line_precision_tolerance(
+        quantity=q,
+        unit_price=p,
+        line_total=t,
+        quantity_raw=ln.quantity_raw,
+        unit_price_raw=ln.unit_price_raw,
+        line_total_raw=ln.line_total_raw,
+        configured=cfg.line_tolerance,
+        total_scale=total_scale,
+        price_scale=price_scale,
+    )
+
+
+def _line_arithmetic(
+    doc: BoqDoc, ln: LineIn, cfg: ValidationConfig, base: dict[str, Any]
+) -> FindingDraft | None:
+    q, p, t = ln.quantity, ln.unit_price, ln.line_total
+    if q is None or p is None or t is None:
+        return None
+    did = doc.document_id
+    tol = _tolerance(ln, q, p, t, cfg)
+    chk = check_line(q, p, t, tol.allowed)
+    if chk.within_tolerance:
+        return None
+    category, severity, key = "arithmetic_mismatch", "error", "boq.line_arithmetic"
+    scale_note: dict[str, Any] = {}
+    evidence = _has_thousand_evidence(ln)
+    # Stored values are never rescaled; only the comparison is made scale-aware. Without
+    # cost-unit evidence a x1000 match is only a hint in the details: severity is unchanged.
+    for name, total_scale, price_scale in (
+        ("total_in_thousands", 1000, 1),
+        ("price_in_thousands", 1, 1000),
+    ):
+        alt = _tolerance(ln, q, p, t, cfg, total_scale=total_scale, price_scale=price_scale)
+        computed = exact_product(chk.computed, _THOUSAND) if "price" in name else chk.computed
+        stated = exact_product(t, _THOUSAND) if "total" in name else t
+        if exact_difference(computed, stated).copy_abs() <= alt.allowed:
+            if evidence:
+                category, severity, key = (
+                    "requires_review",
+                    "warning",
+                    "boq.line_arithmetic_thousand",
+                )
+                scale_note = {"scale_reading": name, "scale_factor": 1000}
+            else:
+                scale_note = {"scale_hint": name, "scale_factor": 1000, "scale_evidence": False}
+            break
+    expl = render(
+        key,
+        **base,
+        quantity=fmt_ru(q),
+        unit_price=fmt_ru(p),
+        computed=fmt_ru(chk.computed),
+        stated=fmt_ru(t),
+        difference=fmt_ru(chk.difference),
+        tolerance=fmt_ru(tol.allowed),
+        basis=_tolerance_basis(tol),
+    )
+    return FindingDraft(
+        "boq.line_arithmetic.v1",
+        f"boq.line_arithmetic:{did}:{ln.row_index}",
+        category,
+        severity,
+        expl,
+        did,
+        expected=chk.computed,
+        actual=t,
+        details={
+            "quantity": dec_str(q),
+            "unit_price": dec_str(p),
+            "computed": dec_str(chk.computed),
+            "stated": dec_str(t),
+            "difference": dec_str(chk.difference),
+            "tolerance": dec_str(tol.allowed),
+            "tolerance_parts": {
+                "configured": dec_str(tol.configured),
+                "total_rounding": dec_str(tol.total_term),
+                "unit_price_rounding": dec_str(tol.price_term),
+                "quantity_rounding": dec_str(tol.quantity_term),
+                "printed_places": {
+                    "line_total": tol.total_places,
+                    "unit_price": tol.price_places,
+                    "quantity": tol.quantity_places,
+                },
+            },
+            **scale_note,
+        },
+        affected_fields=("quantity", "unit_price", "line_total"),
+        affected_lines=(ln.row_index,),
+        evidence=tuple(_line_evidence(doc, ln, ["quantity", "unit_price", "line_total"])),
+        line_ids=_line_ids(ln),
+    )
+
+
+def _tolerance_basis(tol: PrecisionTolerance) -> str:
+    if tol.allowed == tol.configured:
+        return f"настроенный допуск {fmt_ru(tol.configured)}"
+    return (
+        f"округление печатных значений: сумма {fmt_ru(tol.total_term)} + цена "
+        f"{fmt_ru(tol.price_term)} + количество {fmt_ru(tol.quantity_term)}"
+    )
 
 
 def _boq_line_findings(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
@@ -144,7 +291,7 @@ def _boq_line_findings(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]
             if f not in bad_fields
             and not (getattr(ln, _RAW_ATTR.get(f, f if f != "unit" else "unit_raw")) or "").strip()
         ]
-        if missing:
+        if missing and SUBLINE_FLAG not in ln.flags and not _text_only(ln):
             out.append(
                 FindingDraft(
                     "boq.missing_value.v1",
@@ -162,45 +309,11 @@ def _boq_line_findings(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]
                     line_ids=_line_ids(ln),
                 )
             )
-        q, p, t = ln.quantity, ln.unit_price, ln.line_total
-        if q is not None and p is not None and t is not None:
-            chk = check_line(q, p, t, cfg.line_tolerance)
-            if not chk.within_tolerance:
-                out.append(
-                    FindingDraft(
-                        "boq.line_arithmetic.v1",
-                        f"boq.line_arithmetic:{did}:{ln.row_index}",
-                        "arithmetic_mismatch",
-                        "error",
-                        render(
-                            "boq.line_arithmetic",
-                            **base,
-                            quantity=fmt_ru(q),
-                            unit_price=fmt_ru(p),
-                            computed=fmt_ru(chk.computed),
-                            stated=fmt_ru(t),
-                            difference=fmt_ru(chk.difference),
-                            tolerance=fmt_ru(cfg.line_tolerance),
-                        ),
-                        did,
-                        expected=chk.computed,
-                        actual=t,
-                        details={
-                            "quantity": dec_str(q),
-                            "unit_price": dec_str(p),
-                            "computed": dec_str(chk.computed),
-                            "stated": dec_str(t),
-                            "difference": dec_str(chk.difference),
-                            "tolerance": dec_str(cfg.line_tolerance),
-                        },
-                        affected_fields=("quantity", "unit_price", "line_total"),
-                        affected_lines=(ln.row_index,),
-                        evidence=tuple(
-                            _line_evidence(doc, ln, ["quantity", "unit_price", "line_total"])
-                        ),
-                        line_ids=_line_ids(ln),
-                    )
-                )
+        q, p = ln.quantity, ln.unit_price
+        if SUBLINE_FLAG not in ln.flags:
+            arith = _line_arithmetic(doc, ln, cfg, base)
+            if arith is not None:
+                out.append(arith)
         for fname, val in (("quantity", q), ("unit_price", p)):
             if val is not None and val <= 0:
                 out.append(
@@ -221,7 +334,8 @@ def _boq_line_findings(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]
                         line_ids=_line_ids(ln),
                     )
                 )
-        if ln.unit_raw and ln.unit_normalized is None:
+        # lines stored by an older extraction carry no normalized unit: re-read the raw text
+        if ln.unit_raw and ln.unit_normalized is None and normalize_unit(ln.unit_raw) is None:
             out.append(
                 FindingDraft(
                     "boq.unknown_unit.v1",
@@ -240,19 +354,28 @@ def _boq_line_findings(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]
     return out
 
 
+def _norm_description(text: str | None) -> str:
+    return " ".join((text or "").casefold().split())
+
+
 def _duplicate_codes(doc: BoqDoc) -> list[FindingDraft]:
-    by_code: dict[str, list[LineIn]] = defaultdict(list)
-    for ln in _items(doc):
-        if ln.item_code:
-            by_code[ln.item_code].append(ln)
+    """The same printed code with the same description in the same section is one position
+    printed twice. A code repeated under other descriptions or in other sections is normal in
+    estimates (the normative code of a work recurs); a code that is only the row number
+    (``code_is_row_number``) and resource components are not codes at all. Rows carry no table
+    id, so the section stands for the table."""
+    groups: dict[tuple[str, str, str], list[LineIn]] = defaultdict(list)
+    for ln in _priced_items(doc):
+        if ln.item_code and "code_is_row_number" not in ln.flags:
+            groups[(ln.item_code, _norm_description(ln.description), ln.section or "")].append(ln)
     out: list[FindingDraft] = []
-    for code, lines in by_code.items():
+    for (code, _desc, _section), lines in groups.items():
         if len(lines) > 1:
             rows = ", ".join(str(ln.row_index) for ln in lines)
             out.append(
                 FindingDraft(
                     "boq.duplicate_code.v1",
-                    f"boq.duplicate_code:{doc.document_id}:{code}",
+                    f"boq.duplicate_code:{doc.document_id}:{lines[0].row_index}",
                     "document_inconsistency",
                     "warning",
                     render("boq.duplicate_code", code=code, rows=rows),
@@ -270,7 +393,7 @@ def _duplicate_codes(doc: BoqDoc) -> list[FindingDraft]:
 def _sums(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
     out: list[FindingDraft] = []
     did = doc.document_id
-    items = _items(doc)
+    items = _priced_items(doc)
     totals = [ln for ln in doc.lines if ln.row_kind == "total" and ln.line_total is not None]
     unknown = [ln.row_index for ln in items if ln.line_total is None]
     if totals and not unknown:
@@ -342,6 +465,8 @@ def _sums(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
     incomplete = False
     for ln in doc.lines:
         if ln.row_kind == "item":
+            if SUBLINE_FLAG in ln.flags:
+                continue
             if ln.line_total is None:
                 incomplete = True
             else:
@@ -561,7 +686,7 @@ def _variant_label(v: vat_mod.Variant) -> str:
 
 
 def _boq_values(boq: BoqDoc) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
-    items = _items(boq)
+    items = _priced_items(boq)
     computed = (
         exact_sum([ln.line_total for ln in items if ln.line_total is not None])
         if items and all(ln.line_total is not None for ln in items)

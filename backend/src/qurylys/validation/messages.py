@@ -18,7 +18,13 @@ LEGIT_CAUSES = (
 TEMPLATES: dict[str, str] = {
     "boq.line_arithmetic": (
         "Позиция {code} (строка {row}): {quantity} × {unit_price} = {computed}; "
-        "в документе указано {stated}; разница {difference} (допуск {tolerance})."
+        "в документе указано {stated}; разница {difference} (допуск {tolerance}: {basis})."
+    ),
+    "boq.line_arithmetic_thousand": (
+        "Позиция {code} (строка {row}): {quantity} × {unit_price} = {computed}; "
+        "в документе указано {stated}; разница {difference} (допуск {tolerance}: {basis}). "
+        "Строка помечена единицей стоимости «тыс. тенге», и расхождение исчезает при сравнении "
+        "с поправкой в 1000 раз. Значения не изменены; требуется проверка единицы стоимости."
     ),
     "boq.missing_value": (
         "Позиция {code} (строка {row}): не извлечены обязательные значения: {fields}. "
@@ -40,7 +46,10 @@ TEMPLATES: dict[str, str] = {
         "Позиция {code} (строка {row}): единица измерения «{unit}» отсутствует в справочнике "
         "единиц."
     ),
-    "boq.duplicate_code": "Номер позиции {code} встречается несколько раз (строки {rows}).",
+    "boq.duplicate_code": (
+        "Позиция с номером {code} и тем же наименованием в том же разделе повторяется "
+        "(строки {rows})."
+    ),
     "boq.no_lines": "Отсутствуют данные: в ведомости не извлечено ни одной позиции.",
     "boq.total_missing": (
         "Итог ведомости не найден; проверка суммы позиций пропущена (сумма позиций {computed})."

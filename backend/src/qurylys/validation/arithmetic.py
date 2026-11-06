@@ -7,6 +7,7 @@ finding, while a real discrepancy of one cent more does."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal, localcontext
@@ -82,3 +83,100 @@ def check_sum(parts: list[Decimal], stated: Decimal, tolerance_per_line: Decimal
     diff = exact_difference(computed, stated)
     allowed = exact_product(tolerance_per_line, Decimal(max(1, len(parts))))
     return LineCheck(computed, stated, diff, diff.copy_abs() <= allowed)
+
+
+# --------------------------------------------------------------------------- printed precision
+
+_NUMBER_TOKEN = re.compile(r"\d[\d\s.,']*")
+_HALF = Decimal("0.5")
+
+
+def printed_decimal_places(raw: str | None, value: Decimal | None) -> int | None:
+    """Decimal places the document printed for a number, read from its raw text.
+
+    The last ``.`` or ``,`` counts as a decimal mark only if reading it so reproduces the stored
+    ``value`` (so ``1.250`` stored as 1250 is a grouping mark: 0 places, and ``19634.388`` stored
+    as 19634.388 is 3 places). When the raw text disagrees with the stored value (database
+    rounding, odd OCR) the stored value's own scale is used. None when nothing is known."""
+    if value is None or not value.is_finite():
+        return None
+    stored = max(0, -int(value.as_tuple().exponent))
+    if not raw:
+        return stored
+    m = _NUMBER_TOKEN.search(raw)
+    if m is None:
+        return stored
+    token = re.sub(r"[\s.,']+$", "", m.group(0))
+    marks = [i for i, ch in enumerate(token) if ch in ".,"]
+    if not marks:
+        digits = re.sub(r"\D", "", token)
+        return 0 if digits and Decimal(digits) == value else stored
+    last = marks[-1]
+    fraction = re.sub(r"\D", "", token[last + 1 :])
+    whole = re.sub(r"\D", "", token[:last])
+    if fraction and whole:
+        reading = Decimal(f"{whole}.{fraction}")
+        if reading == value:
+            return len(fraction)
+        grouped = Decimal(whole + fraction)
+        if grouped == value:
+            return 0
+        if abs(reading - value) <= Decimal(1).scaleb(-len(fraction)) / 2:
+            return len(fraction)  # the column rounded a longer print; keep what was printed
+    return stored
+
+
+def half_unit(places: int) -> Decimal:
+    """Half a unit of the last printed decimal place (0 places -> 0.5, 2 places -> 0.005)."""
+    return _HALF.scaleb(-places)
+
+
+@dataclass(frozen=True)
+class PrecisionTolerance:
+    """Allowed |computed - stated| = max(configured, total rounding + qty * price rounding +
+    price * qty rounding). The terms are kept so a finding can explain itself."""
+
+    allowed: Decimal
+    configured: Decimal
+    total_places: int | None
+    price_places: int | None
+    quantity_places: int | None
+    total_term: Decimal
+    price_term: Decimal
+    quantity_term: Decimal
+
+
+def line_precision_tolerance(
+    *,
+    quantity: Decimal,
+    unit_price: Decimal,
+    line_total: Decimal,
+    quantity_raw: str | None,
+    unit_price_raw: str | None,
+    line_total_raw: str | None,
+    configured: Decimal,
+    total_scale: int = 1,
+    price_scale: int = 1,
+) -> PrecisionTolerance:
+    """Tolerance for ``quantity * unit_price * price_scale`` vs ``line_total * total_scale``.
+
+    Estimates round line totals to whole tenge and prices to the printed digits, so a total that
+    is within half a unit of the printed last place of what the document could have rounded is
+    not a discrepancy. A quantity printed without decimals is an exact count and adds no
+    rounding term (otherwise ``1 x 100 = 105`` would hide behind "quantity may be 1.5")."""
+    tp = printed_decimal_places(line_total_raw, line_total)
+    pp = printed_decimal_places(unit_price_raw, unit_price)
+    qp = printed_decimal_places(quantity_raw, quantity)
+    total_term = half_unit(tp) * total_scale if tp is not None else Decimal(0)
+    price_term = (
+        exact_product(exact_product(quantity.copy_abs(), half_unit(pp)), Decimal(price_scale))
+        if pp is not None
+        else Decimal(0)
+    )
+    qty_term = (
+        exact_product(exact_product(unit_price.copy_abs(), half_unit(qp)), Decimal(price_scale))
+        if qp
+        else Decimal(0)
+    )
+    allowed = max(configured, exact_sum([total_term, price_term, qty_term]))
+    return PrecisionTolerance(allowed, configured, tp, pp, qp, total_term, price_term, qty_term)
