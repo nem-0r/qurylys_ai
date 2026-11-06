@@ -50,7 +50,7 @@ describe("Analyzer full field history", () => {
     await show(); await open();
     expect(page).toHaveBeenCalledTimes(1);
     expect(page.mock.calls[0].slice(0, 3)).toEqual(["doc", "field", null]);
-    expect(items()).toHaveLength(2);
+    expect(items()).toHaveLength(20);
     expect(items()[0].textContent).toContain("Synthetic decision 23 <script>");
     expect(items()[0].textContent).toContain("9\u00a0007\u00a0199\u00a0254\u00a0740\u00a0993,23");
     expect(container.querySelector("script")).toBeNull();
@@ -81,19 +81,19 @@ describe("Analyzer full field history", () => {
     expect(container.querySelector('[role="status"]')!.textContent).toContain(dictionaries.ru.common.loading);
     await act(async () => pending.resolve({ items: [review(23)], next_cursor: "next" })); await flush();
     await click(dictionaries.ru.analyzer.olderReviews);
-    expect(items()).toHaveLength(1); expect(container.querySelector('[role="alert"]')!.textContent).toContain(apiErrorCopy(undefined, "ru"));
+    expect(items()).toHaveLength(20); expect(container.querySelector('[role="alert"]')!.textContent).toContain(apiErrorCopy(undefined, "ru"));
     page.mockResolvedValueOnce({ items: [review(22)], next_cursor: null }); await click(dictionaries.ru.common.retry);
-    expect(page.mock.calls[2][2]).toBe("next"); expect(items()).toHaveLength(2);
+    expect(page.mock.calls[2][2]).toBe("next"); expect(items()).toHaveLength(20);
   });
   it("retries the first failed page without silently showing an empty history", async () => {
     page.mockRejectedValueOnce(new Error("Offline")); await show(); await open();
     expect(items()).toHaveLength(20); expect(container.querySelector('[role="alert"]')!.textContent).toContain(apiErrorCopy(undefined, "ru"));
-    await click(dictionaries.ru.common.retry); expect(page).toHaveBeenCalledTimes(2); expect(items()).toHaveLength(2);
+    await click(dictionaries.ru.common.retry); expect(page).toHaveBeenCalledTimes(2); expect(items()).toHaveLength(20);
   });
   it("keeps loaded pages on locale change and collapse/reopen", async () => {
     await show(); await open(); await show({ ...field, reviews: structuredClone(field.reviews) }, "doc", "kk");
     await act(async () => { container.querySelector("details")!.open = false; }); await flush(); await open();
-    expect(page).toHaveBeenCalledTimes(1); expect(items()).toHaveLength(2);
+    expect(page).toHaveBeenCalledTimes(1); expect(items()).toHaveLength(20);
     expect(container.querySelector("summary")!.textContent).toContain(dictionaries.kk.analyzer.history);
   });
   it("does not issue competing requests for rapid older-page clicks and keeps existing entries while waiting", async () => {
@@ -102,14 +102,25 @@ describe("Analyzer full field history", () => {
     await show(); await open();
     const button = container.querySelector<HTMLButtonElement>("details button")!;
     await act(async () => { button.click(); button.click(); }); await flush();
-    expect(page).toHaveBeenCalledTimes(2); expect(button.disabled).toBe(true); expect(items()).toHaveLength(1);
+    expect(page).toHaveBeenCalledTimes(2); expect(button.disabled).toBe(true); expect(items()).toHaveLength(20);
     await act(async () => pending.resolve({ items: [review(22)], next_cursor: null })); await flush();
-    expect(items()).toHaveLength(2);
+    expect(items()).toHaveLength(20);
   });
-  it("does not claim no history when a page contains only decisions newer than the snapshot", async () => {
+  it.each(["ru", "kk"] as const)("preserves known snapshot decisions while concurrent newer pages are excluded in %s", async (locale) => {
+    page.mockResolvedValueOnce({ items: [review(25), review(24)], next_cursor: "older" })
+      .mockResolvedValueOnce({ items: [review(23), review(3), review(2), review(1)], next_cursor: null });
+    await show(field, "doc", locale); await open();
+    expect(items()).toHaveLength(20);
+    expect(items()[0].textContent).toContain("Synthetic decision 23 <script>");
+    expect(items().some((item) => item.textContent?.includes("Synthetic decision 24 <script>"))).toBe(false);
+    await click(dictionaries[locale].analyzer.olderReviews);
+    expect(items()).toHaveLength(23);
+    expect(container.querySelector("details")!.textContent).not.toContain(dictionaries[locale].analyzer.historyIncomplete);
+  });
+  it("retains known history when a page contains only decisions newer than the snapshot", async () => {
     page.mockResolvedValueOnce({ items: [review(24)], next_cursor: "older" });
     await show(); await open();
-    expect(items()).toHaveLength(0);
+    expect(items()).toHaveLength(20);
     expect(container.querySelector("details")!.textContent).not.toContain(dictionaries.ru.analyzer.noHistory);
     expect(container.querySelector("details button")!.textContent).toBe(dictionaries.ru.analyzer.olderReviews);
   });
@@ -128,12 +139,12 @@ describe("Analyzer full field history", () => {
   });
   it("excludes new server decisions beyond the displayed field snapshot", async () => {
     page.mockResolvedValueOnce({ items: [review(24), review(23)], next_cursor: null }); await show(); await open();
-    expect(items()).toHaveLength(1); expect(items()[0].textContent).toContain("Synthetic decision 23 <script>");
+    expect(items()).toHaveLength(20); expect(items()[0].textContent).toContain("Synthetic decision 23 <script>");
     expect(container.querySelector("details")!.textContent).toContain(dictionaries.ru.analyzer.historyIncomplete);
   });
   it("stops a repeated cursor with a visible pagination error and preserves the previous page", async () => {
     page.mockResolvedValueOnce({ items: [review(23)], next_cursor: "again" }).mockResolvedValueOnce({ items: [review(22)], next_cursor: "again" });
     await show(); await open(); await click(dictionaries.ru.analyzer.olderReviews);
-    expect(items()).toHaveLength(1); expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    expect(items()).toHaveLength(20); expect(container.querySelector('[role="alert"]')).not.toBeNull();
   });
 });

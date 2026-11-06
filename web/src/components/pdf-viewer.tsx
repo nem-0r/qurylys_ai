@@ -1,4 +1,5 @@
 "use client";
+import { formatNumber } from "@/lib/number-format";
 import { useI18n } from "./i18n-provider";
 
 import { useEffect, useRef, useState } from "react";
@@ -28,10 +29,11 @@ function PdfDocumentViewer({
   selectionKey,
   pages,
 }: PdfViewerProps) {
-  const { t, formatLocale } = useI18n();
+  const { t } = useI18n();
   const stageRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const highlightRef = useRef<HTMLDivElement>(null);
+  const focusedSource = useRef({ key: "", handled: false });
   const [loaded, setLoaded] = useState<{ key: string; document: PDFDocumentProxy }>();
   const [view, setView] = useState({ page: 1, zoom: 1 });
   const { page, zoom } = view;
@@ -48,6 +50,11 @@ function PdfDocumentViewer({
   const error = loadError === resourceKey || !!rendered?.error;
   const loading = !error && (!document || !rendered);
   const targetPage = evidence?.page ?? sourcePage;
+  // A source link can outlive its extraction/PDF version. Only the loaded
+  // original establishes bounds; keeping page 1 visible must not imply that it
+  // is the requested source.
+  const unavailableSourcePage = !!document && targetPage !== undefined &&
+    (!Number.isInteger(targetPage) || targetPage < 1 || targetPage > document.numPages);
   // Query refreshes and locale changes recreate evidence objects. Compare source
   // values so they neither undo manual navigation nor steal keyboard focus.
   const sourceKey = JSON.stringify([targetPage, evidence?.bbox, evidence?.pageWidth, evidence?.pageHeight, selectionKey]);
@@ -152,17 +159,25 @@ function PdfDocumentViewer({
   }, [document, page, zoom, view, size, resourceKey]);
 
   useEffect(() => {
-    if (loading || error || evidencePage !== page) return;
+    // A source selection owns one focus transfer after its first successful paint.
+    // Repainting for zoom/resize or manually revisiting its page is navigation,
+    // so it must leave focus on the control the reader is using.
+    const key = JSON.stringify([resourceKey, sourceKey]);
+    if (focusedSource.current.key !== key) focusedSource.current = { key, handled: false };
+    if (loading || error || evidencePage !== page || focusedSource.current.handled) return;
     const frame = requestAnimationFrame(() => {
-      highlightRef.current?.scrollIntoView({
+      const highlight = highlightRef.current;
+      if (!highlight) return;
+      focusedSource.current.handled = true;
+      highlight.scrollIntoView({
         block: "center",
         inline: "center",
         behavior: "smooth",
       });
-      highlightRef.current?.focus({ preventScroll: true });
+      highlight.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [sourceKey, evidencePage, page, loading, error]);
+  }, [resourceKey, sourceKey, evidencePage, page, loading, error]);
 
   let highlight: HighlightRect | undefined;
   let invalidEvidence = false;
@@ -191,10 +206,7 @@ function PdfDocumentViewer({
           >
             <ChevronLeft size={16} />
           </button>
-          <span className="tabular-nums">
-            {t.pdf.page} {page.toLocaleString(formatLocale)} {t.pdf.of}{" "}
-            {document?.numPages.toLocaleString(formatLocale) ?? "—"}
-          </span>
+          <PdfPageNavigation page={page} total={document?.numPages} onPage={(next) => setView((current) => ({ ...current, page: next }))} />
           <button
             className="button"
             aria-label={t.pdf.next}
@@ -214,7 +226,7 @@ function PdfDocumentViewer({
             <Minus size={16} />
           </button>
           <span className="tabular-nums">
-            {Math.round(zoom * 100).toLocaleString(formatLocale)}%
+            {formatNumber(Math.round(zoom * 100))}%
           </span>
           <button
             className="button"
@@ -226,6 +238,7 @@ function PdfDocumentViewer({
           </button>
         </div>
       </div>
+      {unavailableSourcePage && <p className="notice" role="alert">{t.pdf.sourcePageUnavailable}</p>}
       <div ref={stageRef} className="pdf-stage" aria-busy={loading} tabIndex={0} role="region" aria-label={t.analyzer.title}>
         {loading && !error && (
           <p className="pdf-message" role="status">
@@ -281,4 +294,25 @@ function PdfDocumentViewer({
       </div>
     </section>
   );
+}
+
+function PdfPageNavigation({ page, total, onPage }: { page: number; total?: number; onPage: (page: number) => void }) {
+  const { t } = useI18n();
+  const [input, setInput] = useState({ page, value: String(page) });
+  // Synchronize source selection and arrow navigation without remounting the
+  // input: a keyboard submission must retain focus on the same control.
+  if (input.page !== page) setInput({ page, value: String(page) });
+  return <form className="pdf-page-form" onSubmit={(event) => {
+    event.preventDefault();
+    const field = event.currentTarget.elements.namedItem("pdf-page") as HTMLInputElement;
+    const next = field.valueAsNumber;
+    if (total && field.checkValidity() && Number.isInteger(next) && next >= 1 && next <= total) onPage(next);
+  }}>
+    <label className="inline-label">{t.pdf.page}
+      <input name="pdf-page" type="number" min={1} max={total} step={1} required disabled={!total}
+        value={input.value} onChange={(event) => setInput({ page, value: event.target.value })} />
+    </label>
+    <span className="tabular-nums">{t.pdf.of} {formatNumber(total)}</span>
+    <button className="button" type="submit" disabled={!total}>{t.pdf.goToPage}</button>
+  </form>;
 }

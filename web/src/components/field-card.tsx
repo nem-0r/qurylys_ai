@@ -55,12 +55,28 @@ function FieldCardContent({
       setEdit(null);
     },
     onError: async (error, action) => {
-      if (error instanceof ApiError && error.status === 409)
-        await client.invalidateQueries({ queryKey: ["fields", action.documentId] });
+      // A transport/5xx failure may arrive after the append-only decision and
+      // its revalidation committed. Reconcile reads, never replay the write.
+      const uncertain = !(error instanceof ApiError) || error.status >= 500;
+      if (uncertain || (error instanceof ApiError && error.status === 409)) {
+        await Promise.all([
+          client.invalidateQueries({ queryKey: ["fields", action.documentId] }).catch(() => {}),
+          ...(action.input.action === "correct" ? [
+            client.invalidateQueries({ queryKey: ["findings"] }).catch(() => {}),
+            client.invalidateQueries({ queryKey: ["finding"] }).catch(() => {}),
+          ] : []),
+        ]);
+      }
     },
     onSettled: () => { sending.current = false; },
   });
   const conflict = mutation.error instanceof ApiError && mutation.error.status === 409;
+  const uncertain = !!mutation.error && (!(mutation.error instanceof ApiError) || mutation.error.status >= 500);
+  const uncertaintyNotice = uncertain && <p role="status" className="small warning">
+    {locale === "kk"
+      ? "Шешімге жауап алынбады. Ол сақталған болуы мүмкін. Өрісті және тексеру нәтижесін жаңартып тексеріңіз; шешімді автоматты түрде қайталамаймыз."
+      : "Ответ на решение не получен. Оно могло сохраниться. Проверьте обновлённое поле и результаты проверки; решение автоматически не повторяется."}
+  </p>;
   const changed = edit !== null && (
     conflict || edit.review_seq !== field.review_seq ||
     edit.current_value !== field.current_value || edit.value_type !== field.value_type
@@ -200,6 +216,7 @@ function FieldCardContent({
         </p>
       )}
       <ApiProblem error={mutation.error} />
+      {uncertaintyNotice}
       {mutation.error instanceof ApiError && mutation.error.status === 409 && (
         <p role="status">{t.ui.refreshed}</p>
       )}
@@ -250,6 +267,7 @@ function FieldCardContent({
               </label>
             </fieldset>
             <ApiProblem error={mutation.error} />
+            {uncertaintyNotice}
             <div className="dialog-actions">
               <Button
                 type="button"

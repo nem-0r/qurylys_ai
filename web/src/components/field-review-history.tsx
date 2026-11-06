@@ -1,4 +1,5 @@
 "use client";
+import { formatNumber } from "@/lib/number-format";
 import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
@@ -11,7 +12,7 @@ import { ApiProblem } from "./api-problem";
 import { Button } from "./ui/button";
 
 export function FieldReviewHistory({ field, documentId }: { field: ExtractedField; documentId: string }) {
-  const { t, locale, formatLocale } = useI18n();
+  const { t, locale } = useI18n();
   const [open, setOpen] = useState(false);
   const truncated = field.reviews_truncated || field.review_seq > field.reviews.length;
   const history = useInfiniteQuery({
@@ -32,12 +33,15 @@ export function FieldReviewHistory({ field, documentId }: { field: ExtractedFiel
     retry: false,
   });
   const fetched = history.data?.pages.flatMap((page) => page.items);
-  const reviews = [...new Map((fetched ?? field.reviews)
+  // Inline decisions are already known at this snapshot. Concurrent appends can
+  // fill a fetched page entirely with newer decisions; keep the known history
+  // until older pages arrive, preferring fetched copies for overlapping IDs.
+  const reviews = [...new Map([...field.reviews, ...(fetched ?? [])]
     .filter((review) => review.seq <= field.review_seq)
     .map((review) => [review.id, review])).values()].sort((a, b) => b.seq - a.seq);
   const incomplete = Boolean(truncated) && !history.isFetching && !history.error &&
     Boolean(history.data) && !history.hasNextPage && reviews.length < field.review_seq;
-  const count = (n: number) => n.toLocaleString(formatLocale);
+  const count = (n: number) => formatNumber(n);
   const retry = () => history.isFetchNextPageError ? history.fetchNextPage({ cancelRefetch: false }) : history.refetch({ cancelRefetch: false });
 
   return <details className="review-history" onToggle={(event) => setOpen(event.currentTarget.open)}>

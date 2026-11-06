@@ -1,4 +1,5 @@
 "use client";
+import { formatNumber } from "@/lib/number-format";
 import { useI18n } from "./i18n-provider";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
@@ -62,7 +63,7 @@ function JobDetails({ document, close, id }: { document: DocumentRecord; close: 
   </section>;
 }
 function DocumentsTable({ documents }: { documents: DocumentRecord[] }) {
-  const { t, formatLocale } = useI18n();
+  const { t } = useI18n();
   const scroll = useRef<HTMLDivElement>(null);
   const [paged, setPaged] = useState(false);
   const [page, setPage] = useState(0);
@@ -85,7 +86,7 @@ function DocumentsTable({ documents }: { documents: DocumentRecord[] }) {
       <Button type="button" variant="outline" size="sm" aria-pressed={paged} onClick={() => setPaged((value) => !value)}>{paged ? t.ui.scrollMode : t.ui.pageMode}</Button>
       {paged && <>
         <Button type="button" variant="outline" size="sm" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>{t.ui.previousPage}</Button>
-        <span role="status" className="small">{t.ui.documentsRange}: {(start + 1).toLocaleString(formatLocale)}–{Math.min(start + 50, documents.length).toLocaleString(formatLocale)} / {documents.length.toLocaleString(formatLocale)}</span>
+        <span role="status" className="small">{t.ui.documentsRange}: {formatNumber((start + 1))}–{formatNumber(Math.min(start + 50, documents.length))} / {formatNumber(documents.length)}</span>
         <Button type="button" variant="outline" size="sm" disabled={start + 50 >= documents.length} onClick={() => setPage(currentPage + 1)}>{t.ui.nextPage}</Button>
       </>}
     </div>}
@@ -103,11 +104,11 @@ function DocumentsTable({ documents }: { documents: DocumentRecord[] }) {
   </>;
 }
 export function DocumentsList({ projectId }: { projectId: string }) {
-  const { t, formatLocale } = useI18n();
+  const { t } = useI18n();
   const query = useProjectDocuments(projectId);
   // Preserve stale rows and summary during transient poll errors; expose retry separately.
   return <div className="panel">
-    <div className="panel-toolbar"><h2>{t.common.documents}</h2><span className="count">{query.data?.length.toLocaleString(formatLocale) ?? "—"}</span></div>
+    <div className="panel-toolbar"><h2>{t.common.documents}</h2><span className="count">{formatNumber(query.data?.length)}</span></div>
     {query.isError && <ErrorState retry={query.refetch} error={query.error} />}
     {query.data && <ProjectStatusSummary documents={query.data} />}
     {query.isPending ? <Loading /> : !query.data ? null : !query.data.length ? <Empty title={t.projects.documentsEmpty} /> : <DocumentsTable key={projectId} documents={query.data} />}

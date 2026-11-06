@@ -36,3 +36,21 @@ it("formats history date explicitly as dd.mm.yyyy with time", () => {
   expect(findingDate("2026-11-04T12:34:56Z")).toBe("04.11.2026 17:34");
   expect(findingDate("invalid")).toBe("—");
 });
+
+describe.each(["ru", "kk"] as const)("%s precision-aware findings", (locale) => {
+  it("shows exact tolerance components and an unconfirmed scale hint without rescaling", () => {
+    const copy = findingCopy({ rule_id: "boq.line_arithmetic.v1", explanation: "server", details: {
+      computed: "1234.56", stated: "1.23456", tolerance_parts: { configured: "0.01", total_rounding: "0.5", unit_price_rounding: "0.00001", quantity_rounding: "9007199254740993.01" },
+      scale_hint: "total_in_thousands", scale_evidence: false,
+    } }, locale);
+    expect(copy.facts.join(" ")).toContain("9\u00a0007\u00a0199\u00a0254\u00a0740\u00a0993,01");
+    expect(copy.facts.join(" ")).toContain("0,00001");
+    expect(copy.facts.join(" ")).toContain(locale === "kk" ? "құжатта растау жоқ" : "подтверждения в документе нет");
+    expect(copy.text).toContain(locale === "kk" ? "сәйкес келмейді" : "не совпадает");
+  });
+  it("distinguishes an evidence-backed scale reading from an arithmetic error", () => {
+    const copy = findingCopy({ rule_id: "boq.line_arithmetic.v1", explanation: "server", category: "requires_review", details: { scale_reading: "price_in_thousands", scale_factor: 1000 } }, locale);
+    expect(copy.text).toContain(locale === "kk" ? "қолмен тексеру" : "ручная проверка");
+    expect(copy.facts.join(" ")).toContain(locale === "kk" ? "Мәндер өзгертілмеді" : "Значения не изменены");
+  });
+});

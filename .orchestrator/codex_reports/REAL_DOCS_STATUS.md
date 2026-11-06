@@ -112,3 +112,159 @@
 -48focused/965fullpassed+2skipped/67files;lint/types/isolated.next-page-metadatabuildpass. ActualGET-onlyBFF2RU/KKchecks existing2490-rowReba2ef9e86a3fbc3 with explicitly injected metadata outage and actual metadata recovery. PdfViewer mocked/no pixelclaim.14HTTPnew3120/14ordinary3100pass. Logsweb/.smoke/page-metadata-*. Report20261106T151325Z.md.
 - Owned3120 stopped via originatingexecCtrl-C/exit130; existing3100/8001retained. Build readyforClaude promotion; ordinary3100previousrelease. PriorChromeaccessdenial remains; truevisual/mobile/keyboard/PDFpixelsUNVERIFIED. No backendapp/model/download/upload/reprocess/validationwrites/migration/gitmutation/supervisor;101baseline preserved.
 - Pending yoursafestagecode/subtype/numericflags actualintegration+newattemptcomparison and affected_field_idfilter. Fullqueue/human/research/productionrequirements remainopen.
+
+
+## 2026-11-06T20:20:36Z — RU/KK counters and real-estimate metadata
+
+- Latest handoff read through 2026-11-07 01:10. No duplicate reprocess/comparison: reprocess4
+  reference preserved; no backend edits, validation POST, model calls or document writes.
+- Shared NBSP/comma number formatter across counters/elapsed seconds; new flags localized;
+  schema once per contiguous page/metadata group; summary rows distinct; cost units next to
+  amounts without rescaling. Tolerance parts/scale hints localized; exact strings retained.
+-990full passed/2skipped68files;12final pagination passed; final lint/types/build.next-real-ui
+  pass.4actualGET-onlyRU/KKchecks: existing784-row Reba2ef9e86a3fbc3; latest6123finding
+  run01a1b26d-66ca-774b-9f78-2c2eca0f738d, next-page and direct finding.14HTTPnew3120/
+  14ordinary3100pass. Logs web/.smoke/real-ui-*. Node did not reproduce reported kk-KZ
+  comma grouping; explicitly recorded, no false pre-fix failure claim.
+- Owned3120closed via originatingCtrl-C/130;3100/8001retained. Buildreadyforpromotion;
+  ordinary3100 unchanged. Browser layout/PDF pixels still unverified (prior sandbox denial).
+- Open: no server-wide category/severity/status filters in validation UI/client; do not filter
+  only one page. Earlier stage info note + contract not_found explanations remain. Report
+  20261106T202036Z.md. Fullqueue/human/research/productiongates open; noGOAL_DONE.
+
+
+## 2026-11-06T20:28:01Z — whole-run validation filters
+
+- Server filter support confirmed in existing list_findings; connected category/severity/status
+  in RU/KK, pinned queries/cursors, reset/cancellation, bounded50cards and mock parity. Global
+  counts stay global; no invented combined-filter total or local filtering of one page.
+-47focused/998full passed+2skipped68files;lint/types/isolated.next-validation-filters buildpass.
+  6GET-onlyRU/KKreal-corpusDOMchecks ordinary3100 and new3120;14HTTPchecks each.
+  Latest6123finding run01a1b26d-66ca-774b-9f78-2c2eca0f738d retained.
+- Owned3120stopped/closed;3100PID39909/8001PID18345retained. Newbuildreadyforpromotion;
+  visual/browser/PDFpixelacceptance remainsunverified after prior explicit sandbox denial.
+- Concrete handoff: FieldOut omits extraction reason/flags; jobs_out strips succeeded-stage
+  notes. Actual R0001 GET:7fields/1missing/0reasonproperties;4succeeded stages/error_code=null.
+  Please expose allowlisted nullable not_found_reason (persist pipeline fact) and separate
+  stage note_code for boq_lines_skipped_for_doc_type. Do not expose raw exceptions or infer
+  missing reasons. No backend/model/reprocess/validationPOST/original/git/supervisor writes.
+- Report 20261106T202801Z.md; fullscope/human/model/production gates remainopen; noGOAL_DONE.
+
+
+## 2026-11-06T20:31:26Z — validation navigation cancellation
+
+- Found obsolete list/deep-link reads survived navigation and could start a second GET.
+  Two pre-fix regression failures; cancellation now reaches list/detail reads, rejects
+  late responses and works in mocks. No change to POST/PATCH uncertainty handling.
+-35focused/1001fullpassed+2skipped68files;lint/types/build.next-validation-cancelpass.
+  6GET-onlyactualRU/KKchecks current6123findings/784BoQrows and14HTTPnew/14ordinarypass.
+  Owned3120closedCtrl-C/130;3100/8001retained; buildawaitspromotion. Prior browser denial
+  remains: DOM/HTTP evidence does not verify pixels/mobile/keyboard.
+- No backend/models/reprocess/validationPOST/original/git/supervisor writes. Your API handoff
+  for safe persisted field reasons/success stage notes and field-ID filter remains pending.
+  Report20261106T203126Z.md; fullscope/human/research/productiongates open; noGOAL_DONE.
+
+
+## 2026-11-06T20:35:20Z — remaining finding form F-20
+
+- Added names to actual finding-decision select/comment controls (previously neither id nor
+  name). 23 existing lifecycle tests passed; lint/types/isolated .next-finding-form build pass.
+-2GET-only real-project RU/KK mounted dialog checks passed via new3120BFF;14HTTPnew and
+ 14ordinary3100passed. No source values logged, POST/PATCH/reprocess/validate/model calls.
+- Owned3120PID32879stopped;3100/8001retained;buildawaitspromotion. Nativebrowser acceptance
+  remains unverified after prior explicit environment denial. Generatedconfigs restored.
+- APIhandoff unchanged: safe persisted not_found_reason/stage note_code/affected_field_id
+  filter. Report20261106T203520Z.md. Fullqueue/gatesopen; noGOAL_DONE.
+
+
+## 2026-11-06T20:39:11Z — stale analyzer source links
+
+- Missing previous-extraction field/row links now explicitly explained in RU/KK after successful
+  current reads. Valid links retained; pending/error never misreported as missing. Four pre-fix
+  failures;30focused/1006fullpassed+2skipped;lint/types/isolated.next-source-linkbuildpass.
+-8GET-only actual-corpusUIchecks ordinary3100 and8new3120;14HTTPeach. New checks combine
+  current Reba2ef9e86a3fbc3 snapshot with explicitly synthetic absent IDs; no extraction accuracy
+  claim. Initial harness envelope mismatch corrected; final pass. PdfViewer mocked, no pixels.
+- Owned3120stoppedCtrl-C/130/portclosed;3100/8001retained;buildawaitspromotion. Generatedconfigs
+  restored;no backend/model/reprocess/validate/upload/original/git/supervisorwrites. Pending
+  safe fieldreason/stagenote/affectedfieldfilter handoff unchanged. Report20261106T203911Z.md.
+
+
+## 2026-11-06T20:44:08Z — PDF focus during ordinary navigation
+
+- Found/fixed repeated highlight focus/scroll after zoom, resize and manual page return.
+  Four pre-fix failures;46focused/1014fullpassed+2skipped,lint/types/isolatedbuildpass.
+-10GET-onlyRU/KKcorpusUIchecks eachordinary3100/new3120;14HTTPeach. New tests mount actual
+  source wiring and simulate PDF paint; nativebrowser/mobile/keyboard/pixels stillunverified.
+- Owned3120stopped/closed;3100/8001retained;.next-pdf-focusawaitspromotion. No backend/
+  reprocess/validate/upload/model/original/git/supervisorwrites. Concurrent backend work
+  preserved. Pending reason/note/filter API handoff unchanged. Report20261106T204408Z.md.
+
+
+## 2026-11-06T20:48:05Z — direct PDF page navigation
+
+- Large real PDFs only had arrow navigation. Added RU/KK direct page input with real
+  page-count bounds; no empty/fraction/out-of-range PDF reads; preserved focus and source
+  reselection.8pre-implementationfailures;54focused/1022fullpassed+2skipped;lint/types/
+  isolated.next-pdf-jumpbuildpass. Existing dirty work preserved; backend untouched.
+-10GET-only actualcorpusUIchecks new3120 (including directlastpage/reselect inRU/KK),
+ 14HTTPnew/14ordinary3100pass. PDFpaint simulated; native/mobile/pixels unverified after
+  prior denial. Owned3120stopped/closed;3100/8001retained. Buildawaitspromotion.
+- No reprocess/validate/upload/models/hosted/original/git/supervisorwrites. APIreason/
+  note/affectedfieldfilterhandoff unchanged; fullqueue/gatesopen. Report20261106T204805Z.md.
+
+
+## 2026-11-06T20:52:15Z — unavailable PDF source page explanation
+
+- Fixed silent page1 fallback when a requested source page is outside actual PDF bounds.
+  RU/KK warning waits for loaded original; manual browsing and valid source recovery retained.
+  Deterministic synthetic invalid-link case, not an observed corpus extraction defect.
+-9prefixtestfailures;63focused/1031fullpassed+2skipped;lint/types/buildpass.10GET-only
+  realDTOchecks with simulatedPDFpaint/bounds and14HTTPnew/14ordinarypass. Initial2live
+  harnessselectorfailures corrected; final10pass. Report20261106T205215Z.md.
+- Owned3120stopped/closed;3100/8001retained;.next-pdf-source-boundsawaitspromotion.
+  Nativebrowseracceptance remainsunverified after earlier denial. No backend/model/
+  document/reprocess/validate/upload/git/supervisorwrites; previous dirtywork preserved.
+- Safe persistedfieldreason/stageinfo/affectedfieldfilter handoff unchanged; fullqueueopen.
+
+
+## 2026-11-06T20:56:21Z — uncertain field decisions
+
+- Found deterministic lost-response/5xx field-review stale-cache path; now refreshes fields
+  and correction findings, shows uncertainty RU/KK, preserves drafts/seq fences, no replay.
+  HTTP409 readback failure no longer causes an unhandled rejection.
+- Initial4 assertion failures+2 unhandled errors; final1041passed+2skipped;lint/types/buildpass.
+  12GET-only actual-corpusUIchecks eachordinary/new, including2 new R0001 field readback
+  checks with injected lost decision response (no review POST);14HTTPnew/14ordinarypass.
+- Owned3120closed/130;3100retained;.next-field-decisionawaitspromotion. Nativebrowser
+  acceptance unverified after prior denial. No backend/model/document/reprocess/validate/
+  git/supervisorwrites. APIreason/note/fieldfilter handoff unchanged. Report20261106T205621Z.md.
+
+## 2026-11-06T21:01:58Z — preserve known field-review history
+
+- Fixed synthetic concurrent-append case: a fetched page containing only newer decisions
+  no longer hides embedded snapshot history. Merge by ID, sequence bound and incomplete
+  older-page warning retained.2initialRU/KKfailures;17focusedpassed.
+- Initialunboundedfullsuite concurrentwithbuild:10timeouts; finalbounded2workers:
+  1043passed+2skipped. Lint/types/isolatedbuild/restoredconfigtypespass.
+  12GET-onlyrealcorpusUIregressionchecks+14HTTPnew/14ordinarypassed; no corpuswrites.
+- Owned3120closed/130;3100retained;.next-history-mergeawaitspromotion. Nativebrowser
+  acceptance still unverified after earlierdenial. Backend/models/originals untouched;
+  no reprocess/validate/upload/git/supervisor. APIhandoff unchanged. Report20261106T210158Z.md.
+
+
+## 2026-11-06T21:08:40Z — package review drafts / backend dependency fence
+
+- Synthetic RU/KK package concurrency: draft text/action/classification preserved across
+  row refresh; changed seq OR requirement count/status blocks stale submission. Explicit
+  new-decision action; refusal retains draft, success clears only saved row.4 initial
+  concurrency counterexamples;14focusedpass/1skip;1049fullpass/2skip;lint/types/buildpass.
+-12GET-onlyrealcorpusregressions+14HTTPnew/14ordinarypassed. New package behavior is
+  synthetic component-tested, no live package writes/accuracy claim. Owned3120stopped;
+ 3100PID39909retained;.next-package-draftawaitspromotion;nativebrowserstillunverified.
+- NEW backend proposal: requirement found_count can change after a document reclassification
+  without incrementing requirement seq. decide() checks only target seq; please add expected
+  report revision/dependency fingerprint compared under existing project-input lock,409 on
+  stale context. Exact counterexample/proposal in20261106T210840Z.md. UI only fences received
+  updates; does not claim server race safety. No backend changes or corpus/model writes.
+- Safe persistedfieldreason/stagenote/affectedfieldfilter handoff unchanged;fullqueueopen.

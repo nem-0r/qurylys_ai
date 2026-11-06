@@ -48,12 +48,72 @@ describe.skipIf(USE_MOCKS).each(["ru", "kk"] as const)("%s package workflow", (l
     article = [...host.querySelectorAll("article")].find((node) => node.querySelector("h4")?.textContent === "synthetic.pdf")!;
     expect(article.textContent).toContain(c.reclassified); expect(run.snapshot.documents[0].classification).toBe("contract");
   });
+  it("preserves a draft across a concurrent decision and requires reopening the latest version", async () => {
+    const decide = vi.spyOn(packagesApi, "decide").mockResolvedValue(run);
+    await show(locale); await click(c.start);
+    const article = () => [...host.querySelectorAll("article")].find((node) => node.querySelector("h4")?.textContent === "synthetic.pdf")!;
+    await change(article().querySelector('select[name="decision"]')!, "reclassify");
+    await change(article().querySelector('select[name="classification"]')!, "boq");
+    const draft = article().querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => { draft.value = "Unsaved synthetic review"; draft.dispatchEvent(new Event("input", { bubbles: true })); });
+    const newer = structuredClone(run);
+    newer.current.documents[0].review_seq = 1;
+    newer.current.documents[0].classification = "drawing";
+    await act(async () => { client.setQueryData(["package-run", "p", "run"], newer); }); await flush();
+    expect(article().querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("Unsaved synthetic review");
+    expect(article().querySelector<HTMLSelectElement>('select[name="classification"]')!.value).toBe("boq");
+    expect(article().querySelector('[role="alert"]')?.textContent).toBe(c.decisionChanged);
+    await act(async () => article().querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(decide).not.toHaveBeenCalled();
+    await click(c.newDecision);
+    expect(article().querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("");
+    expect(article().querySelector('[role="alert"]')).toBeNull();
+    await act(async () => article().querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))); await flush();
+    expect(decide).toHaveBeenCalledExactlyOnceWith("p", "run", "docrow", { action: "confirm", expected_seq: 1, comment: undefined });
+  });
   it("refreshes after a stale-sequence error without replaying the decision", async () => {
     const decide = vi.spyOn(packagesApi, "decide").mockRejectedValue(new ApiError(409, { title: "Package decision changed", status: 409 }));
     await show(locale); await click(c.start);
     const form = host.querySelector("article form")!;
     await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await flush();
     expect(decide).toHaveBeenCalledTimes(1); expect(host.querySelector('[role="alert"]')).toBeTruthy(); expect(packagesApi.run).toHaveBeenCalledWith("p", "run");
+  });
+  it("keeps a rejected draft and clears only the successfully saved row", async () => {
+    const saved = structuredClone(run); saved.current.requirements[0].review_seq = 1;
+    const decide = vi.spyOn(packagesApi, "decide")
+      .mockRejectedValueOnce(new ApiError(422, { title: "Invalid decision", status: 422 }))
+      .mockResolvedValueOnce(saved);
+    await show(locale); await click(c.start);
+    const articles = host.querySelectorAll("article");
+    const form = articles[0].querySelector("form")!;
+    const draft = articles[0].querySelector<HTMLTextAreaElement>("textarea")!;
+    const sibling = articles[1].querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      draft.value = "Retain on refusal"; draft.dispatchEvent(new Event("input", { bubbles: true }));
+      sibling.value = "Separate draft"; sibling.dispatchEvent(new Event("input", { bubbles: true }));
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    }); await flush();
+    expect(draft.value).toBe("Retain on refusal");
+    await act(async () => form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))); await flush();
+    expect(decide).toHaveBeenCalledTimes(2);
+    expect(draft.value).toBe("");
+    expect(sibling.value).toBe("Separate draft");
+    expect(articles[0].querySelector('[role="alert"]')).toBeNull();
+  });
+  it("blocks a requirement draft when reclassification changes its count without a new requirement sequence", async () => {
+    const decide = vi.spyOn(packagesApi, "decide");
+    await show(locale); await click(c.start);
+    const article = host.querySelector("article")!;
+    const draft = article.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => { draft.value = "Reviewed one document"; draft.dispatchEvent(new Event("input", { bubbles: true })); });
+    const newer = structuredClone(run);
+    newer.current.requirements[0].found_count = 0;
+    newer.current.requirements[0].status = "missing";
+    await act(async () => { client.setQueryData(["package-run", "p", "run"], newer); }); await flush();
+    expect(draft.value).toBe("Reviewed one document");
+    expect(article.querySelector('[role="alert"]')?.textContent).toBe(c.decisionChanged);
+    await act(async () => article.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(decide).not.toHaveBeenCalled();
   });
 });
 

@@ -218,6 +218,9 @@ export const api = {
     const params = new URLSearchParams({ limit: "50" });
     if (options.cursor) params.set("cursor", options.cursor);
     if (options.run_id) params.set("run_id", options.run_id);
+    for (const name of ["category", "severity", "status"] as const) {
+      if (options[name]) params.set(name, options[name]);
+    }
     return request(`/projects/${key(id)}/findings?${params}`, { signal });
   },
   findings: async (id: string, signal?: AbortSignal): Promise<FindingsPage> => {
@@ -238,8 +241,14 @@ export const api = {
     }
     return { ...first, items, next_cursor: null };
   },
-  finding: async (id: string): Promise<Finding> =>
-    USE_MOCKS ? (await mocks()).finding(id) : request(`/findings/${key(id)}`),
+  finding: async (id: string, signal?: AbortSignal): Promise<Finding> => {
+    signal?.throwIfAborted();
+    const finding: Finding = USE_MOCKS
+      ? await (await mocks()).finding(id)
+      : await request(`/findings/${key(id)}`, { signal });
+    signal?.throwIfAborted();
+    return finding;
+  },
   updateFinding: async (id: string, input: FindingPatch): Promise<Finding> =>
     USE_MOCKS
       ? (await mocks()).updateFinding(id, input)

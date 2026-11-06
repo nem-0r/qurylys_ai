@@ -1,4 +1,5 @@
 "use client";
+import { formatNumber } from "@/lib/number-format";
 import { useI18n } from "./i18n-provider";
 import { enumLabel } from "@/lib/enum-label";
 import Link from "next/link";
@@ -156,7 +157,7 @@ export function AnswerPanel({ answer, elapsedMs }: { answer: ChatAnswer; elapsed
       <ToolTimeline trace={answer.tool_trace} />
       <dl className="chat-usage">
         {elapsedMs !== undefined && Number.isFinite(elapsedMs) && elapsedMs >= 0 && (
-          <div><dt>{copy.elapsed}</dt><dd>{/* Both UI languages use a decimal comma, independent of host ICU data. */ new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 }).format(elapsedMs / 1000)} {t.assistant.seconds}</dd></div>
+          <div><dt>{copy.elapsed}</dt><dd>{formatNumber(elapsedMs / 1000, { maximumFractionDigits: 1 })} {t.assistant.seconds}</dd></div>
         )}
         <div>
           <dt>{t.assistant.modelId}</dt>

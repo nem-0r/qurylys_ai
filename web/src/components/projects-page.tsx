@@ -1,4 +1,5 @@
 "use client";
+import { formatNumber } from "@/lib/number-format";
 import { DisplayDate } from "./display-date";
 import { useI18n } from "./i18n-provider";
 import Link from "next/link";
@@ -12,7 +13,7 @@ import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
 import { ProjectDialog, ProjectArchiveDialog, projectManagementCopy } from "./project-dialog";
 import { Badge } from "./ui/badge";
 export function ProjectsPage() {
-  const { t, formatLocale, locale } = useI18n();
+  const { t, locale } = useI18n();
   const workspace = useWorkspace();
   const [archiveFilter, setArchiveFilter] = useState<ProjectArchiveFilter>("active");
   const query = useQuery({ queryKey: ["projects", archiveFilter], queryFn: () => api.listProjects(archiveFilter), enabled: archiveFilter !== "active" });
@@ -33,7 +34,7 @@ export function ProjectsPage() {
       <div className="panel">
         <div className="panel-toolbar">
           <h2>
-            {t.projects.title} <span className="count">{filtered.length.toLocaleString(formatLocale)}</span>
+            {t.projects.title} <span className="count">{formatNumber(filtered.length)}</span>
           </h2>
           <label>{copy.filter}<select id="project-archive-filter" name="project-archive-filter" value={archiveFilter} onChange={(event) => setArchiveFilter(event.target.value as ProjectArchiveFilter)}>
             <option value="active">{copy.active}</option><option value="archived">{copy.archived}</option><option value="all">{copy.all}</option>
@@ -88,7 +89,7 @@ export function ProjectsPage() {
                     </td>
                     <td data-label={t.common.documents}>
                       <Badge>
-                        {project.document_count.toLocaleString(formatLocale)}
+                        {formatNumber(project.document_count)}
                       </Badge>
                     </td>
                     <td data-label={t.projects.created} className="tabular-nums muted">

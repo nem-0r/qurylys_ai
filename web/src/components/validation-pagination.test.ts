@@ -39,8 +39,9 @@ describe.each(["ru", "kk"] as const)("%s bounded validation", (language) => {
   it("loads one page for 16865 findings independently of the complete field cache", async () => {
     locale = language; client.setQueryData(["findings", "p"], { ...page(), items: [finding(99999)] });
     vi.mocked(api.findingsPage).mockResolvedValue(page(0, 16865)); await show();
-    expect(api.findingsPage).toHaveBeenCalledExactlyOnceWith("p"); expect(api.findings).not.toHaveBeenCalled();
+    expect(api.findingsPage).toHaveBeenCalledExactlyOnceWith("p", {}, expect.any(AbortSignal)); expect(api.findings).not.toHaveBeenCalled();
     expect(host.querySelectorAll(".finding")).toHaveLength(50); expect(host.textContent).not.toContain("Synthetic reason 99999.");
+    expect(host.textContent).toContain("1–50 / 16\u00a0865");
     expect(host.textContent).toContain(dictionaries[locale].validation.pageCategories); expect(host.textContent).toContain("1–50");
     expect(buttons(dictionaries[locale].ui.previousPage).every((button) => button.disabled)).toBe(true);
     expect(client.getQueryData<FindingsPage>(["findings", "p"])?.items[0].id).toBe("f-99999");
@@ -55,8 +56,8 @@ describe.each(["ru", "kk"] as const)("%s bounded validation", (language) => {
     expect(new Set(seen).size).toBe(121); expect(seen).toHaveLength(121); expect(host.textContent).toContain("101–121");
     expect(buttons(dictionaries[locale].ui.nextPage).every((button) => button.disabled)).toBe(true);
     expect(api.findingsPage).toHaveBeenCalledTimes(3);
-    expect(api.findingsPage).toHaveBeenNthCalledWith(2, "p", { cursor: "50", run_id: "run" });
-    expect(api.findingsPage).toHaveBeenNthCalledWith(3, "p", { cursor: "100", run_id: "run" });
+    expect(api.findingsPage).toHaveBeenNthCalledWith(2, "p", { cursor: "50", run_id: "run" }, expect.any(AbortSignal));
+    expect(api.findingsPage).toHaveBeenNthCalledWith(3, "p", { cursor: "100", run_id: "run" }, expect.any(AbortSignal));
     expect(document.activeElement).toBe(host.querySelector('[role="region"]'));
     await click(dictionaries[locale].ui.previousPage); expect(host.textContent).toContain("51–100");
     await click(dictionaries[locale].ui.previousPage); expect(host.textContent).toContain("1–50");
@@ -75,7 +76,7 @@ it("locks loading navigation and retries the same cursor after a failed read", a
   await click(dictionaries.ru.ui.nextPage); expect(host.querySelectorAll(".finding")).toHaveLength(0);
   expect(buttons(dictionaries.ru.ui.nextPage).every((button) => button.disabled)).toBe(true);
   await act(async () => reject(new Error("Synthetic offline"))); await flush(); expect(host.querySelector('[role="alert"]')).not.toBeNull();
-  await click(dictionaries.ru.common.retry); expect(api.findingsPage).toHaveBeenLastCalledWith("p", { cursor: "50", run_id: "run" });
+  await click(dictionaries.ru.common.retry); expect(api.findingsPage).toHaveBeenLastCalledWith("p", { cursor: "50", run_id: "run" }, expect.any(AbortSignal));
   expect(host.querySelectorAll(".finding")).toHaveLength(50);
 });
 it("rejects another run instead of displaying its rows", async () => {
@@ -89,7 +90,7 @@ it("stops cyclic cursors and permits going back", async () => {
   await click(dictionaries.ru.ui.previousPage); expect(host.textContent).toContain("1–50");
 });
 it("resolves a deep link beyond page one with two GETs", async () => {
-  await show("f-120"); expect(api.finding).toHaveBeenCalledExactlyOnceWith("f-120"); expect(api.findingsPage).toHaveBeenCalledExactlyOnceWith("p");
+  await show("f-120"); expect(api.finding).toHaveBeenCalledExactlyOnceWith("f-120", expect.any(AbortSignal)); expect(api.findingsPage).toHaveBeenCalledExactlyOnceWith("p", {}, expect.any(AbortSignal));
   expect(host.querySelectorAll(".finding")).toHaveLength(1); expect(host.textContent).toContain("Synthetic reason 120.");
 });
 it.each(["project", "run", "missing"])("hides linked findings with %s mismatch", async (kind) => {
@@ -97,4 +98,97 @@ it.each(["project", "run", "missing"])("hides linked findings with %s mismatch",
   else vi.mocked(api.finding).mockResolvedValue({ ...finding(120), ...(kind === "project" ? { project_id: "foreign" } : { validation_run_id: "historical-run" }) });
   await show("f-120"); expect(host.querySelectorAll(".finding")).toHaveLength(0); expect(host.textContent).toContain("Замечание не найдено");
   expect(host.textContent).not.toContain(dictionaries.ru.validation.noFindings);
+});
+
+async function filter(name: string, value: string) {
+  const select = host.querySelector<HTMLSelectElement>(`select[name="finding_${name}"]`)!;
+  await act(async () => { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  await flush();
+}
+describe.each(["ru", "kk"] as const)("%s whole-run filters", (language) => {
+  it("requests matches beyond the initial 50, pins filters across pages and resets cursors", async () => {
+    locale = language;
+    vi.mocked(api.findingsPage).mockImplementation(async (_id, options) => {
+      const result = page();
+      if (!options?.category) return result;
+      return { ...result, items: [finding(options.cursor ? 111 : 110)], next_cursor: options.cursor ? null : "filtered-next" };
+    });
+    await show(); await click(dictionaries[locale].ui.nextPage);
+    await filter("category", "missing");
+    expect(api.findingsPage).toHaveBeenLastCalledWith("p", { run_id: "run", category: "missing" }, expect.any(AbortSignal));
+    expect(host.querySelectorAll(".finding")).toHaveLength(1);
+    expect(host.textContent).toContain("Synthetic reason 110.");
+    expect(host.textContent).toContain(dictionaries[locale].validation.filterHelp);
+    expect(host.textContent).not.toContain(" / 121");
+    await click(dictionaries[locale].ui.nextPage);
+    expect(api.findingsPage).toHaveBeenLastCalledWith("p", { run_id: "run", category: "missing", cursor: "filtered-next" }, expect.any(AbortSignal));
+    expect(host.textContent).toContain("Synthetic reason 111.");
+    await filter("severity", "warning");
+    expect(api.findingsPage).toHaveBeenLastCalledWith("p", { run_id: "run", category: "missing", severity: "warning" }, expect.any(AbortSignal));
+    expect(host.textContent).toContain("Synthetic reason 110.");
+    await click(dictionaries[locale].validation.filterReset);
+    expect(host.querySelectorAll(".finding")).toHaveLength(50);
+    expect(host.textContent).toContain("1–50 / 121");
+  });
+  it("keeps empty matches distinct from no findings and preserves global counts", async () => {
+    locale = language;
+    vi.mocked(api.findingsPage).mockImplementation(async (_id, options) => ({ ...page(), ...(options?.status ? { items: [], next_cursor: null } : {}) }));
+    await show(); await filter("status", "open");
+    expect(host.querySelectorAll(".finding")).toHaveLength(0);
+    expect(host.textContent).toContain(dictionaries[locale].validation.filterEmpty);
+    expect(host.textContent).toContain("121");
+    expect(host.textContent).not.toContain(dictionaries[locale].validation.noFindings);
+    expect(host.querySelectorAll('select[name^="finding_"]')).toHaveLength(3);
+    for (const select of host.querySelectorAll("select")) expect(select.closest("label")?.textContent).toBeTruthy();
+  });
+  it("cancels an obsolete filter request and never shows its late rows", async () => {
+    locale = language;
+    let resolve!: (value: FindingsPage) => void;
+    let signal: AbortSignal | undefined;
+    vi.mocked(api.findingsPage).mockImplementation(async (_id, options, requestSignal) => {
+      if (options?.category && !options.status) {
+        signal = requestSignal;
+        return new Promise((yes) => { resolve = yes; });
+      }
+      return { ...page(), items: [finding(options?.status ? 222 : 0)], next_cursor: null };
+    });
+    await show(); await filter("category", "missing");
+    await filter("status", "open");
+    expect(signal?.aborted).toBe(true);
+    await act(async () => resolve({ ...page(), items: [finding(999)] })); await flush();
+    expect(host.textContent).toContain("Synthetic reason 222.");
+    expect(host.textContent).not.toContain("Synthetic reason 999.");
+  });
+});
+
+// Leaving a deep link must stop both reads, including the gap between them.
+it("cancels the first read and never starts detail after leaving a deep link", async () => {
+  let finish!: (value: FindingsPage) => void;
+  let signal: AbortSignal | undefined;
+  vi.mocked(api.findingsPage).mockImplementationOnce((_id, _options, requestSignal) => {
+    signal = requestSignal;
+    return new Promise((resolve) => { finish = resolve; });
+  });
+  await show("f-120");
+  await show();
+  expect(signal?.aborted).toBe(true);
+  await act(async () => finish(page())); await flush();
+  expect(api.finding).not.toHaveBeenCalled();
+  expect(host.querySelectorAll(".finding")).toHaveLength(50);
+  expect(client.getQueryData(["findings", "p", "linked", "f-120"])).toBeUndefined();
+});
+it("cancels an in-flight detail read when the selected finding changes", async () => {
+  let finish!: (value: Finding) => void;
+  let signal: AbortSignal | undefined;
+  vi.mocked(api.finding).mockImplementationOnce((_id, requestSignal) => {
+    signal = requestSignal;
+    return new Promise((resolve) => { finish = resolve; });
+  }).mockResolvedValueOnce(finding(119));
+  await show("f-120");
+  await show("f-119");
+  expect(signal?.aborted).toBe(true);
+  await act(async () => finish(finding(120))); await flush();
+  expect(host.textContent).toContain("Synthetic reason 119.");
+  expect(host.textContent).not.toContain("Synthetic reason 120.");
+  expect(client.getQueryData(["findings", "p", "linked", "f-120"])).toBeUndefined();
 });

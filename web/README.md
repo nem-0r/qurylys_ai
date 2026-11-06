@@ -167,7 +167,7 @@ Their direct backend CORS checks remain useful separately; the browser uses the 
 - Responsive navigation, project switcher, persisted RU/KZ interface language and light/dark theme, keyboard focus indicators, mobile navigation, accessible Radix dialogs and explicit loading/error/empty states.
 - Project creation, searchable project table, workspace and PDF dropzone (25 MiB limit and PDF header check), original-file access and all eight processing states. Jobs poll `/jobs/{id}` with exponential backoff from 1 to 30 seconds and stop at COMPLETED, PARTIALLY_COMPLETED, FAILED or CANCELLED.
 - Cancel active document jobs from the workspace/upload receipt or Analyzer. Queued jobs cancel immediately; running jobs display the server's `cancel_requested` flag while polling continues. Cancellation errors refresh server state without automatically replaying the request. Original PDFs and previous extraction snapshots stay available, and a terminal job permits a fresh reprocessing job.
-- PDF/field split view, page navigation, zoom, source overlays, rule/OCR/LLM/VLM method styles, validation states, approval and reason-required corrections. Original extracted values stay immutable; corrections and approvals append to review history.
+- PDF/field split view, direct page-number entry with PDF page bounds, arrow navigation, zoom, source overlays, rule/OCR/LLM/VLM method styles, validation states, approval and reason-required corrections. Original extracted values stay immutable; corrections and approvals append to review history.
 - Analyzer BoQ snapshots from `/documents/{id}/boq-lines`, including item, section, subtotal, total and VAT rows. Exact decimal strings, normalized/raw units, raw cell text, parse flags and extraction provenance stay visible. Every row and cell has its own PDF page/source action; cells on other pages use that page's dimensions. BoQ snapshots are read-only; findings are reviewed in Validation.
 - Project validation calls the real synchronous validation endpoint. Findings use the API's five categories, full cursor pagination pinned to one run, exact decimal operands, affected field names/BoQ rows and all document evidence links. Review decisions use optimistic versions and append-only server history. Failed and never-started runs remain distinct from completed checks without findings. Differences between contract and BoQ are not automatically errors.
 - Review sessions at `/reviews`, linked from Validation: start, restore by ID or project-specific URL, inspect the pending finding/evidence, confirm/dismiss/correct linked extracted fields, and read server history and the final report. Stalled, failed-validation and truncated sessions remain explicit; completing the queue is not a clean-project claim.
@@ -867,3 +867,20 @@ WEB_SMOKE_URL=http://127.0.0.1:3100 WEB_COVERAGE_JOB_ID=<existing-partial-job-id
 
 This checks GET transport and server-rendered RU/KK components. It does not verify browser layout,
 PDF pixels, extraction correctness or the availability of newer backend reason codes.
+
+### Read-only public-corpus UI check
+
+With the existing local corpus and stack available, run
+`WEB_SMOKE_URL=http://127.0.0.1:3100 npm run smoke:real-docs-ui`.
+The check reads `var/real_docs/API_STATE.reprocess4.json` for existing IDs, then uses
+GET requests through the BFF. It renders current BoQ metadata and exercises validation
+pagination and direct finding links in RU/KK using jsdom. It never uploads, reprocesses,
+validates, changes reviews or calls models. Logs contain only counts and run IDs.
+It is a source-component integration check, not browser layout or PDF pixel acceptance.
+Exact decimal strings use `decimal.ts`; numeric UI counters use `number-format.ts` so
+both languages display NBSP thousands grouping and a decimal comma independently of
+browser `kk-KZ` ICU defaults. Machine JSON and export values retain their original format.
+
+The same opt-in real-corpus command also mounts the analyzer with current page dimensions
+and a simulated PDF.js renderer to check source selection, zoom-control focus and repeated
+selection in both languages. These checks do not render or verify real PDF pixels.

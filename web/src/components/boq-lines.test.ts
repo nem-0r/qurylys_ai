@@ -88,3 +88,37 @@ describe.each(["ru", "kk"] as const)("%s numeric cell coverage", (locale) => {
     expect(html).not.toContain('class="boq-flags"');
   });
 });
+
+describe.each(["ru", "kk"] as const)("%s real-estimate metadata", (locale) => {
+  const t = dictionaries[locale];
+  const flags = ["table_schema:summary", "column_confidence:0.9", "cost_unit:thousand", "resource_subline", "quantity_project_of_two", "multiline_item_merged", "cost_component", "cost_additive", "unit_column_suspect"];
+  const draw = (lines: typeof line[]) => new DOMParser().parseFromString(renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(BoqLines, { data: { extraction_run_id: "run", lines }, onSource: () => {} }))), "text/html");
+  it("labels cost units without rescaling exact values and distinguishes summary rows", () => {
+    const host = draw([{ ...line, row_kind: "subtotal", quantity: "2", unit_price: "1.2345", line_total: "2.4690", parse_flags: flags }]);
+    expect(host.querySelector(".boq-summary-row")).not.toBeNull();
+    const amounts = host.querySelectorAll(".boq-values dd");
+    expect(amounts[1].textContent).toBe("2");
+    expect(amounts[2].textContent).toContain(`1,2345 ${t.boq.costUnitThousand}`);
+    expect(amounts[3].textContent).toContain(`2,4690 ${t.boq.costUnitThousand}`);
+    expect(host.body.textContent).not.toContain(t.boq.unknownFlag);
+    for (const flag of flags.slice(2)) expect(host.body.textContent).toContain(t.boq.flagLabels[flag as keyof typeof t.boq.flagLabels]);
+  });
+  it("groups contiguous page metadata, retaining context at schema and source-page changes", () => {
+    const host = draw([
+      { ...line, id: "a", parse_flags: flags },
+      { ...line, id: "b", row_kind: "section", parse_flags: [...flags].reverse() },
+      { ...line, id: "c", page_no: 2, parse_flags: flags },
+      { ...line, id: "d", page_no: 2, parse_flags: ["table_schema:item", "column_confidence:0.9"] },
+    ]);
+    expect(host.querySelectorAll(".boq-schema")).toHaveLength(3);
+    expect(host.querySelectorAll(".boq-line")[1].querySelector(".boq-schema")).toBeNull();
+    expect(host.querySelector(".boq-section-row")).not.toBeNull();
+  });
+  it("repeats metadata on a deep-linked later result page", () => {
+    const lines = Array.from({ length: 101 }, (_, i) => ({ ...line, id: String(i), parse_flags: flags }));
+    const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(BoqLines, { data: { extraction_run_id: "run", lines }, activeId: "100", onSource: () => {} })));
+    const host = new DOMParser().parseFromString(html, "text/html");
+    expect(host.querySelectorAll(".boq-line")).toHaveLength(1);
+    expect(host.querySelectorAll(".boq-schema")).toHaveLength(1);
+  });
+});

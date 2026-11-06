@@ -1,4 +1,5 @@
 "use client";
+import { formatNumber } from "@/lib/number-format";
 import { useI18n } from "./i18n-provider";
 import { useId, useRef, useState } from "react";
 import type { BoqLine, BoqLinesResponse, DocumentPage } from "@/lib/api/types";
@@ -9,10 +10,11 @@ import { Empty } from "./feedback";
 import { MethodBadge } from "./ui/badge";
 import { Button } from "./ui/button";
 
-export function BoqLineCard({ line, pages, active, onSource }: {
+export function BoqLineCard({ line, pages, active, onSource, showSchema = true }: {
   line: BoqLine;
   pages?: DocumentPage[];
   active?: boolean;
+  showSchema?: boolean;
   onSource: (source: BoqSource) => void;
 }) {
   const { t } = useI18n();
@@ -20,8 +22,10 @@ export function BoqLineCard({ line, pages, active, onSource }: {
   const sources = boqSources(line, pages, t);
   const schema = summarizeBoqFlags(line.parse_flags, t);
   const lowConfidence = schema.schema?.confidence !== undefined && schema.schema.confidence < 0.5;
+  const summaryRow = ["section", "subtotal", "total", "vat", "total_with_vat"].includes(line.row_kind);
+  const costUnit = line.parse_flags.includes("cost_unit:thousand") ? t.boq.costUnitThousand : null;
   return (
-    <article className={`field-card boq-line${active ? " field-active" : ""}`}>
+    <article className={`field-card boq-line${summaryRow ? " boq-summary-row" : ""}${line.row_kind === "section" ? " boq-section-row" : ""}${active ? " field-active" : ""}`}>
       <div className="field-heading">
         <h3>{t.boq.row} {line.row_index + 1} · {kind}</h3>
         <MethodBadge method={line.method} />
@@ -34,12 +38,13 @@ export function BoqLineCard({ line, pages, active, onSource }: {
         {(["quantity", "unit_price", "line_total"] as const).map((key) => (
           <div key={key}><dt>{t.boq[key]}</dt><dd className="tabular-nums">
             {line[key] === null ? t.boq.missing : formatDecimal(line[key])}
+            {costUnit && key !== "quantity" && line[key] !== null && <span className="small boq-cost-unit"> {costUnit}</span>}
             {boqCellFlags(line.parse_flags, key).map((flag) =>
               <p className="small" key={flag} role="note">{boqFlagLabel(flag, t)}</p>)}
           </dd></div>
         ))}
       </dl>
-      {schema.schema && <p className={`boq-schema small ${lowConfidence ? "boq-schema-warning" : "muted"}`} role={lowConfidence ? "alert" : "note"}>{boqSchemaText(schema.schema, t)}</p>}
+      {showSchema && schema.schema && <p className={`boq-schema small ${lowConfidence ? "boq-schema-warning" : "muted"}`} role={lowConfidence ? "alert" : "note"}>{boqSchemaText(schema.schema, t)}</p>}
       {schema.problems.length > 0 && <div className="boq-flags" role="note">
         <p>{t.boq.flags}</p>
         <ul>{schema.problems.map((flag) => <li key={flag}>{boqFlagLabel(flag, t)}</li>)}</ul>
@@ -78,10 +83,15 @@ export function BoqLines({ data, pages, activeId, onSource }: {
   return <BoqSnapshot key={data.extraction_run_id} data={data} pages={pages} activeId={activeId} onSource={onSource} />;
 }
 
+// The DTO has no table ID. Group contiguous equal metadata on the same source page;
+// repeat at a visible page boundary so paginated/deep-linked rows retain context.
+function schemaGroupKey(line: BoqLine): string {
+  return JSON.stringify([line.page_no, line.table_mode, [...new Set(line.parse_flags.filter((flag) => flag.startsWith("table_schema:") || flag.startsWith("column_confidence:")))].sort()]);
+}
 const PAGE_SIZE = 100;
 
 function BoqSnapshot({ data, pages, activeId, onSource }: Parameters<typeof BoqLines>[0]) {
-  const { t, formatLocale } = useI18n();
+  const { t } = useI18n();
   const activeIndex = data.lines.findIndex((line) => line.id === activeId);
   const activePage = activeIndex < 0 ? undefined : Math.floor(activeIndex / PAGE_SIZE);
   const [navigationState, setNavigationState] = useState({ page: activePage ?? 0, activeId, activePage });
@@ -107,9 +117,9 @@ function BoqSnapshot({ data, pages, activeId, onSource }: Parameters<typeof BoqL
     {data.extraction_run_id && <p className="boq-run muted">{t.boq.run}: <code>{data.extraction_run_id}</code></p>}
     <div ref={results} id={resultsId} role="region" aria-label={t.boq.title} tabIndex={-1}>
       {navigation}
-      {pageCount > 1 && <p className="small muted" role="status">{t.boq.visibleRows}: {(start + 1).toLocaleString(formatLocale)}–{end.toLocaleString(formatLocale)} / {data.lines.length.toLocaleString(formatLocale)}</p>}
+      {pageCount > 1 && <p className="small muted" role="status">{t.boq.visibleRows}: {formatNumber((start + 1))}–{formatNumber(end)} / {formatNumber(data.lines.length)}</p>}
       {!data.lines.length ? <Empty title={data.extraction_run_id ? t.boq.noRows : t.boq.notProcessed} /> :
-        data.lines.slice(start, end).map((line) => <BoqLineCard key={line.id} line={line} pages={pages} active={line.id === activeId} onSource={(source) => onSource(line.id, source)} />)}
+        data.lines.slice(start, end).map((line, index, visible) => <BoqLineCard key={line.id} line={line} pages={pages} showSchema={index === 0 || schemaGroupKey(line) !== schemaGroupKey(visible[index - 1])} active={line.id === activeId} onSource={(source) => onSource(line.id, source)} />)}
       {navigation}
     </div>
   </>;
@@ -121,7 +131,7 @@ function BoqPagination({ current, pageCount, resultsId, changePage }: {
   resultsId: string;
   changePage: (page: number) => void;
 }) {
-  const { t, formatLocale } = useI18n();
+  const { t } = useI18n();
   return <div className="documents-navigation" role="group" aria-label={t.boq.navigation}>
     <Button type="button" variant="outline" size="sm" disabled={current === 0} aria-controls={resultsId} onClick={() => changePage(current - 1)}>{t.ui.previousPage}</Button>
     <form className="boq-page-form" onSubmit={(event) => {
@@ -132,7 +142,7 @@ function BoqPagination({ current, pageCount, resultsId, changePage }: {
     }}>
       <label className="inline-label">{t.boq.resultPage}
         <input key={current} name="boq-result-page" type="number" min={1} max={pageCount} required defaultValue={current + 1} aria-controls={resultsId} />
-        <span>/ {pageCount.toLocaleString(formatLocale)}</span>
+        <span>/ {formatNumber(pageCount)}</span>
       </label>
       <Button type="submit" variant="outline" size="sm">{t.boq.goToPage}</Button>
     </form>

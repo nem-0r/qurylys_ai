@@ -18,6 +18,27 @@ async function live() {
 }
 
 describe("validation live transport", () => {
+  it("encodes whole-run filters with a pinned cursor and cancellation", async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json(page())); vi.stubGlobal("fetch", fetch);
+    const { api } = await live(); const signal = new AbortController().signal;
+    await api.findingsPage("p/a", { run_id: "run-a", cursor: "a+/=", category: "missing", severity: "warning", status: "open" }, signal);
+    const params = new URL(fetch.mock.calls[0][0], "http://web.test").searchParams;
+    expect(Object.fromEntries(params)).toEqual({ limit: "50", run_id: "run-a", cursor: "a+/=", category: "missing", severity: "warning", status: "open" });
+    expect(fetch.mock.calls[0][1].signal).toBe(signal);
+  });
+  it("cancels finding detail transport and rejects a late uncancellable response", async () => {
+    const controller = new AbortController();
+    const fetch = vi.fn().mockImplementation(() => {
+      controller.abort();
+      return Promise.resolve(Response.json({ id: "f" }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    const { api } = await live();
+    await expect(api.finding("f", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetch.mock.calls[0][1].signal).toBe(controller.signal);
+    await expect(api.finding("f", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
   it("loads every page and pins the first run, retaining full-run counts", async () => {
     const firstItems = Array.from({ length: 50 }, (_, i) => ({ id: String(i) }) as Finding);
     const fetch = vi.fn().mockResolvedValueOnce(Response.json(page(firstItems, "a+/=")))
@@ -104,6 +125,14 @@ describe("validation live transport", () => {
 });
 
 describe("validation demo lifecycle", () => {
+  it("filters mock results while retaining full snapshot counts", async () => {
+    vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "true"); const { api } = await import("./client");
+    const first = await api.findingsPage("demo-project");
+    const empty = await api.findingsPage("demo-project", { run_id: first.run!.id, severity: "error" });
+    expect(empty.items).toEqual([]); expect(empty.next_cursor).toBeNull(); expect(empty.counts).toEqual(first.counts);
+    const matched = await api.findingsPage("demo-project", { category: "missing", severity: "warning", status: "open" });
+    expect(matched.items).toHaveLength(1); expect(matched.counts.total).toBe(1);
+  });
   async function mock() {
     vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "true");
     return (await import("./client")).api;
@@ -111,6 +140,9 @@ describe("validation demo lifecycle", () => {
   it("honors cancellation in mock mode", async () => {
     const api = await mock(); const controller = new AbortController(); controller.abort();
     await expect(api.findings("demo-project", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await expect(api.finding("finding-demo", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    const detail = new AbortController(); const pendingDetail = api.finding("finding-demo", detail.signal);
+    detail.abort(); await expect(pendingDetail).rejects.toMatchObject({ name: "AbortError" });
     const active = new AbortController(); const pending = api.findings("demo-project", active.signal);
     active.abort(); await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   });

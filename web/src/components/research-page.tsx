@@ -1,4 +1,5 @@
 "use client";
+import { formatNumber } from "@/lib/number-format";
 import { DisplayDate } from "./display-date";
 import { useI18n } from "./i18n-provider";
 import { callLabel, conditionLabel, enumLabel } from "@/lib/enum-label";
@@ -50,7 +51,7 @@ function Facts({ values, dates = {} }: { values: Record<string, unknown>; dates?
         <div key={label}>
           <dt>{t.researchFacts[label as keyof typeof t.researchFacts] ?? label}</dt>
           <dd>
-            <code>{value == null ? "—" : String(value)}</code>
+            <code>{value == null ? "—" : typeof value === "number" ? formatNumber(value) : String(value)}</code>
           </dd>
         </div>
       ))}
@@ -560,7 +561,7 @@ export function RunDetail({
       </>}
       <ResearchStatusSummary progress={p} />
       <p>
-        {t.ui.callTerminal}: {p.by_status.terminal} / {p.planned_calls} · {t.researchFacts["Cost USD"]}
+        {t.ui.callTerminal}: {formatNumber(p.by_status.terminal)} / {formatNumber(p.planned_calls)} · {t.researchFacts["Cost USD"]}
         (ledger): <code>{p.cost_usd}</code>
       </p>
       <progress
@@ -700,7 +701,7 @@ export function CallsInspector({
                   <th>{conditionLabel(row.condition, t)}</th>
                   {row.cells.map((cell, i) => (
                     <td key={i}>
-                      {cell.total ? `${cell.terminal} / ${cell.total}` : "—"}
+                      {cell.total ? `${formatNumber(cell.terminal)} / ${formatNumber(cell.total)}` : "—"}
                     </td>
                   ))}
                 </tr>
@@ -710,7 +711,7 @@ export function CallsInspector({
         </div>
       )}
       <h3>{t.ui.inspector}</h3>
-      <p className="small muted">{t.ui.filterPrefix}{" "}{calls.length}{" "}{t.ui.filterHelp}</p>
+      <p className="small muted">{t.ui.filterPrefix}{" "}{formatNumber(calls.length)}{" "}{t.ui.filterHelp}</p>
       <div className="research-controls">
         <label>
           {t.ui.condition}
@@ -794,7 +795,7 @@ export function CallsInspector({
                 <td>{call.repetition_index}</td>
                 <td><CallBadge value={call.status} /></td>
                 <td><CallBadge value={call.outcome} /></td>
-                <td>{call.attempts}</td>
+                <td>{formatNumber(call.attempts)}</td>
               </tr>
             ))}
           </tbody>

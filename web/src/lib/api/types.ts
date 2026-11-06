@@ -256,7 +256,12 @@ export interface FindingsPage extends CursorPage<Finding> {
   counts: FindingCounts;
   run: ValidationRun | null;
 }
-export interface FindingsOptions {
+export interface FindingFilters {
+  category?: string;
+  severity?: string;
+  status?: string;
+}
+export interface FindingsOptions extends FindingFilters {
   cursor?: string | null;
   run_id?: string;
 }

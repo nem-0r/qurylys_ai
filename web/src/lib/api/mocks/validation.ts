@@ -57,8 +57,9 @@ export const validationMock = {
     const run = runId ? runs.get(runId) : undefined;
     if (options.run_id && run?.project_id !== projectId) throw new ApiError(404, { title: "Validation run not found", status: 404 });
     const items = findings.filter((f) => f.project_id === projectId && f.validation_run_id === runId);
+    const filtered = items.filter((f) => (["category", "severity", "status"] as const).every((key) => !options[key] || f[key] === options[key]));
     const offset = options.cursor ? Number(options.cursor) : 0;
-    return copy({ items: items.slice(offset, offset + 50).map((f) => ({ ...f, events: null })), next_cursor: offset + 50 < items.length ? String(offset + 50) : null, counts: counts(items), run: run ?? null });
+    return copy({ items: filtered.slice(offset, offset + 50).map((f) => ({ ...f, events: null })), next_cursor: offset + 50 < filtered.length ? String(offset + 50) : null, counts: counts(items), run: run ?? null });
   },
   async finding(id: string): Promise<Finding> { return copy(get(id)); },
   async updateFinding(id: string, input: FindingPatch): Promise<Finding> {

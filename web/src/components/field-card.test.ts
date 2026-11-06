@@ -288,3 +288,60 @@ describe.each(["ru", "kk"] as const)("%s optional document subtype", (locale) =>
     expect(container.textContent).not.toContain("future_private_type");
   });
 });
+
+
+describe.each(["ru", "kk"] as const)("%s uncertain field decision", (locale) => {
+  it.each(["network", "server"] as const)("refreshes authoritative fields and correction findings after a %s failure without replay", async (kind) => {
+    review.mockRejectedValueOnce(kind === "network" ? new Error("Synthetic lost response") : new ApiError(503, { status: 503, title: "Unavailable" }));
+    const invalidations = vi.spyOn(client, "invalidateQueries");
+    await show(original, "doc-a", locale);
+    await click(dictionaries[locale].analyzer.edit); input().value = "101";
+    await act(async () => submit()); await flush();
+    expect(invalidations).toHaveBeenCalledWith({ queryKey: ["fields", "doc-a"] });
+    expect(invalidations).toHaveBeenCalledWith({ queryKey: ["findings"] });
+    expect(invalidations).toHaveBeenCalledWith({ queryKey: ["finding"] });
+    expect(document.body.textContent).toContain(locale === "ru" ? "Ответ на решение не получен" : "Шешімге жауап алынбады");
+    expect(input().value).toBe("101");
+    await show({ ...original, review_seq: 8, current_value: "101" }, "doc-a", locale);
+    expect(button(dictionaries[locale].common.save).disabled).toBe(true);
+    await act(async () => submit()); await flush();
+    expect(review).toHaveBeenCalledTimes(1);
+  });
+  it("keeps conflict rejection visible when its readback fails", async () => {
+    review.mockRejectedValueOnce(new ApiError(409, { status: 409, title: "Synthetic conflict" }));
+    vi.spyOn(client, "invalidateQueries").mockRejectedValue(new Error("Synthetic readback failure"));
+    await show(original, "doc-a", locale); await click(dictionaries[locale].analyzer.edit);
+    await act(async () => submit()); await flush();
+    expect(document.body.textContent).toContain(dictionaries[locale].analyzer.reviewChanged);
+    expect(button(dictionaries[locale].common.save).disabled).toBe(true);
+    expect(review).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+it.each(["approve", "reject"] as const)("reconciles an uncertain %s without inventing a validation run", async (action) => {
+  review.mockRejectedValueOnce(new Error("Synthetic lost response"));
+  const invalidations = vi.spyOn(client, "invalidateQueries");
+  await show(); await click(action === "approve" ? dictionaries.ru.analyzer.approve : dictionaries.ru.ui.reject); await flush();
+  expect(invalidations).toHaveBeenCalledExactlyOnceWith({ queryKey: ["fields", "doc-a"] });
+  expect(review).toHaveBeenCalledTimes(1);
+});
+it("does not refresh for a definitive rejected request", async () => {
+  review.mockRejectedValueOnce(new ApiError(422, { status: 422, title: "Invalid correction" }));
+  const invalidations = vi.spyOn(client, "invalidateQueries");
+  await show(); await edit(); await act(async () => submit()); await flush();
+  expect(invalidations).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain("Ответ на решение не получен");
+});
+it("reconciles an uncertain correction against its original document after navigation", async () => {
+  const response = deferred<Review>(); review.mockReturnValueOnce(response.promise);
+  const invalidations = vi.spyOn(client, "invalidateQueries");
+  await show(); await edit(); await act(async () => submit()); await flush();
+  await show({ ...original, id: "field-b" }, "doc-b"); await click(dictionaries.ru.analyzer.edit);
+  input().value = "555";
+  await act(async () => response.reject(new Error("Synthetic lost response"))); await flush();
+  expect(input().value).toBe("555");
+  expect(invalidations).toHaveBeenCalledWith({ queryKey: ["fields", "doc-a"] });
+  expect(invalidations).not.toHaveBeenCalledWith({ queryKey: ["fields", "doc-b"] });
+  expect(document.body.textContent).not.toContain("Ответ на решение не получен");
+});

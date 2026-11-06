@@ -1,4 +1,5 @@
 "use client";
+import { formatNumber } from "@/lib/number-format";
 import { DisplayDate } from "./display-date";
 import { useI18n } from "./i18n-provider";
 import { enumLabel } from "@/lib/enum-label";
@@ -91,13 +92,13 @@ export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
       <h3>{text.report}</h3>
       {(!report.complete || report.validation_status !== "completed" || report.truncated) ? <p role="alert" className="error">{text.incomplete}</p> : <p>{text.completedNote}</p>}
       {report.truncated && <p>{text.truncated}</p>}
-      <p>{text.remaining}: {report.remaining_open.length}</p>
-      <dl className="review-progress">{Object.entries(report.counts.by_status).map(([status, count]) => <div key={status}><dt>{enumLabel(t.validation.statuses, status, t.ui.unknownStatus)}</dt><dd>{count}</dd></div>)}</dl>
+      <p>{text.remaining}: {formatNumber(report.remaining_open.length)}</p>
+      <dl className="review-progress">{Object.entries(report.counts.by_status).map(([status, count]) => <div key={status}><dt>{enumLabel(t.validation.statuses, status, t.ui.unknownStatus)}</dt><dd>{formatNumber(count)}</dd></div>)}</dl>
       {report.model_assisted_suggestions.map((suggestion) => <ReviewSuggestion key={suggestion.subject_key} suggestion={suggestion} />)}
       <details><summary>{text.fullReport}</summary><pre>{JSON.stringify(publicReport, null, 2)}</pre></details>
     </section>}
     <details className="finding-history" open={session.history.length > 0}>
-      <summary>{text.history} ({session.history.length})</summary>
+      <summary>{text.history} ({formatNumber(session.history.length)})</summary>
       {!session.history.length ? <p>{text.noHistory}</p> : <ol>{session.history.map((entry) => <li key={entry.seq}>
         <strong>{enumLabel(text.decisions, entry.decision, t.ui.unknownResult)} · {enumLabel(text.outcomes, entry.outcome, t.ui.unknownResult)}</strong>
         <div className="small muted"><DisplayDate value={entry.decided_at} /> · {entry.actor} · <code>{entry.rule_id}</code></div>

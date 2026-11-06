@@ -55,6 +55,83 @@ afterEach(async () => {
 });
 
 describe("PDF navigation with live Analyzer rerenders", () => {
+  it.each(["ru", "kk"] as const)("explains unavailable source pages and recovers on valid selection in %s", async (locale) => {
+    const message = locale === "ru"
+      ? "Страница источника недоступна в этом PDF. Выберите страницу вручную."
+      : "Дереккөз беті бұл PDF ішінде қолжетімсіз. Бетті қолмен таңдаңыз.";
+    await show({ evidence: undefined, sourcePage: 4 }, locale);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(message);
+    expect(pageNumber()).toBe(`${dictionaries[locale].pdf.page} 1`);
+    expect(pdf.getPage.mock.calls.every(([number]) => number >= 1 && number <= 3)).toBe(true);
+    await click(dictionaries[locale].pdf.next);
+    expect(pageNumber()).toBe(`${dictionaries[locale].pdf.page} 2`);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(message);
+    await show({ evidence: { ...evidence, page: 3 } }, locale);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(pageNumber()).toBe(`${dictionaries[locale].pdf.page} 3`);
+    expect(container.querySelector(".pdf-highlight")).toBeTruthy();
+  });
+  it.each([0, -1, 1.5, 4, NaN, Infinity])("reports invalid evidence page %j without reading it", async (number) => {
+    await show({ evidence: { ...evidence, page: number } });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Страница источника недоступна");
+    expect(container.querySelector(".pdf-highlight")).toBeNull();
+    expect(pdf.getPage.mock.calls.every(([number]) => number >= 1 && number <= 3)).toBe(true);
+  });
+  it("waits for actual PDF bounds before declaring a source unavailable", async () => {
+    const pending = deferred<{ numPages: number; getPage: typeof pdf.getPage }>();
+    pdf.getDocument.mockImplementationOnce(() => ({ promise: pending.promise, destroy: pdf.destroy }));
+    await show({ evidence: undefined, sourcePage: 4 });
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => pending.resolve({ numPages: 3, getPage: pdf.getPage }));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Страница источника недоступна");
+    await show({ evidence: undefined, sourcePage: undefined });
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+  it.each(["ru", "kk"] as const)("jumps directly across a large PDF and retains input focus in %s", async (locale) => {
+    pdf.getDocument.mockImplementationOnce(() => ({ promise: Promise.resolve({ numPages: 1270, getPage: pdf.getPage }), destroy: pdf.destroy }));
+    await show({}, locale);
+    const input = container.querySelector<HTMLInputElement>('input[name="pdf-page"]');
+    expect(input).toBeTruthy();
+    expect(input!.labels?.[0]?.textContent).toContain(dictionaries[locale].pdf.page);
+    input!.focus();
+    input!.value = "1270";
+    await act(async () => input!.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(pageNumber()).toBe(`${dictionaries[locale].pdf.page} 1270`);
+    expect(pdf.getPage).toHaveBeenLastCalledWith(1270);
+    expect(document.activeElement).toBe(input);
+    expect(container.querySelector(".pdf-highlight")).toBeNull();
+    await show({ evidence: { ...evidence } }, locale);
+    expect(pageNumber()).toBe(`${dictionaries[locale].pdf.page} 1270`);
+    expect(input!.value).toBe("1270");
+    await click(dictionaries[locale].pdf.previous);
+    expect(input!.value).toBe("1269");
+    await show({ selectionKey: 1 }, locale);
+    expect(input!.value).toBe("1");
+    expect(container.querySelector(".pdf-highlight")).toBeTruthy();
+  });
+  it.each(["", "0", "-1", "4", "1.5"])("refuses invalid direct page %j without issuing a PDF read", async (value) => {
+    await show();
+    const input = container.querySelector<HTMLInputElement>('input[name="pdf-page"]');
+    expect(input).toBeTruthy();
+    input!.value = value;
+    pdf.getPage.mockClear();
+    await act(async () => input!.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(pageNumber()).toBe("Страница 1");
+    expect(pdf.getPage).not.toHaveBeenCalled();
+    expect(input!.checkValidity()).toBe(false);
+  });
+  it("disables direct page navigation until PDF page count is available", async () => {
+    const pending = deferred<{ numPages: number; getPage: typeof pdf.getPage }>();
+    pdf.getDocument.mockImplementationOnce(() => ({ promise: pending.promise, destroy: pdf.destroy }));
+    await show();
+    const input = container.querySelector<HTMLInputElement>('input[name="pdf-page"]');
+    expect(input).toBeTruthy();
+    expect(input!.disabled).toBe(true);
+    expect(input!.form!.querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+    await act(async () => pending.resolve({ numPages: 3, getPage: pdf.getPage }));
+    expect(input!.disabled).toBe(false);
+    expect(input!.max).toBe("3");
+  });
   it("keeps manual navigation when a refetch rebuilds equivalent evidence", async () => {
     await show();
     await click(dictionaries.ru.pdf.next);
@@ -68,6 +145,72 @@ describe("PDF navigation with live Analyzer rerenders", () => {
     next.focus();
     await show({ evidence: { ...evidence } });
     expect(document.activeElement).toBe(next);
+  });
+  it.each(["ru", "kk"] as const)("keeps keyboard focus on zoom controls in %s", async (locale) => {
+    await show({}, locale);
+    const zoom = container.querySelector<HTMLButtonElement>(`button[aria-label="${dictionaries[locale].pdf.zoomIn}"]`)!;
+    zoom.focus();
+    vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
+    await click(dictionaries[locale].pdf.zoomIn);
+    expect(document.activeElement).toBe(zoom);
+    expect(HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled();
+    expect(container.querySelector<HTMLElement>(".pdf-highlight")!.style.left).toBe("12.5px");
+  });
+  it.each(["ru", "kk"] as const)("keeps manual paging focus on return to a highlighted page in %s", async (locale) => {
+    await show({}, locale);
+    await click(dictionaries[locale].pdf.next);
+    const previous = container.querySelector<HTMLButtonElement>(`button[aria-label="${dictionaries[locale].pdf.previous}"]`)!;
+    previous.focus();
+    vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
+    await click(dictionaries[locale].pdf.previous);
+    expect(document.activeElement).toBe(previous);
+    expect(HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled();
+    expect(container.querySelector(".pdf-highlight")).toBeTruthy();
+  });
+  it("preserves control focus across viewport resize while updating the overlay", async () => {
+    let resize!: ResizeObserverCallback;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: ResizeObserverCallback) { resize = callback; }
+      observe() {} disconnect() {}
+    });
+    await show();
+    const next = container.querySelector<HTMLButtonElement>(`button[aria-label="${dictionaries.ru.pdf.next}"]`)!;
+    next.focus();
+    vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
+    await act(async () => resize([{ contentRect: { width: 348 } } as ResizeObserverEntry], {} as ResizeObserver));
+    expect(document.activeElement).toBe(next);
+    expect(HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled();
+    expect(container.querySelector<HTMLElement>(".pdf-highlight")!.style.left).toBe("5px");
+  });
+  it("focuses a source selected again after a page-only citation", async () => {
+    await show();
+    await show({ evidence: undefined, sourcePage: 2 });
+    const zoom = container.querySelector<HTMLButtonElement>(`button[aria-label="${dictionaries.ru.pdf.zoomIn}"]`)!;
+    zoom.focus();
+    await show();
+    expect(document.activeElement).toBe(container.querySelector(".pdf-highlight"));
+  });
+  it("waits for a deferred source paint before transferring focus once", async () => {
+    await show();
+    const pending = deferred<void>();
+    pdf.render.mockImplementationOnce(() => ({ promise: pending.promise, cancel: pdf.cancel }));
+    await show({ evidence: { ...evidence, page: 2 } });
+    const zoom = container.querySelector<HTMLButtonElement>(`button[aria-label="${dictionaries.ru.pdf.zoomIn}"]`)!;
+    zoom.focus();
+    expect(container.querySelector(".pdf-highlight")).toBeNull();
+    await act(async () => pending.resolve());
+    expect(document.activeElement).toBe(container.querySelector(".pdf-highlight"));
+    zoom.focus();
+    await click(dictionaries.ru.pdf.zoomIn);
+    expect(document.activeElement).toBe(zoom);
+  });
+  it("focuses the source again on deliberate reselection after zoom", async () => {
+    await show({ selectionKey: 1 });
+    await click(dictionaries.ru.pdf.zoomIn);
+    const zoom = container.querySelector<HTMLButtonElement>(`button[aria-label="${dictionaries.ru.pdf.zoomIn}"]`)!;
+    zoom.focus();
+    await show({ selectionKey: 2 });
+    expect(document.activeElement).toBe(container.querySelector(".pdf-highlight"));
   });
   it("navigates to a newly selected source and uses its geometry", async () => {
     await show();

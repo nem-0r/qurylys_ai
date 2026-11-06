@@ -1,4 +1,5 @@
 "use client";
+import { formatNumber } from "@/lib/number-format";
 import { useI18n } from "./i18n-provider";
 import Link from "next/link";
 import { useEffect } from "react";
@@ -14,16 +15,16 @@ import { Button } from "./ui/button";
 
 /** Display persisted statuses, never infer a successful stage from a timing value. */
 export function JobStages({ job }: { job: Job }) {
-  const { t, formatLocale } = useI18n();
+  const { t } = useI18n();
   const stages = job.stages ?? [];
   const tones = { succeeded: "success", failed: "danger", skipped: "muted" } as const;
   return <details className="job-stages" open={job.status === "PARTIALLY_COMPLETED"}>
-    <summary>{t.jobStages.stages}{typeof job.latest_attempt_no === "number" && job.latest_attempt_no > 0 ? ` · ${t.jobStages.stageAttempt} ${job.latest_attempt_no.toLocaleString(formatLocale)}` : ""}</summary>
+    <summary>{t.jobStages.stages}{typeof job.latest_attempt_no === "number" && job.latest_attempt_no > 0 ? ` · ${t.jobStages.stageAttempt} ${formatNumber(job.latest_attempt_no)}` : ""}</summary>
     <p className="small muted">{stages.length ? t.jobStages.stageRecorded : isActiveJob(job.status) ? t.jobStages.stagesPending : t.jobStages.stagesUnknown}</p>
     {!!stages.length && <ul>{stages.map((stage) => <li key={stage.stage}>
       <span>{enumLabel(t.jobStages.stageNames, stage.stage, t.ui.unknownCategory)}</span>{" · "}
       <Badge tone={Object.hasOwn(tones, stage.status) ? tones[stage.status] : "neutral"}>{enumLabel(t.jobStages.stageStatuses, stage.status, t.jobStages.stageStatuses.unknown)}</Badge>
-      {typeof stage.duration_ms === "number" && Number.isFinite(stage.duration_ms) && stage.duration_ms >= 0 && <span className="small muted"> · {stage.duration_ms.toLocaleString(formatLocale)} {t.jobStages.stageDuration}</span>}
+      {typeof stage.duration_ms === "number" && Number.isFinite(stage.duration_ms) && stage.duration_ms >= 0 && <span className="small muted"> · {formatNumber(stage.duration_ms)} {t.jobStages.stageDuration}</span>}
       {stage.status === "failed" && <p className="small error">{t.jobStages.stageFailure}</p>}
     </li>)}</ul>}
   </details>;

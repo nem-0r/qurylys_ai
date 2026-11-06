@@ -35,6 +35,13 @@ describe("validation presentation", () => {
     const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(ValidationResults, { data: page })));
     expect(html).toContain("01.01.2026"); expect(html.replace(/<[^>]*>/g, "")).not.toContain("2026-01-01");
   });
+  it.each(["ru", "kk"] as const)("uses space-grouped large finding counts in %s", (locale) => {
+    const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(ValidationResults, {
+      data: { ...page, counts: { ...page.counts, total: 10283 } },
+    })));
+    expect(html).toContain("10\u00a0283");
+    expect(html).not.toContain("10,283");
+  });
   it("renders backend severity, field names, row numbers and exact decimals, escaping document text", () => {
     const html = renderToStaticMarkup(createElement(FindingSummary, { finding }));
     expect(html).toContain("Ошибка");

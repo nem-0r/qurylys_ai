@@ -1,4 +1,5 @@
 "use client";
+import { formatNumber } from "@/lib/number-format";
 import { DisplayDate } from "./display-date";
 import { useI18n } from "./i18n-provider";
 import { enumLabel } from "@/lib/enum-label";
@@ -65,7 +66,7 @@ export function FindingSummary({ finding }: { finding: Pick<Finding, "evidence" 
 export function FindingHistory({ finding }: { finding: Finding }) {
   const { t } = useI18n();
   return <details className="finding-history">
-    <summary>{t.validation.history} ({finding.events?.length ?? 0})</summary>
+    <summary>{t.validation.history} ({formatNumber(finding.events?.length ?? 0)})</summary>
     {finding.events?.length ? <ol>{finding.events.map((event) => <li key={event.seq}>
       <span>{event.from_status ? `${enumLabel(t.validation.statuses, event.from_status, t.ui.unknownStatus)} → ` : ""}{enumLabel(t.validation.statuses, event.to_status, t.ui.unknownStatus)}</span>
       <div className="small muted"><DisplayDate value={event.created_at} /> · {event.actor}</div>
@@ -118,10 +119,10 @@ function FindingReview({ id, projectId, close, onSaving }: { id: string; project
         mutation.mutate({ version: finding.version, target });
       }
     }}>
-      <label>{t.validation.decision}<select value={target ?? ""} onChange={(e) => setStatus(e.target.value as FindingUserStatus)} disabled={busy || query.isFetching || !target}>
+      <label>{t.validation.decision}<select name="finding_decision" value={target ?? ""} onChange={(e) => setStatus(e.target.value as FindingUserStatus)} disabled={busy || query.isFetching || !target}>
         {options.map((option) => <option key={option} value={option}>{t.validation.statuses[option]}</option>)}
       </select></label>
-      <label>{t.validation.comment}<textarea value={comment} onChange={(e) => setComment(e.target.value)} maxLength={2000} rows={3} disabled={mutation.isPending} /></label>
+      <label>{t.validation.comment}<textarea name="finding_comment" value={comment} onChange={(e) => setComment(e.target.value)} maxLength={2000} rows={3} disabled={mutation.isPending} /></label>
       <ApiProblem error={mutation.error} />
       {mutation.error instanceof ApiError && mutation.error.status === 409 && <p role="alert">{t.validation.conflict}</p>}
       {mutation.error && (!(mutation.error instanceof ApiError) || mutation.error.status >= 500) && <p role="status" className="small muted">{t.validation.decisionUncertain}</p>}

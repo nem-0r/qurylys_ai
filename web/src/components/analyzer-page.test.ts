@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { line, pages } from "@/lib/boq-test-fixture";
 import { ApiError } from "@/lib/api/client";
+import { LocalePreview } from "./i18n-provider";
+import { dictionaries, type Locale } from "@/lib/locale-store";
 import { AnalyzerDocument } from "./analyzer-page";
 import { PdfViewer } from "./pdf-viewer";
 import type { CitationLocation } from "@/lib/chat";
@@ -12,9 +14,10 @@ import type { CitationLocation } from "@/lib/chat";
 vi.mock("./use-document-source", () => ({ useDocumentSource: () => ({ source: { url: "/synthetic.pdf" }, retry: vi.fn() }) }));
 vi.mock("./pdf-viewer", () => ({ PdfViewer: vi.fn(() => null) }));
 
-function render({ kind = "boq", state = "success", jobStatus = "COMPLETED", cancelRequested = false, jobsError = false, linkedRow = false, lineId, source = {}, pageMetadata = pages, pagesError = false }: {
+function render({ kind = "boq", state = "success", jobStatus = "COMPLETED", cancelRequested = false, jobsError = false, linkedRow = false, lineId, source = {}, pageMetadata = pages, pagesError = false, fieldId = null, fieldsState = "success", locale = "ru" }: {
   kind?: string; state?: "success" | "error" | "pending";
   jobStatus?: import("@/lib/api/types").JobStatus; cancelRequested?: boolean; jobsError?: boolean; linkedRow?: boolean; lineId?: string;
+  fieldId?: string | null; fieldsState?: "success" | "pending" | "error"; locale?: Locale;
   source?: CitationLocation; pageMetadata?: import("@/lib/api/types").DocumentPage[]; pagesError?: boolean;
 } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -26,13 +29,17 @@ function render({ kind = "boq", state = "success", jobStatus = "COMPLETED", canc
   client.setQueryData(["document", id], { id, doc_type: kind, filename_original: "synthetic-boq.pdf" });
   client.setQueryData(["pages", id, job.id, job.status], pageMetadata);
   if (pagesError) client.getQueryCache().find({ queryKey: ["pages", id, job.id, job.status] })!.setState({ status: "error", error: new ApiError(503, { status: 503, title: "Metadata unavailable" }) });
-  client.setQueryData(["fields", id, job.id, job.status], []);
+  const fieldsKey = ["fields", id, job.id, job.status];
+  if (fieldsState !== "pending") {
+    client.setQueryData(fieldsKey, []);
+    if (fieldsState === "error") client.getQueryCache().find({ queryKey: fieldsKey })!.setState({ status: "error", error: new Error("Synthetic unavailable") });
+  }
   const key = ["boq-lines", id, job.id, job.status];
   if (state !== "pending") {
     client.setQueryData(key, { extraction_run_id: "run", lines: linkedRow ? Array.from({ length: 205 }, (_, i) => ({ ...line, id: `row-${i}`, row_index: i, description: `Synthetic row ${i}` })) : [line] });
     if (state === "error") client.getQueryCache().find({ queryKey: key })!.setState({ status: "error", error: new ApiError(503, { status: 503, title: "BoQ temporarily unavailable" }) });
   }
-  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(AnalyzerDocument, { id, fieldId: null, lineId, source })));
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(LocalePreview, { locale }, createElement(AnalyzerDocument, { id, fieldId, lineId, source }))));
   client.clear();
   return html;
 }
@@ -117,5 +124,23 @@ describe("Analyzer processing controls", () => {
     expect(html).toContain(apiErrorCopy(undefined, "ru"));
     expect(html).toContain("Повторить");
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Повторная обработка<\/button>/);
+  });
+});
+
+
+describe("Analyzer stale source links", () => {
+  it.each(["ru", "kk"] as const)("explains a missing row or field in the current snapshot in %s", (locale) => {
+    expect(render({ linkedRow: true, lineId: "previous-run-row", locale })).toContain(dictionaries[locale].analyzer.linkedLineMissing);
+    expect(render({ linkedRow: true, lineId: "row-204", locale })).not.toContain(dictionaries[locale].analyzer.linkedLineMissing);
+  });
+  it.each(["ru", "kk"] as const)("explains a missing field in %s", (locale) => {
+    expect(render({ fieldId: "previous-run-field", locale })).toContain(dictionaries[locale].analyzer.linkedFieldMissing);
+  });
+  it("does not call a pending or failed response a missing source", () => {
+    for (const state of ["pending", "error"] as const) {
+      const html = render({ lineId: "old", fieldId: "old", state, fieldsState: state });
+      expect(html).not.toContain(dictionaries.ru.analyzer.linkedLineMissing);
+      expect(html).not.toContain(dictionaries.ru.analyzer.linkedFieldMissing);
+    }
   });
 });

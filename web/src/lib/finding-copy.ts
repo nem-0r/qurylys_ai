@@ -78,6 +78,29 @@ export function findingCopy(finding: FindingCopyInput, locale: Locale): { text: 
     const value = decimal(details[key], key !== "quantity");
     if (value !== null) facts.push(`${label[i]}: ${value}`);
   }
+  const parts = details.tolerance_parts;
+  if (parts && typeof parts === "object" && !Array.isArray(parts)) {
+    const partLabels: Record<string, Pair> = {
+      configured: ["Настроенный допуск", "Бапталған ауытқу"],
+      total_rounding: ["Округление стоимости", "Құнды дөңгелектеу"],
+      unit_price_rounding: ["Округление цены", "Бағаны дөңгелектеу"],
+      quantity_rounding: ["Округление количества", "Санды дөңгелектеу"],
+    };
+    for (const [key, label] of Object.entries(partLabels)) {
+      const value = decimal((parts as Record<string, unknown>)[key]);
+      if (value !== null) facts.push(`${label[i]}: ${value}`);
+    }
+  }
+  const scale = details.scale_reading ?? details.scale_hint;
+  if (scale === "total_in_thousands" || scale === "price_in_thousands") {
+    const value = scale === "total_in_thousands" ? ["стоимость строки", "жол құны"][i] : ["цена", "баға"][i];
+    if (details.scale_reading && details.scale_evidence !== false) {
+      facts.push(i ? `Құжаттағы өлшем бірлігі бойынша ${value} мың теңгемен көрсетілген. Мәндер өзгертілмеді.` : `По единицам документа ${value} указана в тыс. тенге. Значения не изменены.`);
+      if (finding.rule_id === "boq.line_arithmetic.v1") text = i ? "Мың теңге бірлігін ескергенде мәндер сәйкес келеді; қолмен тексеру қажет." : "Значения согласуются при учёте тыс. тенге; требуется ручная проверка.";
+    } else {
+      facts.push(i ? `Болжам: ${value} мың теңгемен болуы мүмкін; құжатта растау жоқ. Мәндер өзгертілмеді.` : `Предположение: ${value} может быть в тыс. тенге; подтверждения в документе нет. Значения не изменены.`);
+    }
+  }
   const reason = typeof details.vat_decision === "string" ? reasons[details.vat_decision] : undefined;
   if (reason) facts.push(reason[i]);
   return { text: text ?? finding.explanation, known: text !== undefined, facts, sourceLabel: i ? "Сервердің бастапқы түсіндірмесі" : "Исходное объяснение сервера" };

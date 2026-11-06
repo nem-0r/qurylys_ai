@@ -74,7 +74,7 @@ describe("validation action lifecycle", () => {
     vi.mocked(api.findingsPage).mockResolvedValue({ ...page, run: { ...run, project_id: linked.project_id }, items: [linked, { ...finding, explanation: "Unrelated reason" }] });
     vi.mocked(api.finding).mockResolvedValue(linked);
     await show(createElement(ValidationPage, { projectId: linked.project_id, findingId: linked.id })); await flush();
-    expect(api.findingsPage).toHaveBeenCalledWith(linked.project_id);
+    expect(api.findingsPage).toHaveBeenCalledWith(linked.project_id, {}, expect.any(AbortSignal));
     expect(host.textContent).toContain("Linked project reason");
     expect(host.textContent).not.toContain("Unrelated reason");
   });
@@ -102,7 +102,7 @@ describe("validation action lifecycle", () => {
     const current = { ...page, run: { ...run, id: "committed-run" } };
     vi.mocked(api.findingsPage).mockResolvedValue(current);
     await show(); await act(async () => button(dictionaries.ru.validation.start).click()); await flush();
-    expect(api.findingsPage).toHaveBeenCalledExactlyOnceWith("p");
+    expect(api.findingsPage).toHaveBeenCalledExactlyOnceWith("p", {}, expect.any(AbortSignal));
     expect(host.textContent).toContain("committed-run");
     expect(host.textContent).toContain(apiErrorCopy(undefined, "ru"));
     expect(api.validate).toHaveBeenCalledTimes(1);

@@ -183,3 +183,113 @@ Presence and spot-check precision are NOT accuracy: no independent gold labels e
 Remaining known gaps: 77 line totals printed in thousands without header evidence (still errors), borderless
 column-boundary overflow into the unit cell (~1100 rows), signature-block rows captured as items (~32), scanned table
 pages (OCR geometry unsupported), 200-page table cap.
+
+
+## UI follow-up — 2026-11-06T20:20:36Z
+
+A GET-only UI integration check used the current project snapshot: 6123 findings and
+784 rows for document Reba2ef9e86a3fbc3. Four RU/KK source-component/jsdom checks passed:
+bounded BoQ rendering, grouped page/schema metadata, summary-row presentation, finding
+pagination and direct finding resolution. This does not rerun or replace the extraction
+comparison above. Numeric counter presentation now uses NBSP grouping in both languages;
+BoQ cost units and parser flags and precision-aware finding details are localized without
+rescaling source values. Synthetic tests cover exact large decimal strings and unit labels.
+
+Remaining UI gap: category/severity/status filtering is absent from the validation UI/client.
+A complete filtered snapshot contract is needed; filtering just the loaded page would hide
+matching findings. Native browser layout and PDF-pixel acceptance remain unverified because
+of the existing sandbox browser denial. See `.orchestrator/codex_reports/20261106T202036Z.md`.
+
+
+### UI follow-up — 2026-11-06T20:28:01Z
+
+Validation category/severity/status filters now query the whole pinned run through the existing
+server filters, with50cards per page and separate global counts. Filter combinations do not
+show an invented total: the API returns full-run counts, not intersection counts. GET-only RU/KK
+DOM tests passed against the6123-finding snapshot, including filtered cursor navigation/reset.
+No new extraction, validation run, accuracy measurement or source-data change occurred.
+
+Current DTO gap verified on contract R0001:7fields,1missing, no reason property;4successful
+stages carry no public note. Expose allowlisted persisted not_found_reason and stage note_code
+for boq_lines_skipped_for_doc_type before the requested explanations can be rendered truthfully.
+Details and verification: `.orchestrator/codex_reports/20261106T202801Z.md`.
+
+### UI navigation follow-up — 2026-11-06T20:31:26Z
+
+A validation deep-link navigation defect kept obsolete reads alive after the view changed,
+including an unnecessary subsequent detail request. Cancellation now reaches both requests;
+two synthetic lifecycle counterexamples failed before the fix. Six read-only RU/KK DOM checks
+against the existing 6123-finding run and 784-row estimate snapshot passed on the isolated new
+build. No corpus reprocessing or validation was run. This is UI/runtime evidence, not extraction
+accuracy or browser pixel/layout acceptance. See the corresponding Codex iteration report.
+
+
+### UI follow-up — 2026-11-06T20:35:20Z
+
+The real-project finding review dialog still contained two controls without an id or name
+(F-20). Both now have stable names and retain localized associated labels. GET-only checks
+opened an actual finding in RU/KK and verified the controls (2 passed); existing decision
+lifecycle tests passed (23). This is component/transport evidence, not a new extraction,
+validation or accuracy measurement; native browser acceptance remains unverified.
+
+
+### UI follow-up: stale source links (2026-11-06T20:39:11Z)
+
+Current-extraction source links that reference an absent field or BoQ row now show an explicit
+RU/KK notice instead of silently displaying the current list without explaining the missing
+selection. Only successful current reads establish absence; loading/network errors retain
+retry semantics. GET-only local checks use the current Reba2ef9e86a3fbc3 snapshot with synthetic
+absent IDs and a valid final-row ID (2 locales), without reprocessing or changing corpus data.
+This is navigation behavior evidence, not field accuracy or historical-result reconstruction.
+
+
+### UI follow-up: PDF focus (2026-11-06T20:44:08Z)
+
+PDF repainting for zoom, viewport resize or manual return to an evidence page previously
+repeated the highlight's focus/scroll action. It now transfers focus once per deliberate
+source selection, retaining keyboard-control focus during ordinary navigation. Eight new
+synthetic regressions cover these transitions, delayed paint and repeated selection.
+Two GET-only RU/KK checks mount the analyzer with current Reba2ef9e86a3fbc3 data and simulated
+PDF.js paint to verify source wiring and scaled-overlay focus behavior. No corpus data was
+changed. This is component integration evidence, not native browser/pixel or accuracy evidence.
+
+### UI follow-up — 2026-11-06T20:52:15Z
+
+PDF source links outside the loaded original's page bounds now show a localized RU/KK
+warning while allowing manual navigation and recovery to valid evidence. This was a
+synthetic invalid-link counterexample; no bad citation or extraction-accuracy rate is
+claimed for the corpus. GET-only actual DTO checks passed in both locales with simulated
+PDF bounds/paint; native browser rendering remains unverified. Evidence:
+`.orchestrator/codex_reports/20261106T205215Z.md`. No reprocessing or validation was run.
+
+
+### UI follow-up: uncertain review responses (2026-11-06T20:56:21Z)
+
+An injected lost-response diagnostic using document R0001's actual field DTO confirmed
+that the UI now rereads fields after an uncertain decision outcome. RU/KK component
+checks use GET only against the real API; the decision response is simulated and no
+review is written. Correction unit cases separately verify findings-cache refresh,
+draft retention and sequence protection. This is a system resilience check, not an
+observed corpus extraction failure or an accuracy measurement. Evidence:
+`.orchestrator/codex_reports/20261106T205621Z.md`.
+
+### UI follow-up: known review history (2026-11-06T21:01:58Z)
+
+Field-review history now retains embedded snapshot decisions while paginated reads
+return concurrently appended newer decisions. Two synthetic RU/KK counterexamples
+failed before the fix and pass after it; existing GET-only public-corpus UI checks
+also pass. This is a synthetic resilience diagnostic, not an observed corpus failure
+or accuracy result. No review or other corpus data was written. Native browser
+acceptance remains unverified. Evidence: `.orchestrator/codex_reports/20261106T210158Z.md`.
+
+
+### UI follow-up: package review drafts (2026-11-06T21:08:40Z)
+
+Synthetic concurrency tests found package drafts were discarded when a row decision
+sequence changed. Drafts now persist and stale displayed context blocks submission,
+including requirement counts changed through document reclassification. Refusals retain
+drafts; successful receipts clear only the saved row. This was not a public-corpus
+failure or extraction measurement. Existing GET-only corpus UI regressions pass; no
+package/corpus writes were made. A server dependency-revision fence remains proposed
+because target-row sequences alone do not version recomputed requirement facts.
+Evidence: `.orchestrator/codex_reports/20261106T210840Z.md`.

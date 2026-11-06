@@ -1,4 +1,5 @@
 "use client";
+import { formatNumber } from "@/lib/number-format";
 import { useI18n } from "./i18n-provider";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -37,7 +38,7 @@ export function AnalyzerDocument({
   lineId?: string | null;
   source: CitationLocation;
 }) {
-  const { t, formatLocale, locale } = useI18n();
+  const { t, locale } = useI18n();
   const client = useQueryClient();
   const reprocess = useMutation({
     mutationFn: (withLlm: boolean) => api.reprocess(id, withLlm ? ["rule", "llm"] : ["rule"]),
@@ -136,6 +137,8 @@ export function AnalyzerDocument({
         job.isError ? <ErrorState retry={job.refetch} error={job.error} /> :
         !!jobs.data?.length && <Loading />}
       <ApiProblem error={reprocess.error} />
+      {lineId && boq.isSuccess && !linkedLine && <p className="notice" role="status">{t.analyzer.linkedLineMissing}</p>}
+      {fieldId && fields.isSuccess && !initial && <p className="notice" role="status">{t.analyzer.linkedFieldMissing}</p>}
       {job.data?.status === "CANCELLED" && (!!fields.data?.length || !!boq.data?.lines.length) && <p className="notice" role="status">
         {locale === "kk" ? "Қайта өңдеу тоқтатылды. Төменде алдыңғы өңдеудің сақталған нәтижелері көрсетілген." : "Повторная обработка отменена. Ниже показаны сохранённые результаты предыдущей обработки."}
       </p>}
@@ -157,7 +160,7 @@ export function AnalyzerDocument({
         ) : <Loading />}
         <section className="fields-panel" aria-label={showBoq ? t.boq.title : t.analyzer.fields}>
           {showBoq && <>
-            <div className="fields-title"><h2>{t.boq.title}</h2><span className="count">{boq.data?.lines.length.toLocaleString(formatLocale) ?? "—"}</span></div>
+            <div className="fields-title"><h2>{t.boq.title}</h2><span className="count">{formatNumber(boq.data?.lines.length)}</span></div>
             {boq.isPending ? <Loading /> : boq.isError ? <ErrorState retry={boq.refetch} error={boq.error} /> :
               <BoqLines data={boq.data} pages={pages.data} activeId={currentSelection?.id ?? linkedLine?.id} onSource={(lineId, location) => setSelected((previous) => ({ id: lineId, evidence: location.evidence, page: location.page, snapshot, revision: (previous?.revision ?? 0) + 1 }))} />}
           </>}
@@ -166,7 +169,7 @@ export function AnalyzerDocument({
           <div className="fields-title">
             <h2>{t.analyzer.fields}</h2>
             <span className="count">
-              {fields.data?.length.toLocaleString(formatLocale) ?? "—"}
+              {formatNumber(fields.data?.length)}
             </span>
           </div>
           {fields.isPending ? (
