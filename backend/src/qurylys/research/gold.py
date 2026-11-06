@@ -226,6 +226,53 @@ def invariant_issues(sample_gold: "SampleGold", variants: Sequence[SampleVariant
     return out
 
 
+def span_issues(
+    labels: Sequence[GoldLabel],
+    variant_texts: Mapping[Any, str],
+    base_text: str | None,
+) -> list[tuple[str, str]]:
+    """RD 7 supporting-span rule for the live (non-superseded) labels of one excerpt.
+
+    Every label that carries a value (not NOT_PRESENT, not ambiguous) needs ``supporting_span``,
+    and that span must occur in the verified text it refers to: the label's own condition text
+    for condition-specific labels (BoQ description), otherwise the base excerpt text (RU_STANDARD,
+    the original). With ``span_char_start``/``span_char_end`` the text slice at exactly those
+    offsets must equal the span; without offsets the span must occur anywhere in the text.
+    ``variant_texts`` is {sample_variant_id: text}; ``base_text`` is None if the base text is
+    absent (reported elsewhere as missing_condition)."""
+    out: list[tuple[str, str]] = []
+    for (role, (vid, fname, lkey)), lab in sorted(
+        _heads(labels).items(), key=lambda kv: str(kv[0])
+    ):
+        if lab.flag != "value":
+            continue
+        where = f"{fname}{'/' + lkey if lkey else ''} (annotator {role})"
+        span = lab.supporting_span
+        if span is None or not span.strip():
+            out.append(("missing_span", f"{where}: supporting_span is required"))
+            continue
+        text = variant_texts.get(vid) if vid is not None else base_text
+        if text is None:
+            continue
+        start, end = lab.span_char_start, lab.span_char_end
+        if (start is None) != (end is None):
+            out.append(
+                ("span_offset_mismatch", f"{where}: span_char_start/end must come as a pair")
+            )
+        elif start is not None and end is not None:
+            if not 0 <= start < end <= len(text) or text[start:end] != span:
+                got = text[start:end] if 0 <= start < end <= len(text) else "<out of range>"
+                out.append(
+                    (
+                        "span_offset_mismatch",
+                        f"{where}: text[{start}:{end}]={got!r} differs from span {span!r}",
+                    )
+                )
+        elif span not in text:
+            out.append(("span_not_in_text", f"{where}: span {span!r} does not occur in the text"))
+    return sorted(set(out))
+
+
 def gold_set_sha256(session: Session, dataset_id: Any) -> str:
     """Hash of everything scoring depends on (RD 15.2 "gold set hash"): the resolved units
     (canonical value, accepted forms, NOT_PRESENT, exclusion, status), the ordered gold-line
@@ -278,6 +325,13 @@ def gold_set_sha256(session: Session, dataset_id: Any) -> str:
                 lab.canonical_value,
                 list(lab.accepted_forms or []),
                 pos.get(lab.supersedes_id) if lab.supersedes_id else None,
+                # supporting evidence is part of the gold (RD 7); appended only when present so
+                # hashes of span-less (pre-0015) datasets are unchanged
+                *(
+                    [lab.supporting_span, lab.span_char_start, lab.span_char_end]
+                    if lab.supporting_span is not None
+                    else []
+                ),
             ]
             for lab in ordered
         ]

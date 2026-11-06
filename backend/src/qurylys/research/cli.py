@@ -30,7 +30,10 @@ from qurylys.evaluation.scoring import SCORING_VERSION
 from qurylys.inference.base import ModelConfig
 from qurylys.research import experiments as svc
 from qurylys.research.analysis import run_analysis
+from qurylys.research.coverage import format_coverage_table
 from qurylys.research.dataset import (
+    FieldAgreement,
+    dataset_coverage,
     freeze_dataset,
     import_dataset,
     load_variant_refs,
@@ -111,10 +114,23 @@ def cmd_import(sf: sessionmaker[Session], a: argparse.Namespace) -> int:
     return 0
 
 
+def _agreement_table(agreement: dict[str, FieldAgreement]) -> str:
+    """Plain-text annotator A-vs-B agreement report (RD 7), one row per field."""
+    lines = [
+        "agreement (A vs B)",
+        f"{'field':<22} {'n':>4} {'agreed':>6} {'percent':>8} {'kappa':>7}",
+    ]
+    for name, st in sorted(agreement.items()):
+        kappa = "-" if st.kappa is None else f"{st.kappa:.3f}"
+        lines.append(f"{name:<22} {st.n:>4} {st.agreed:>6} {st.percent:>8.3f} {kappa:>7}")
+    return "\n".join(lines) + "\n"
+
+
 def cmd_validate(sf: sessionmaker[Session], a: argparse.Namespace) -> int:
     with sf.begin() as s:
         ds = resolve_dataset(s, a.dataset)
         report = validate_dataset(s, ds.id)
+        coverage = dataset_coverage(s, ds.id)
         _emit(
             {
                 "dataset_id": str(ds.id),
@@ -124,12 +140,15 @@ def cmd_validate(sf: sessionmaker[Session], a: argparse.Namespace) -> int:
                     {"code": i.code, "message": i.message, "sample": i.sample_ref}
                     for i in report.issues
                 ],
+                "coverage": coverage,
                 "agreement": {
                     k: {"n": v.n, "agreed": v.agreed, "percent": v.percent, "kappa": v.kappa}
                     for k, v in sorted(report.agreement.items())
                 },
             }
         )
+        print(format_coverage_table(coverage), file=sys.stderr)
+        print(_agreement_table(report.agreement), file=sys.stderr)
         if report.ok and a.freeze:
             freeze_dataset(s, ds.id)
             print(f"dataset {ds.id} frozen", file=sys.stderr)

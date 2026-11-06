@@ -18,7 +18,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError, field_validator, model_validator
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, aliased
 
@@ -32,6 +32,12 @@ from qurylys.db.research_models import (
     ResearchSample,
     SampleVariant,
 )
+from qurylys.research.coverage import (
+    CoverageRules,
+    SampleCoverage,
+    coverage_issues,
+    coverage_rows,
+)
 from qurylys.research.errors import DatasetImportError, DatasetValidationError, NotFoundError
 from qurylys.research.gold import (
     CATEGORICAL_FIELDS,
@@ -43,6 +49,7 @@ from qurylys.research.gold import (
     gold_unit_issues,
     invariant_issues,
     resolve_labels,
+    span_issues,
 )
 from qurylys.research.hashing import sha256_json, sha256_text
 from qurylys.research.plan import VariantRef
@@ -103,11 +110,33 @@ class GoldLabelSpec(_Strict):
     rationale: str | None = None
     guideline_version: str | None = None
     normalization_sha256: str | None = None
+    supporting_span: str | None = None
+    span_char_start: int | None = None
+    span_char_end: int | None = None
+
+    @field_validator("supporting_span")
+    @classmethod
+    def _span_nfc(cls, v: str | None) -> str | None:
+        return None if v is None else _nfc(v)
+
+    @model_validator(mode="after")
+    def _offsets_pair(self) -> "GoldLabelSpec":
+        start, end = self.span_char_start, self.span_char_end
+        if (start is None) != (end is None):
+            raise ValueError("span_char_start and span_char_end must be given together")
+        if start is not None and end is not None:
+            if self.supporting_span is None:
+                raise ValueError("span offsets require supporting_span")
+            if start < 0 or end <= start:
+                raise ValueError("span offsets must satisfy 0 <= start < end")
+        return self
 
 
 class SampleSpec(_Strict):
     source_doc_ref: str
     source_doc_group: str
+    source_project: str | None = None
+    template_id: str | None = None
     doc_type: Literal["contract", "boq"]
     origin: Literal["public", "permission_granted", "synthetic"]
     license_note: str
@@ -149,6 +178,7 @@ class DatasetManifest(_Strict):
     version: int
     kind: Literal["pilot", "final", "synthetic"]
     hosted_use_permitted: bool = False
+    coverage_rules: CoverageRules | None = None
     glossary: GlossarySpec | None = None
     samples: list[SampleSpec]
 
@@ -204,6 +234,7 @@ def import_dataset(session: Session, directory: Path) -> ResearchDataset:
         version=manifest.version,
         kind=manifest.kind,
         hosted_use_permitted=manifest.hosted_use_permitted,
+        coverage_rules=(manifest.coverage_rules.model_dump() if manifest.coverage_rules else None),
         glossary_id=glossary_id,
     )
     session.add(dataset)
@@ -495,6 +526,11 @@ def validate_dataset(
                     s.doc_type, s_labels, line_keys, {v.id: v.condition for v in variants}
                 )
             )
+            base_text = next((v.text for v in variants if v.condition == "RU_STANDARD"), None)
+            report.issues.extend(
+                Issue(code, msg, ref)
+                for code, msg in span_issues(s_labels, {v.id: v.text for v in variants}, base_text)
+            )
             units, _ = resolve_labels(s_labels)
             sg = SampleGold(s.id, ref, s.doc_type, units, [(lk, "") for lk in line_keys])
             report.issues.extend(
@@ -541,8 +577,30 @@ def validate_dataset(
                         f"{fname}: Cohen's kappa {st.kappa:.3f} < {MIN_KAPPA}",
                     )
                 )
+    if dataset.kind in THRESHOLD_KINDS:
+        rules = CoverageRules.model_validate(dataset.coverage_rules or {})
+        report.issues.extend(
+            Issue(code, msg, ref) for code, msg, ref in coverage_issues(_coverage(samples), rules)
+        )
     report.issues.extend(_overlap_issues(session, dataset))
     return report
+
+
+def _coverage(samples: Sequence[ResearchSample]) -> list[SampleCoverage]:
+    return [
+        SampleCoverage(s.source_doc_ref, s.doc_type, s.source_project, s.template_id)
+        for s in samples
+    ]
+
+
+def dataset_coverage(session: Session, dataset_id: Any) -> list[dict[str, Any]]:
+    """Excerpt counts per (doc_type, source_project, template_id) for the CLI report."""
+    samples = session.scalars(
+        select(ResearchSample)
+        .where(ResearchSample.dataset_id == dataset_id)
+        .order_by(ResearchSample.source_doc_ref)
+    )
+    return coverage_rows(_coverage(list(samples)))
 
 
 def load_variant_refs(session: Session, dataset_id: Any) -> list[VariantRef]:
@@ -569,19 +627,24 @@ def dataset_content_hash(session: Session, dataset_id: Any) -> str:
         .where(ResearchSample.dataset_id == dataset_id)
         .order_by(ResearchSample.source_doc_ref)
     ).all()
-    out = []
+    out: list[Any] = []
     for s in samples:
         vs = session.scalars(select(SampleVariant).where(SampleVariant.sample_id == s.id)).all()
-        out.append(
-            [
-                s.source_doc_ref,
-                s.doc_type,
-                s.source_doc_group,
-                # text hash recomputed from the stored text, never the stored digest
-                sorted([v.condition, sha256_text(v.text), v.construction_method] for v in vs),
-            ]
-        )
-    return sha256_json(out)
+        entry: list[Any] = [
+            s.source_doc_ref,
+            s.doc_type,
+            s.source_doc_group,
+            # text hash recomputed from the stored text, never the stored digest
+            sorted([v.condition, sha256_text(v.text), v.construction_method] for v in vs),
+        ]
+        if s.source_project is not None or s.template_id is not None:
+            # coverage identity joins the hash only when present (pre-0015 hashes unchanged)
+            entry.append([s.source_project, s.template_id])
+        out.append(entry)
+    rules = session.scalar(
+        select(ResearchDataset.coverage_rules).where(ResearchDataset.id == dataset_id)
+    )
+    return sha256_json(out if rules is None else {"samples": out, "coverage_rules": rules})
 
 
 def freeze_dataset(

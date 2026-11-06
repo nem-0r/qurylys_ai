@@ -130,6 +130,7 @@ class ResearchDataset(Base):
         Boolean, default=False, server_default=text("false")
     )
     glossary_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("glossary.id"))
+    coverage_rules: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     frozen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     content_hash: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = _ts()
@@ -172,6 +173,8 @@ class ResearchSample(Base):
     origin: Mapped[str] = mapped_column(Text)
     source_doc_ref: Mapped[str] = mapped_column(Text)
     source_doc_group: Mapped[str] = mapped_column(Text)
+    source_project: Mapped[str | None] = mapped_column(Text)
+    template_id: Mapped[str | None] = mapped_column(Text)
     provenance_url: Mapped[str | None] = mapped_column(Text)
     source_file_sha256: Mapped[str | None] = mapped_column(String(64))
     obtained_at: Mapped[date | None] = mapped_column(Date)
@@ -251,6 +254,13 @@ class GoldLabel(Base):
         CheckConstraint(
             "role <> 'adjudicator' OR rationale IS NOT NULL", name="adjudicator_rationale"
         ),
+        CheckConstraint(
+            "(span_char_start IS NULL AND span_char_end IS NULL)"
+            " OR (supporting_span IS NOT NULL AND span_char_start IS NOT NULL"
+            " AND span_char_end IS NOT NULL AND span_char_start >= 0"
+            " AND span_char_end > span_char_start)",
+            name="span_offsets",
+        ),
         Index("ix_gold_label_sample_id", "sample_id"),
     )
 
@@ -269,6 +279,10 @@ class GoldLabel(Base):
     rationale: Mapped[str | None] = mapped_column(Text)
     guideline_version: Mapped[str | None] = mapped_column(Text)
     normalization_sha256: Mapped[str | None] = mapped_column(String(64))
+    # RD 7: verbatim evidence for every non-NOT_PRESENT value, located in the condition text
+    supporting_span: Mapped[str | None] = mapped_column(Text)
+    span_char_start: Mapped[int | None] = mapped_column(Integer)
+    span_char_end: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.clock_timestamp()
     )
