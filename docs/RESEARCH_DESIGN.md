@@ -1,7 +1,7 @@
 # Research Design — Terminology Variation and LLM Field Extraction (Path A)
 
 Status: Draft v2 for supervisor review (2026-11-06; v1 2026-11-03). v2 aligns hypotheses, primary contrasts, BoQ fields and model roles with the owner's approved methodology document A6 (D32); the plan was not frozen at that time. Remaining differences from A6 are listed in [RESEARCH_DEVIATIONS_FROM_A6.md](RESEARCH_DEVIATIONS_FROM_A6.md). Becomes binding at **freeze** (section 15); after freeze only the deviations log (section 15.3) may change.
-Companion spec: [ANALYSIS_PLAN.md](ANALYSIS_PLAN.md) (formulas, bootstrap, exports). Storage: [DATA_MODEL.md](DATA_MODEL.md) research section. Decisions: [DECISIONS.md](DECISIONS.md) D11–D32.
+Companion spec: [ANALYSIS_PLAN.md](ANALYSIS_PLAN.md) (formulas, bootstrap, exports). Storage: [DATA_MODEL.md](DATA_MODEL.md) research section. Decisions: [DECISIONS.md](DECISIONS.md) D11–D33. The A6 gaps listed as open in the deviations log (reviewers, selection coverage, supporting spans, ethics, output mode) are closed in this version (D33; sections 4.1, 4.2, 7, 12, 15.1, 17).
 
 ## 1. Research question
 
@@ -49,15 +49,17 @@ BoQ (per line, 6 fields): `item_code`, `description`, `unit`, `quantity`, `unit_
 ## 4. Dataset and excerpt selection
 
 ### 4.1 Sources and selection rule
-- Source: public procurement documents (goszakup.gov.kz) for construction works, plus any permission-granted documents; reuse terms recorded per item (D6). Synthetic texts are used only for software tests, never in the final set.
+- Source: publicly accessible public procurement documents (goszakup.gov.kz) for construction works, plus permission-granted documents. Only documents whose access and reuse terms permit research use are candidates. For each source document the following is recorded: source URL, date obtained, reuse terms (D6). Synthetic texts are used only for software tests, never in the final set.
+- **Final set composition (A6):** 30 excerpts = 15 contracts + 15 BoQ, covering **at least three distinct projects** (`source_project`) and **multiple templates** (at least two distinct `template_id` values per doc type). Every excerpt has a `source_doc_group`, a `source_project` and a `template_id` in the manifest.
 - Selection is **rule-based and fixed before any model call on the candidate**: iterate candidates in a stated deterministic order (e.g. ascending procurement id within a stated date window) and take the first that meet all eligibility criteria. No selection by perceived difficulty and no replacement after seeing model output.
+- **Coverage rule (applied in the same fixed order):** a candidate is skipped only for coverage, never for its content or any model output, if accepting it would exceed a cap per doc type: at most 5 excerpts from one `source_project` (15 excerpts then span at least 3 projects) and at most 10 from one `template_id` (at least 2 templates). *Cap values are proposed here and must be confirmed by the owner before the first candidate is inspected; they are part of the frozen selection rule.* If the candidates in the window cannot satisfy the rule, selection stops and the owner decides; the decision is recorded in the deviations log.
 - Eligibility (contract): digital text layer verified by a human; contains all 7 fields or explicitly lacks one (annotated `NOT_PRESENT`); a KZ version exists (preferred) or can be produced per 5.2; at least 3 glossary concepts occur (5.3).
 - Eligibility (BoQ): 5–10 contiguous work lines with printed position numbers (`item_code`), unit, quantity, unit price and line total per line; at least 3 glossary concepts occur.
 - Excerpt cut: contract = preamble (number, date, parties) + price clause + deadline clause, joined by a fixed marker `[...]`; BoQ = table header + 5–10 contiguous lines (+ total row if printed). Length cap: ≤ 1,500 tokens in RU under the E1 tokenizer (measured in pilot; cap value frozen).
-- Pilot: **5 separate excerpts (2 contracts + 3 BoQ) from source documents disjoint from the final 30** (different procurement, different file hash). Enforced by `source_doc_group` and hash check at freeze (DATA_MODEL `research_sample`).
+- Pilot: **5 separate excerpts (2 contracts + 3 BoQ), each from a different source document, from source documents disjoint from the final 30** (different procurement, different file hash). Enforced by `source_doc_group` and hash check at freeze (DATA_MODEL `research_sample`).
 
 ### 4.2 Anonymisation
-Person names, IIN, phone numbers, e-mail, bank details (IBAN, BIK) are replaced with format-valid synthetic placeholders, consistently across all 6 conditions. Company names and BINs are replaced with synthetic but realistic values (also reduces training-data memorisation, section 16). Values that are field targets (numbers, dates, amounts) are **not** altered after gold labelling begins.
+Person names, IIN, phone numbers, e-mail, bank details (IBAN, BIK) are replaced with format-valid synthetic placeholders, consistently across all 6 conditions. Company names and BINs are replaced with synthetic but realistic values (also reduces training-data memorisation, section 16). Values that are field targets (numbers, dates, amounts) are **not** altered after gold labelling begins. Signatures, contact details and confidential commercial information are removed before any API submission (section 17.2). Because target values cannot be altered, a document whose target values are confidential under its terms is excluded rather than anonymised.
 
 ## 5. Construction of the six conditions
 
@@ -99,10 +101,11 @@ Alternative considered: "KZ matrix with Russian terms" (KZ text where glossary c
 
 ## 7. Gold annotation protocol
 
-- **Annotators**: two bilingual (RU/KZ) annotators A and B, blind to each other and to all model outputs (D6, D17). If the author must be one annotator, this is disclosed. **Adjudicator: a third person (supervisor or third bilingual expert)**; the author never adjudicates alone.
+- **Annotators**: two bilingual (RU/KZ) annotators A and B, blind to each other and to all model outputs (D6, D17). **At least one of A and B has construction-document experience**, recorded in the reviewer record before labelling starts. Annotation is independent (no shared labels before both exist). If the author must be one annotator, this is disclosed. **Adjudicator: a third person (supervisor or third bilingual expert), never the author alone**; the author is never the adjudicator of units they labelled.
+- **Supporting spans**: for every gold value the annotator also records the **supporting span**, i.e. the exact text span in the source text (RU_STANDARD or KZ_STANDARD for language-invariant fields; the condition text for condition-specific `description`) from which the value was taken, with character offsets. Spans are stored with the `gold_label` row (a `supporting_span` field to be added to DATA_MODEL before labelling). This is **in addition to** the automatic value-occurrence check (5.1 invariant 1), which only tests that the value occurs in each condition text; the span shows that the labelled value comes from the intended occurrence (e.g. not a second date). Span and value disagreements are both resolved by adjudication. `NOT_PRESENT` labels have no value span.
 - **What is labelled**: canonical values per base excerpt (language-invariant fields, labelled once per excerpt with reference to RU_STANDARD and KZ_STANDARD), BoQ gold lines (`line_key`, row order, `item_code`), accepted party-name forms (8.3), and condition-specific `description` per condition text. A field may be labelled `NOT_PRESENT`; `AMBIGUOUS` leads to exclusion of that gold unit for all conditions, decided and recorded **before freeze**.
 - **Storage**: every label is an append-only `gold_label` row (annotator, role, raw and canonical value, guideline version, timestamp). Corrections add rows; nothing is updated. The resolved `gold_annotation` references the labels it was derived from.
-- **Agreement**: computed on canonical values after the frozen normalisation (section 8), per field: percent agreement (primary, appropriate for open-valued fields where chance agreement ≈ 0) and Cohen's κ for categorical fields (`currency`, `unit`, NOT_PRESENT flag).
+- **Agreement**: computed on canonical values after the frozen normalisation (section 8), per field: percent agreement (primary, appropriate for open-valued fields where chance agreement ≈ 0) and Cohen's κ for categorical fields (`currency`, `unit`, NOT_PRESENT flag). The agreement report is generated **before any adjudication starts**; adjudication does not change or overwrite it.
 - **Thresholds** (fixed before labelling): per field percent agreement ≥ 0.90 and κ ≥ 0.80 where applicable. Below threshold → guideline revision and blind re-labelling of that field for all items. Observed numbers are reported, whatever they are.
 - **Resolution**: agree → `agreed`; disagree → adjudicator decides with written rationale (`adjudicated`); original labels kept. Gold is locked before freeze.
 
@@ -176,9 +179,11 @@ Formulas are in ANALYSIS_PLAN §3. In words: unit scores → per-call field scor
 | Temperature | **0** (D11) | **0**, Qwen3 thinking disabled (`reasoning_effort: "none" (OpenAI-compatible route; native /api/chat uses think: false)`) |
 | top_p | 1 | 1 |
 | max output tokens | 2,048 (frozen); `finish_reason = length` with unparseable JSON → `invalid_json` | same; `num_ctx` set explicitly ≥ prompt + 2,048 and checked against `prompt_eval_count` (Ollama truncates silently otherwise) |
-| Output mode | provider JSON mode on; strict schema-constrained decoding **off** (keeps `invalid_json` measurable and comparable) | `format: "json"` |
+| Output mode | **One policy per experiment (D29, D33):** strict `json_schema` decoding where the provider supports it; otherwise `json_object` with the JSON schema stated in the system prompt. The mode is chosen before freeze and frozen in the config (`params.output_mode`). The mode actually used is recorded per call and must be identical for all calls of the experiment; it is never switched per call or after outputs are seen. | `json_schema` via Ollama `format` (verified on the pinned instruct variant, D31); same recording and freeze rules |
 | Prompt | one zero-shot template per doc type, **English instructions identical across all 6 conditions**, JSON schema inline, output formats stated (ISO date, plain decimal, ISO currency, unit as written, party with legal form); no glossary hints, no examples from the dataset | same template text |
 | Seed | provider seed if supported (`model_seed + r`), recorded | `model_seed + r` |
+
+**Output-mode consequence (D29, D33).** Under strict `json_schema` decoding the decoder prevents many schema violations, so `invalid_json` (section 10) then mainly captures truncation at `max_tokens` and any output that fails validation; under `json_object` it also captures schema violations. `invalid_json` remains a counted failure in both modes. Invalid-output rates are compared only between calls with the same mode. If the E1 provider does not support `json_schema`, all E1 calls use `json_object`, fixed before freeze.
 
 **Temperature decision (D11, NEEDS OWNER; recommended T = 0).** Extraction systems are run with deterministic decoding, and the RQ asks about the accuracy of such a system, not about a sampling distribution. Consequence, stated explicitly: with T = 0, the 3 repetitions measure **run-to-run non-determinism of the serving stack** (hosted batching/floating-point effects; locally they are expected to be identical, which is itself a verification check). The per-excerpt mean over repetitions makes this harmless to inference. If the selected hosted model does not accept T = 0, the provider-enforced value is recorded before freeze and repetitions then measure sampling stochasticity; this is declared, not changed later.
 Alternative: T = 0.7 for both. Repetitions would become informative about stochasticity, but accuracy would no longer represent a deployable configuration. Not recommended.
@@ -203,11 +208,12 @@ Three independent seeds per config, derived before freeze from pre-registered st
 ## 15. Freeze
 
 ### 15.1 Checklist (all must hold; the system refuses the final run otherwise)
-1. Final dataset: 15 contracts + 15 BoQ, each with 6 verified condition texts and passing invariants; zero source overlap with pilot.
-2. Gold locked: every gold unit `agreed` / `adjudicated` / `excluded` (with reason); agreement report generated.
+1. Final dataset: 15 contracts + 15 BoQ, covering at least 3 projects and at least 2 templates, each with 6 verified condition texts and passing invariants; provenance fields complete (URL, date obtained, reuse terms); zero source overlap with pilot.
+2. Gold locked: every gold unit `agreed` / `adjudicated` / `excluded` (with reason); a supporting span recorded for every gold value; reviewer construction-experience criterion met (section 7); agreement report generated before adjudication.
 3. Pilot run `completed` on a config in the derivation chain; deviations log updated.
 4. Hosted: `dataset.hosted_use_permitted` and `config.hosted_opt_in` true; owner approval if projected spend crosses the $3 gate.
-5. Model availability confirmed; Ollama digest recorded.
+5. Model availability confirmed; Ollama digest recorded; output mode frozen in the config (section 12).
+6. Ethics checklist (section 17) complete before any real document is sent anywhere: consent recorded for each reviewer, provider retention and training settings verified and recorded, sanitisation done. Checked by a human (not enforced by the system).
 
 ### 15.2 Hash inputs (SHA-256 over a canonical JSON manifest)
 Output JSON schema; glossary (all entries); normaliser code + unit/legal-form lexicons; scoring code (file hashes + git commit); prompt template text (exact bytes) per doc type; ANALYSIS_PLAN.md (file hash); model provider, id, snapshot/digest, quantisation; all parameters (temperature, top_p, max_tokens, num_ctx, output mode, thinking flag, retry policy); the three seeds; dataset manifest (sample ids, condition text hashes, construction methods); gold set hash (resolved canonical values + exclusions); call plan hash (ordered list of call keys); software versions (Python, library versions, Ollama version). The manifest (hashes only, no document text) is committed to git and e-mailed to the supervisor before the final run as a timestamped pre-registration (D26).
@@ -235,10 +241,26 @@ No edits; any change requires a new derived config and a new run, and both are r
 
 ## 17. Ethics, provenance, licensing
 
-- Each item records origin (public / permission-granted / synthetic), source URL or reference, acquisition date, licence/reuse note, file SHA-256, who anonymised, who verified the text and when. Items without a recorded basis are excluded (BP-10 F1).
+### 17.1 Provenance and permission
+- Only documents whose access and reuse terms permit research use enter the dataset. Documents with unclear or prohibiting terms are excluded.
+- Each item records origin (public / permission-granted / synthetic), source URL or reference, date obtained, reuse terms (licence/reuse note), file SHA-256, who anonymised, who verified the text and when. Items without a recorded basis are excluded (BP-10 F1).
 - No non-synthetic document text in git; only manifests and hashes. The published dataset (if any) contains only items whose terms allow redistribution; otherwise only hashes and procedures.
-- Hosted calls send anonymised public texts only, after owner approval; provider data-retention/training terms recorded in the config.
+
+### 17.2 Sanitisation and hosted providers
+- **Before any API submission**, personal identifiers (person names, IIN, phone numbers, e-mail, bank details), signatures, contact details and confidential commercial information are removed or replaced with placeholders as in section 4.2. Target values are not removed (section 4.2); a document whose target values are confidential under its terms is excluded.
+- Only sanitised text is sent to a hosted provider. Before the first hosted call the provider's data-retention and model-training settings are verified and recorded in the config. Hosted calls also require owner approval (human gate).
+
+### 17.3 Reviewers
+- Reviewers give **informed consent** before participating. The consent states the purpose, what annotation involves, that annotators see no personal data, and their right to withdraw.
+- **Withdrawal** is possible at any time before the reviewer's labels are anonymised; withdrawn labels are removed from the working data.
+- Only the personal details needed for the study are collected (for example, language and construction-document experience as needed to check section 7, and a name for credit only if the reviewer agrees).
 - Annotators participate voluntarily, are credited if they agree, and see no personal data.
+
+### 17.4 Storage and retention
+- Identifiable working data is kept in **encrypted, access-controlled storage**.
+- The **re-identification key** (linking anonymised identifiers to source persons or documents) is stored **separately** from the data, under its own access control.
+- Identifiable working data and the re-identification key are **deleted within six months of assessment**.
+- After that only anonymised data, code and aggregate results are retained.
 
 ## 18. Budget estimate
 
