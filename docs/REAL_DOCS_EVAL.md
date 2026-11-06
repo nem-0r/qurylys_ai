@@ -158,3 +158,28 @@ The largest persisted BoQ snapshot has2490rows (Reba2ef9e86a3fbc3). Analyzer pre
 ## Validation UI follow-up — 2026-11-06
 
 The16865-finding snapshot exposed a second UI cost: validation previously loaded338APIpages before mounting allcards. The frontend now requests50findings initially and follows run-pinned cursors only on explicit navigation, rendering one page at a time. Global counters remain global; category counters are explicitly page-local. Deep links use direct finding lookup with project/latest-run checks. Two GET-only RU/KK mounted-DOM tests against the realBFF verified the first50, next50distinctids, cached return and focus; these are not browser pixel/keyboard proofs. Fullfrontend930passed/2skipped, lint/types/isolatedbuild passed;14HTTPchecks each on newpreview and ordinary3100. Ownedpreview stopped. NativeChrome access was denied, so visual acceptance remains open. The analyzer still loads the full snapshot for cross-document field reasons; an affected_field_id API filter is proposed to Claude. No public-document baseline was overwritten or reprocessed.
+
+## Reprocess after backend fixes — 2026-11-07 (reprocess4, rule-only, no models)
+
+Same 101 public PDFs, new attempts (baseline above preserved). Job ids: `var/real_docs/API_STATE.reprocess4.json` (local).
+Fix commits: 067e354 (contract rules), c62a5e2, f4ad0f1, 2085d1c, 9dd3128 (BoQ), 3de6f4c, 7d4e3e8, 77cb4ff, 16bed54 (validation).
+
+| Metric | Baseline (2026-11-06) | reprocess4 |
+|---|---|---|
+| Jobs FAILED | 16 | 0 |
+| Estimates COMPLETED / PARTIAL / FAILED (42) | 18 / 8 / 16 | 28 / 14 / 0 |
+| Contracts: customer / contractor found (55) | 0 / 1 | 55 / 54 |
+| Contracts: number / currency / deadline found | 37 / 5 / 1 | 53 / 55 / 25 |
+| Contracts: total_amount found | 55 (17 correct on spot-check) | 39 (all spot-checked correct) |
+| Contracts: contract_date found | 55 (≈48 were a 2003 law date) | 1 (54 explicit not_found reasons) |
+| BoQ lines persisted for contracts | 403 junk annex rows | 0 (stage note) |
+| Estimate item rows with qty+price+total | 363 | 11115 |
+| … of which qty×price≈total (1%) | — | 10336 (93.0%) |
+| Estimate docs with zero lines | 32 | 7 (6 are tender specs/drawings, 1 resource-only) |
+| Validation findings / errors | 16865 / — (41477 / 8304 after line growth, before validation fixes) | 7229 / 88 |
+| Validation run time | 31 s (16865) → >30 min (auto-resolve row by row) | 8.4 s |
+
+Presence and spot-check precision are NOT accuracy: no independent gold labels exist for this corpus.
+Remaining known gaps: 77 line totals printed in thousands without header evidence (still errors), borderless
+column-boundary overflow into the unit cell (~1100 rows), signature-block rows captured as items (~32), scanned table
+pages (OCR geometry unsupported), 200-page table cap.
