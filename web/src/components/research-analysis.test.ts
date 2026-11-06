@@ -8,7 +8,7 @@ import type { ResearchAnalysis } from "@/lib/api/research-types";
 import { analysisMissing, ResearchAnalysisPanel, ResearchAnalysisResults } from "./research-analysis";
 
 const accuracy = { analysis_variant: "ALL", doc_type: "contract", condition: "RU_S", field_name: "__macro__", n_docs: "2", accuracy: "0.123456789012", ci_low: "0", ci_high: "0.246913578024" };
-const contrast = { analysis_variant: "ALL", doc_type: "contract", contrast_id: "C1", family: "primary", field_name: "__macro__", estimate_pp: "-12.345678901234", ci_low_pp: "-20", ci_high_pp: "0", B: "2000", bootstrap_seed: "1152921504606846975", p_boot: "0", p_holm: "0", decision: "pilot_not_confirmatory", n_docs: "2", n_neg: "1", n_zero: "1", n_pos: "0" };
+const contrast = { analysis_variant: "ALL", doc_type: "contract", contrast_id: "S1", family: "primary", field_name: "__macro__", estimate_pp: "-12.345678901234", ci_low_pp: "-20", ci_high_pp: "0", B: "2000", bootstrap_seed: "1152921504606846975", p_boot: "0", p_holm: "0", decision: "pilot_not_confirmatory", n_docs: "2", n_neg: "1", n_zero: "1", n_pos: "0" };
 const analysis: ResearchAnalysis = {
   run_id: "run", analysis_run_ids: ["analysis-all", "analysis-excl"], is_pilot: true, label: "PILOT - not confirmatory",
   scoring_version: "test-v1", analysis_plan_sha256: "a".repeat(64), code_commit: "commit", created_at: "2026-11-04T00:00:00Z", variants: ["ALL", "EXCL_INFRA"],

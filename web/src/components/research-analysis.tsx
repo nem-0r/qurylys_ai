@@ -65,9 +65,12 @@ export function ResearchAnalysisResults({ analysis }: { analysis: ResearchAnalys
   };
   const [selectedVariant, setVariant] = useState("ALL");
   const [selectedField, setField] = useState("__macro__");
-  const [family, setFamily] = useState("primary");
+  const [showAdditional, setShowAdditional] = useState(false);
+  const [selectedFamily, setFamily] = useState("");
+  const family = showAdditional ? selectedFamily : "primary";
+  const families = { primary: t.ui.primary, secondary: t.ui.secondary, exploratory: t.ui.exploratory, sensitivity: t.ui.sensitivity };
   const rows = [...analysis.condition_accuracy, ...analysis.contrasts];
-  const variants = [...new Set([...analysis.variants, ...rows.map((row) => row.analysis_variant)])];
+  const variants = [...new Set([...analysis.variants, ...rows.map((row) => row.analysis_variant)])].filter((value) => showAdditional || !value.endsWith("_BOQ5"));
   const variant = variants.includes(selectedVariant) ? selectedVariant : variants[0] ?? "";
   const variantRows = rows.filter((row) => row.analysis_variant === variant);
   const fields = [...new Set(variantRows.map((row) => row.field_name))];
@@ -81,12 +84,14 @@ export function ResearchAnalysisResults({ analysis }: { analysis: ResearchAnalys
       {Object.entries({ "Run ID": analysis.run_id, "Analysis IDs": analysis.analysis_run_ids.join(", "), "Scoring version": analysis.scoring_version, "Analysis plan SHA-256": analysis.analysis_plan_sha256, "Code commit": analysis.code_commit }).map(([label, value]) => <div key={label}><dt>{t.researchFacts[label as keyof typeof t.researchFacts] ?? label}</dt><dd><code>{value ?? "—"}</code></dd></div>)}
       <div><dt>{t.ui.created}</dt><dd><DisplayDate value={analysis.created_at} /></dd></div>
     </dl>
+    <p className="small muted">{t.ui.primaryContrastsHint}</p>
+    <label><input id="analysis-additional" type="checkbox" checked={showAdditional} onChange={(event) => { setShowAdditional(event.target.checked); setVariant("ALL"); setFamily(""); }} /> {t.ui.additionalAnalyses}</label>
     <div className="research-controls">
-      <label>{t.ui.analysisVariant}<select id="analysis-variant" name="analysis-variant" value={variant} onChange={(event) => setVariant(event.target.value)}>{variants.map((value) => <option key={value} value={value}>{enumLabel(t.enums.analysisVariant, value, t.ui.unknownVariant)}</option>)}</select></label>
+      <label>{t.ui.analysisVariant}<select id="analysis-variant" name="analysis-variant" value={variant} onChange={(event) => { setVariant(event.target.value); setFamily(event.target.value.endsWith("_BOQ5") ? "sensitivity" : ""); }}>{variants.map((value) => <option key={value} value={value}>{enumLabel(t.enums.analysisVariant, value, t.ui.unknownVariant)}</option>)}</select></label>
       <label>{t.ui.analysisField}<select id="analysis-field" name="analysis-field" value={field} onChange={(event) => setField(event.target.value)}>{fields.map((value) => <option key={value} value={value}>{fieldLabel(value)}</option>)}</select></label>
-      <label>{t.ui.contrastFamily}<select id="analysis-family" name="analysis-family" value={family} onChange={(event) => setFamily(event.target.value)}>
-        <option value="primary">{t.ui.primary}</option><option value="secondary">{t.ui.secondary}</option><option value="exploratory">{t.ui.exploratory}</option><option value="">{t.ui.allFamilies}</option>
-      </select></label>
+      {showAdditional && <label>{t.ui.contrastFamily}<select id="analysis-family" name="analysis-family" value={family} onChange={(event) => setFamily(event.target.value)}>
+        <option value="">{t.ui.allFamilies}</option>{Object.entries(families).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select></label>}
     </div>
     {!rows.length && <Empty title={t.ui.noAnalysisRows} />}
     {docTypes.map((docType) => {
@@ -94,16 +99,17 @@ export function ResearchAnalysisResults({ analysis }: { analysis: ResearchAnalys
       const contrasts = analysis.contrasts.filter((row) => row.analysis_variant === variant && row.doc_type === docType && row.field_name === field && (!family || row.family === family));
       return <section key={docType} className="research-analysis-stratum" aria-label={enumLabel({ contract: t.ui.contracts, boq: t.ui.boqs }, docType, t.ui.unknownDocType)}>
         <h4>{enumLabel({ contract: t.ui.contracts, boq: t.ui.boqs }, docType, t.ui.unknownDocType)} · {enumLabel(t.enums.analysisVariant, variant, t.ui.unknownVariant)} · {fieldLabel(field)}</h4>
+        {variant.endsWith("_BOQ5") && <p className="dataset-note"><Badge tone="warning">{t.ui.withoutDescription}</Badge> {t.ui.sensitivityHint}</p>}
         <div className="table-scroll" role="region" aria-label={`${t.ui.accuracy}: ${enumLabel({ contract: t.ui.contracts, boq: t.ui.boqs }, docType, t.ui.unknownDocType)}`} tabIndex={0}><table>
           <caption>{t.ui.accuracyCaption}</caption>
           <thead><tr>{[t.ui.condition, t.ui.nDocs, t.ui.accuracy, t.ui.ciLow, t.ui.ciHigh].map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
-          <tbody>{accuracy.map((row, i) => <tr key={i}>{[conditionLabel(row.condition, t), row.n_docs, row.accuracy, row.ci_low, row.ci_high].map((value, i) => <td key={i}>{cell(value)}</td>)}</tr>)}</tbody>
+          <tbody>{accuracy.map((row, i) => <tr key={i} className={variant.endsWith("_BOQ5") ? "research-sensitivity-row" : undefined}>{[conditionLabel(row.condition, t), row.n_docs, row.accuracy, row.ci_low, row.ci_high].map((value, i) => <td key={i}>{cell(value)}</td>)}</tr>)}</tbody>
         </table></div>
         {!accuracy.length && <p>{t.ui.noAccuracy}</p>}
         <div className="table-scroll" role="region" aria-label={`${t.ui.contrasts}: ${enumLabel({ contract: t.ui.contracts, boq: t.ui.boqs }, docType, t.ui.unknownDocType)}`} tabIndex={0}><table>
           <caption>{t.ui.contrastsCaption}</caption>
           <thead><tr>{[t.ui.contrast, t.ui.family, t.ui.nDocs, t.ui.effectPp, t.ui.lowPp, t.ui.highPp, "p bootstrap", "p Holm", t.ui.serverDecision].map((label) => <th scope="col" key={label}>{label}</th>)}</tr></thead>
-          <tbody>{contrasts.map((row, i) => <tr key={i}>{[row.contrast_id, enumLabel({ primary: t.ui.primary, secondary: t.ui.secondary, exploratory: t.ui.exploratory }, row.family, t.ui.unknownCategory), row.n_docs, row.estimate_pp, row.ci_low_pp, row.ci_high_pp, row.p_boot, row.p_holm, analysis.is_pilot && row.decision ? decisions.pilot_not_confirmatory : (row.decision === "" ? "" : enumLabel(decisions, row.decision, t.ui.unknownResult))].map((value, i) => <td key={i}>{cell(value)}</td>)}</tr>)}</tbody>
+          <tbody>{contrasts.map((row, i) => <tr key={i} className={row.family === "sensitivity" ? "research-sensitivity-row" : undefined}>{[`${row.contrast_id} · ${enumLabel(t.enums.contrast, row.contrast_id, t.ui.contrast)}`, enumLabel(families, row.family, t.ui.unknownCategory), row.n_docs, row.estimate_pp, row.ci_low_pp, row.ci_high_pp, row.p_boot, row.p_holm, analysis.is_pilot && row.decision ? decisions.pilot_not_confirmatory : (row.decision === "" ? "" : enumLabel(decisions, row.decision, t.ui.unknownResult))].map((value, i) => <td key={i}>{cell(value)}{i === 0 && row.family === "sensitivity" && <> <Badge tone="warning">{t.ui.withoutDescription}</Badge></>}</td>)}</tr>)}</tbody>
         </table></div>
         {!contrasts.length && <p>{t.ui.noContrasts}</p>}
       </section>;

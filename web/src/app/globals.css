@@ -2230,3 +2230,8 @@ a.citation-chip {
 .review-starting { margin-top: 16px; overflow-wrap: anywhere; }
 .review-starting p + p { margin-top: 8px; }
 .review-starting progress { display: block; max-width: 100%; margin-top: 12px; }
+
+.research-sensitivity-row {
+  background: var(--warning-bg);
+  border-inline-start: 3px solid var(--warning);
+}

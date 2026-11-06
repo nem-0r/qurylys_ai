@@ -42,6 +42,9 @@ it("discovers and renders real persisted synthetic pilot results and call ledger
   const analysis = await researchApi.analysis(run.id);
   expect(analysis.run_id).toBe(run.id); expect(analysis.is_pilot).toBe(true);
   expect([...analysis.variants].sort()).toEqual(["ALL", "EXCL_INFRA"]);
+  expect([...new Set(analysis.contrasts.map((row) => row.analysis_variant))].sort()).toEqual(["ALL", "ALL_BOQ5", "EXCL_INFRA", "EXCL_INFRA_BOQ5"]);
+  expect([...new Set(analysis.contrasts.filter((row) => row.family === "primary").map((row) => row.contrast_id))].sort()).toEqual(["S1", "S2", "S3"]);
+  expect(analysis.contrasts.filter((row) => row.analysis_variant.endsWith("_BOQ5")).every((row) => row.family === "sensitivity" && row.doc_type === "boq" && row.field_name === "__macro__" && row.p_holm === "" && row.decision === "")).toBe(true);
   expect([...analysis.analysis_run_ids].sort()).toEqual([...executed.analysis_run_ids].sort());
   for (const [name, actual] of [["condition_accuracy", analysis.condition_accuracy], ["contrasts", analysis.contrasts]] as const) {
     const csv = await readFile(`${directory}/exports/${name}.csv`, "utf8");
@@ -51,7 +54,7 @@ it("discovers and renders real persisted synthetic pilot results and call ledger
   }
   expect(analysis.contrasts.filter((row) => row.family === "primary").every((row) => row.decision === "pilot_not_confirmatory")).toBe(true);
   const rendered = renderToStaticMarkup(createElement(ResearchAnalysisResults, { analysis }));
-  expect(rendered).toContain("Договоры · ALL"); expect(rendered).toContain("Сметы · ALL");
+  expect(rendered).toContain("Договоры · Все вызовы"); expect(rendered).toContain("Сметы · Все вызовы");
   expect(rendered).toContain("не подтверждают исследовательские гипотезы"); expect(rendered).toContain(analysis.analysis_plan_sha256);
   const client = new QueryClient(); client.setQueryData(["research-runs", experiment.id], runs);
   const listed = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(RunsPanel, { experiment })));
