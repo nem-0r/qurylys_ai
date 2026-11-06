@@ -24,6 +24,6 @@ describe("BoQ source geometry", () => {
   it("translates flags and labels unknown backend flags", () => {
     expect(boqFlagLabel("continuation_merged")).toContain("объединено");
     expect(boqFlagLabel("ambiguous:quantity")).toBe("Неоднозначное число: Количество");
-    expect(boqFlagLabel("future_flag")).toBe("Причина не определена");
+    expect(boqFlagLabel("future_flag")).toBe("Неизвестный признак: future_flag");
   });
 });

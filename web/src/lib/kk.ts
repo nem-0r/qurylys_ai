@@ -105,7 +105,10 @@ export const kk: Dictionary = {
     rawValue: "бастапқы мән", flags: "Талдау ерекшеліктері", method: "Әдіс", tableMode: "Кесте түрі", rowSource: "Толық жол",
     kinds: { item: "Позиция", section: "Бөлім", subtotal: "Аралық қорытынды", total: "Жиыны", vat: "ҚҚС", total_with_vat: "ҚҚС-пен жиыны", unknown: "Жол түрі" },
     cells: { code: "Код", description: "Сипаттамасы", unit: "Өлшем бірлігі", quantity: "Саны", unit_price: "Бірлік бағасы", line_total: "Жол құны" },
-    flagLabels: { numeric_out_of_range: "Сан сақтау ауқымынан тыс; мән сақталмады", multi_value_cell: "Ұяшықта бірнеше сан бар; қолмен тексеру қажет", continuation_merged: "Сипаттама жалғасы біріктірілді", values_on_next_row: "Мәндер келесі жолдан көшірілді", missing_code: "Позиция коды табылмады" },
+    flagLabels: { numeric_out_of_range: "Сан сақтау ауқымынан тыс; мән сақталмады", multi_value_cell: "Ұяшықта бірнеше сан бар; қолмен тексеру қажет", continuation_merged: "Сипаттама жалғасы біріктірілді", values_on_next_row: "Мәндер келесі жолдан көшірілді", missing_code: "Позиция коды табылмады", numeric_scale_rounded: "Сан сақтау дәлдігіне дейін дөңгелектелді", code_is_row_number: "Позиция коды табылмады; жол нөмірі қолданылды" },
+    schemaLine: "Кесте сұлбасы", columnConfidence: "бағандар сенімділігі",
+    schemaKinds: { item: "позициялар", quantity_statement: "көлем ведомосі", resource: "ресурстар", summary: "қорытындылар", unrelated: "сметаға қатысты емес" },
+    unknownFlag: "Белгісіз белгі",
     unparseable: "Санды талдау мүмкін болмады", ambiguous: "Бірмәнді емес сан",
   },
   reviewSession: {

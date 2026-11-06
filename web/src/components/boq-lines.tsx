@@ -2,7 +2,7 @@
 import { useI18n } from "./i18n-provider";
 import { useId, useRef, useState } from "react";
 import type { BoqLine, BoqLinesResponse, DocumentPage } from "@/lib/api/types";
-import { boqCellLabel, boqFlagLabel, boqSources, type BoqSource } from "@/lib/boq";
+import { boqCellFlags, boqCellLabel, boqFlagLabel, boqSchemaText, summarizeBoqFlags, boqSources, type BoqSource } from "@/lib/boq";
 import { formatDecimal } from "@/lib/decimal";
 import { enumLabel } from "@/lib/enum-label";
 import { Empty } from "./feedback";
@@ -18,6 +18,8 @@ export function BoqLineCard({ line, pages, active, onSource }: {
   const { t } = useI18n();
   const kind = enumLabel(t.boq.kinds, line.row_kind, t.ui.unknownType);
   const sources = boqSources(line, pages, t);
+  const schema = summarizeBoqFlags(line.parse_flags, t);
+  const lowConfidence = schema.schema?.confidence !== undefined && schema.schema.confidence < 0.5;
   return (
     <article className={`field-card boq-line${active ? " field-active" : ""}`}>
       <div className="field-heading">
@@ -32,15 +34,19 @@ export function BoqLineCard({ line, pages, active, onSource }: {
         {(["quantity", "unit_price", "line_total"] as const).map((key) => (
           <div key={key}><dt>{t.boq[key]}</dt><dd className="tabular-nums">
             {line[key] === null ? t.boq.missing : formatDecimal(line[key])}
-            {["numeric_out_of_range", "multi_value_cell"].filter((reason) => line.parse_flags.includes(`${reason}:${key}`)).map((reason) =>
-              <p className="small" key={reason} role="note">{boqFlagLabel(`${reason}:${key}`, t)}</p>)}
+            {boqCellFlags(line.parse_flags, key).map((flag) =>
+              <p className="small" key={flag} role="note">{boqFlagLabel(flag, t)}</p>)}
           </dd></div>
         ))}
       </dl>
-      {line.parse_flags.length > 0 && <div className="boq-flags" role="note">
+      {schema.schema && <p className={`boq-schema small ${lowConfidence ? "boq-schema-warning" : "muted"}`} role={lowConfidence ? "alert" : "note"}>{boqSchemaText(schema.schema, t)}</p>}
+      {schema.problems.length > 0 && <div className="boq-flags" role="note">
         <p>{t.boq.flags}</p>
-        <ul>{line.parse_flags.map((flag, i) => <li key={`${flag}-${i}`}>{boqFlagLabel(flag, t)}</li>)}</ul>
+        <ul>{schema.problems.map((flag) => <li key={flag}>{boqFlagLabel(flag, t)}</li>)}</ul>
       </div>}
+      {schema.unknown.length > 0 && <ul className="boq-flags-unknown small muted">
+        {schema.unknown.map((flag) => <li key={flag}>{boqFlagLabel(flag, t)}</li>)}
+      </ul>}
       <div className="boq-sources" role="group" aria-label={`${t.analyzer.source} · ${t.boq.row} ${line.row_index + 1}`}>
         {sources.length ? sources.map((source) => (
           <Button key={source.key} variant="ghost" size="sm" onClick={() => onSource(source)}

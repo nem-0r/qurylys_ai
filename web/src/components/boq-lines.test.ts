@@ -58,8 +58,33 @@ describe.each(["ru", "kk"] as const)("%s numeric cell coverage", (locale) => {
     expect(cells[2].textContent).toContain(t.boq.flagLabels.multi_value_cell);
     expect(cells[3].textContent).not.toContain(t.boq.flagLabels.multi_value_cell);
     expect(html).toContain("123456789012345678901234567890");
-    expect(html).toContain(t.ui.unknownReason);
+    expect(html).toContain(`${t.boq.unknownFlag}: future_flag`);
+    expect(html).not.toContain(t.ui.unknownReason);
     expect(html).not.toContain("numeric_out_of_range");
-    expect(html).not.toContain("future_flag");
+  });
+  it("renders prefixed, unknown and metadata flags without undefined reasons", () => {
+    const t = dictionaries[locale];
+    const flags = ["unparseable:line_total", "numeric_scale_rounded:quantity", "table_schema:item", "column_confidence:0.46", "code_is_row_number", "foo_bar", "missing_code"];
+    const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(BoqLineCard, { line: { ...line, parse_flags: flags }, pages, onSource: () => {} })));
+    const host = new DOMParser().parseFromString(html, "text/html");
+    const text = host.body.textContent ?? "";
+    expect(text).toContain(`${t.boq.unparseable}: ${t.boq.line_total}`);
+    expect(text).toContain(`${t.boq.flagLabels.numeric_scale_rounded}: ${t.boq.quantity}`);
+    expect(text).toContain(t.boq.flagLabels.code_is_row_number);
+    expect(text).toContain(`${t.boq.unknownFlag}: foo_bar`);
+    expect(text).toContain(`${t.boq.schemaLine}: ${t.boq.schemaKinds.item} · ${t.boq.columnConfidence} 46%`);
+    expect(text).not.toContain(t.ui.unknownReason);
+    expect(text).not.toContain("column_confidence");
+    expect(text).not.toContain("table_schema");
+    expect(host.querySelector(".boq-schema-warning")).not.toBeNull();
+    const list = host.querySelector(".boq-flags")?.textContent ?? "";
+    expect(list).not.toContain(t.boq.schemaLine);
+    expect(list).not.toContain("foo_bar");
+  });
+  it("uses a neutral style for confident schemas", () => {
+    const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(BoqLineCard, { line: { ...line, parse_flags: ["table_schema:resource", "column_confidence:0.90"] }, pages, onSource: () => {} })));
+    expect(html).not.toContain("boq-schema-warning");
+    expect(html).toContain("90%");
+    expect(html).not.toContain('class="boq-flags"');
   });
 });

@@ -108,9 +108,9 @@ describe.each(["ru", "kk"] as const)("%s enum presentation", (locale) => {
     expect(host.querySelector(".boq-raw")?.textContent).toContain(t.enums.tableMode.borderless);
     expect(host.querySelector(".boq-description")?.textContent).toBe(line.description);
     const unknown = fragment(createElement(BoqLineCard, { line: { ...line, method: "future_method", table_mode: "future_mode", row_kind: "future_kind", parse_flags: ["future_flag"] }, onSource: () => {} }), locale);
-    expect(unknown.textContent).not.toMatch(/future_/);
+    expect(unknown.textContent).not.toMatch(/future_(method|mode|kind)/);
     expect(unknown.textContent).toContain(t.ui.unknownMethod);
-    expect(unknown.textContent).toContain(t.ui.unknownReason);
+    expect(unknown.textContent).toContain(`${t.boq.unknownFlag}: future_flag`);
   });
   it("translates assistant outcomes without appending raw status codes", () => {
     const host = fragment(createElement(ToolTimeline, { trace: [{ tool: "synthetic-tool", args: {}, status: "ok", duration_ms: 1, result_summary: "Source summary" }] }), locale);

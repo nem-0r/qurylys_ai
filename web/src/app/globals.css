@@ -2249,3 +2249,6 @@ a.citation-chip {
   background: var(--warning-bg);
   border-inline-start: 3px solid var(--warning);
 }
+
+.boq-schema-warning { color: var(--warning, #b45309); font-weight: 600; }
+.boq-flags-unknown { opacity: 0.75; }
