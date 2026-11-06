@@ -1,5 +1,6 @@
 "use client";
 import { useI18n } from "./i18n-provider";
+import { useId, useRef, useState } from "react";
 import type { BoqLine, BoqLinesResponse, DocumentPage } from "@/lib/api/types";
 import { boqCellLabel, boqFlagLabel, boqSources, type BoqSource } from "@/lib/boq";
 import { formatDecimal } from "@/lib/decimal";
@@ -64,11 +65,59 @@ export function BoqLines({ data, pages, activeId, onSource }: {
   activeId?: string;
   onSource: (id: string, source: BoqSource) => void;
 }) {
-  const { t } = useI18n();
+  return <BoqSnapshot key={data.extraction_run_id} data={data} pages={pages} activeId={activeId} onSource={onSource} />;
+}
+
+const PAGE_SIZE = 100;
+
+function BoqSnapshot({ data, pages, activeId, onSource }: Parameters<typeof BoqLines>[0]) {
+  const { t, formatLocale } = useI18n();
+  const [page, setPage] = useState(0);
+  const results = useRef<HTMLDivElement>(null);
+  const resultsId = useId();
+  const pageCount = Math.max(1, Math.ceil(data.lines.length / PAGE_SIZE));
+  const current = Math.min(page, pageCount - 1);
+  const start = current * PAGE_SIZE;
+  const end = Math.min(start + PAGE_SIZE, data.lines.length);
+  function changePage(next: number) {
+    setPage(Math.max(0, Math.min(next, pageCount - 1)));
+    results.current?.focus();
+  }
+  const navigation = pageCount > 1 && <BoqPagination current={current} pageCount={pageCount} resultsId={resultsId} changePage={changePage} />;
   return <>
     <p className="boq-hint muted">{t.boq.hint}</p>
     {data.extraction_run_id && <p className="boq-run muted">{t.boq.run}: <code>{data.extraction_run_id}</code></p>}
-    {!data.lines.length ? <Empty title={data.extraction_run_id ? t.boq.noRows : t.boq.notProcessed} /> :
-      data.lines.map((line) => <BoqLineCard key={line.id} line={line} pages={pages} active={line.id === activeId} onSource={(source) => onSource(line.id, source)} />)}
+    <div ref={results} id={resultsId} role="region" aria-label={t.boq.title} tabIndex={-1}>
+      {navigation}
+      {pageCount > 1 && <p className="small muted" role="status">{t.boq.visibleRows}: {(start + 1).toLocaleString(formatLocale)}–{end.toLocaleString(formatLocale)} / {data.lines.length.toLocaleString(formatLocale)}</p>}
+      {!data.lines.length ? <Empty title={data.extraction_run_id ? t.boq.noRows : t.boq.notProcessed} /> :
+        data.lines.slice(start, end).map((line) => <BoqLineCard key={line.id} line={line} pages={pages} active={line.id === activeId} onSource={(source) => onSource(line.id, source)} />)}
+      {navigation}
+    </div>
   </>;
+}
+
+function BoqPagination({ current, pageCount, resultsId, changePage }: {
+  current: number;
+  pageCount: number;
+  resultsId: string;
+  changePage: (page: number) => void;
+}) {
+  const { t, formatLocale } = useI18n();
+  return <div className="documents-navigation" role="group" aria-label={t.boq.navigation}>
+    <Button type="button" variant="outline" size="sm" disabled={current === 0} aria-controls={resultsId} onClick={() => changePage(current - 1)}>{t.ui.previousPage}</Button>
+    <form className="boq-page-form" onSubmit={(event) => {
+      event.preventDefault();
+      const input = event.currentTarget.elements.namedItem("boq-result-page") as HTMLInputElement;
+      const value = input.valueAsNumber;
+      if (Number.isInteger(value) && value >= 1 && value <= pageCount) changePage(value - 1);
+    }}>
+      <label className="inline-label">{t.boq.resultPage}
+        <input key={current} name="boq-result-page" type="number" min={1} max={pageCount} required defaultValue={current + 1} aria-controls={resultsId} />
+        <span>/ {pageCount.toLocaleString(formatLocale)}</span>
+      </label>
+      <Button type="submit" variant="outline" size="sm">{t.boq.goToPage}</Button>
+    </form>
+    <Button type="button" variant="outline" size="sm" disabled={current === pageCount - 1} aria-controls={resultsId} onClick={() => changePage(current + 1)}>{t.ui.nextPage}</Button>
+  </div>;
 }

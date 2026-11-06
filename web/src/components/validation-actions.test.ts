@@ -55,8 +55,9 @@ beforeEach(() => {
   workspace.projectId = "p";
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } });
   client.setQueryData(["findings", "p"], page);
+  client.setQueryData(["findings", "p", "list"], page);
   client.setQueryData(["finding", finding.id], finding);
-  vi.spyOn(api, "findings").mockResolvedValue(page);
+  vi.spyOn(api, "findingsPage").mockResolvedValue(page);
   vi.spyOn(api, "finding").mockResolvedValue(finding);
   vi.spyOn(api, "validate").mockResolvedValue(run);
   vi.spyOn(api, "updateFinding").mockResolvedValue(updated);
@@ -70,9 +71,10 @@ afterEach(async () => {
 describe("validation action lifecycle", () => {
   it("opens a linked finding in its own project even when the active workspace differs", async () => {
     const linked = { ...finding, id: "linked-finding", project_id: "linked-project", explanation: "Linked project reason" };
-    vi.mocked(api.findings).mockResolvedValue({ ...page, run: { ...run, project_id: linked.project_id }, items: [linked, { ...finding, explanation: "Unrelated reason" }] });
+    vi.mocked(api.findingsPage).mockResolvedValue({ ...page, run: { ...run, project_id: linked.project_id }, items: [linked, { ...finding, explanation: "Unrelated reason" }] });
+    vi.mocked(api.finding).mockResolvedValue(linked);
     await show(createElement(ValidationPage, { projectId: linked.project_id, findingId: linked.id })); await flush();
-    expect(api.findings).toHaveBeenCalledWith(linked.project_id);
+    expect(api.findingsPage).toHaveBeenCalledWith(linked.project_id);
     expect(host.textContent).toContain("Linked project reason");
     expect(host.textContent).not.toContain("Unrelated reason");
   });
@@ -87,7 +89,7 @@ describe("validation action lifecycle", () => {
   it("retains the project lock after navigating away and back while the POST is pending", async () => {
     const response = deferred<ValidationRun>(); vi.mocked(api.validate).mockReturnValue(response.promise);
     await show(); await act(async () => button(dictionaries.ru.validation.start).click()); await flush();
-    workspace.projectId = "other"; client.setQueryData(["findings", "other"], { ...page, run: null, items: [] }); await show();
+    workspace.projectId = "other"; client.setQueryData(["findings", "other", "list"], { ...page, run: null, items: [] }); await show();
     expect(button(dictionaries.ru.validation.start).disabled).toBe(false);
     workspace.projectId = "p"; await show();
     expect(button(dictionaries.ru.validation.starting).disabled).toBe(true);
@@ -98,15 +100,15 @@ describe("validation action lifecycle", () => {
   it("refreshes authoritative findings after a lost validation response without replaying the POST", async () => {
     vi.mocked(api.validate).mockRejectedValue(new Error("Synthetic response lost"));
     const current = { ...page, run: { ...run, id: "committed-run" } };
-    vi.mocked(api.findings).mockResolvedValue(current);
+    vi.mocked(api.findingsPage).mockResolvedValue(current);
     await show(); await act(async () => button(dictionaries.ru.validation.start).click()); await flush();
-    expect(api.findings).toHaveBeenCalledExactlyOnceWith("p");
+    expect(api.findingsPage).toHaveBeenCalledExactlyOnceWith("p");
     expect(host.textContent).toContain("committed-run");
     expect(host.textContent).toContain(apiErrorCopy(undefined, "ru"));
     expect(api.validate).toHaveBeenCalledTimes(1);
   });
   it("keeps start locked through the authoritative findings refresh", async () => {
-    const refresh = deferred<FindingsPage>(); vi.mocked(api.findings).mockReturnValue(refresh.promise);
+    const refresh = deferred<FindingsPage>(); vi.mocked(api.findingsPage).mockReturnValue(refresh.promise);
     await show(); await act(async () => button(dictionaries.ru.validation.start).click()); await flush();
     expect(button(dictionaries.ru.validation.starting).disabled).toBe(true);
     await act(async () => refresh.resolve(page)); await flush();

@@ -556,6 +556,8 @@ pre {
 .document-index { margin-top: 8px; }
 .document-row-actions, .documents-navigation { display: flex; align-items: center; gap: 12px; }
 .documents-navigation { padding: 12px 24px; flex-wrap: wrap; }
+.boq-page-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.boq-page-form input { width: 7ch; min-width: 0; }
 .document-job-details { padding: 16px 24px; border-top: 1px solid var(--border); }
 table {
   border-collapse: collapse;

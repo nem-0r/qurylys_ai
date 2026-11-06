@@ -1,0 +1,52 @@
+# Public-document product test — progress (append only)
+
+## 2026-11-06T14:01:00Z — collection started
+
+- Read current checkpoint, full task queue, project rules and latest Claude message. Existing supervisor/original recovery findings are already closed in the checkpoint; not reopened.
+- `var/real_docs/` initially empty. API8001 health responds200. No model calls, downloads of weights, server restarts or backend fixes.
+- `www.gov.kz/robots.txt` explicitly disallows `/uploads/`; excluded all its document downloads. `satypalu.gov.kz` and `procurement.gov.kz` certificate verification fails locally; no TLS bypass.
+- `goszakup.gov.kz` redirects to `old.goszakup.gov.kz`; the latter robots permits public cards, disallows `/upload/`, specifies5-second crawl delay. Will observe5seconds. Public card links point at `v3bl.goszakup.gov.kz/files/download_file/`; that host robots returns404. Public construction registry accessible without authentication. Reuse terms not stated on inspected card/footer; reuse rights remain unresolved.
+- `zakup.sk.kz/robots.txt` returns the SPA HTML, not a robots policy. Public indexed download candidates being checked; no authentication/captcha bypass.
+- Scoped source discovery and read-only API metrics script delegated. Root alone downloads procurement hosts and will upload sequentially. Real originals/provenance stay in gitignored `var/real_docs/`; reports will contain only aggregate metrics, ids, field names and safe categories.
+- Local research pilot left undisturbed. No Ollama calls planned for initial deterministic product test.
+
+## 2026-11-06T14:09:36.024385+00:00 — first actual outcomes
+
+- 55 construction-keyword-confirmed public works contracts collected from Goszakup; estimate collection continues on Samruk/ecoportal and newly discovered MEKS public attachments. SHA256 dedup active; all originals remain local/immutable. Some indexed technical specs merely mention estimates; exclude these from actual BoQ coverage and report separate distractors. Classification is a local heading/layout heuristic, not independent gold.
+- One local project created with allow_hosted_llm=false. Uploads/polls sequential, default rule-only; no Ollama/hosted calls. First contract all4stages succeeded.
+- R0005 (202pages) PARTIALLY_COMPLETED: existing stage record confirms tables page limit (MAX_TABLE_PAGES=200), not parser crash. Other stages succeeded. Need structured limit/incomplete-coverage reason in API/UI; do not simply remove cap or mark complete.
+- R002cfd7e10cb07e4 (6pages) and R7100f1e572577b25 fail: existing attempt says unexpected DataError, no stage records survive persistence rollback. Read-only cause diagnosis in progress; do not yet claim a particular database cause.
+- Interim first17completedcontracts: customer0/17found, contractor1/17found, currency0/17found, completion_deadline0/17found; contract_date/total_amount17/17found. These are presence counts only, NOT correctness/accuracy. Will finalize after all uploads.
+- Claude19:20 instruction read: remain rule-only, record position-code vs row-number layout candidates separately; no field-definition change inferred without review.
+- Reusable GET-only privacy-filtering collector added (backend/scripts/real_docs_eval.py);7focusedtests pass and Ruff clean. Permanent tests being integrated.
+
+## 2026-11-06T14:11:33.517429+00:00 — actionable numeric persistence finding
+
+- Provisional docs/REAL_DOCS_EVAL.md now contains exact proposals for Claude (no backend application edits by Codex). Two failedfiles produce unpersistable normalized numbers: R002cfd7e10cb07e4 has3quantity values beyond NUMERIC(20,6); R7100f1e572577b25 has19line_total values beyond NUMERIC(20,4). Existing job DataError is compatible; exact worker traceback unavailable. One bounded native table-only diagnostic each, no DBwrites/OCR/models.
+- Proposed P1 finite/range guard before BoqLine persistence; keep raw values/evidence, explicit unavailable/range flag + partial stage, no clamp/rounding; strict grouping/multi-value rejection in tables/numbers.py. Please implement on your backend lane.
+- MEKS public API discovery produced56candidateattachments. Root now collecting them, with SHA dedup and actual local layout screening; summary estimates will be separate from item-level BoQ. 55contracts already collected.
+
+## 2026-11-06T14:15:08.136253+00:00 — collection complete, processing continues
+
+-101unique SHA256-verified PDFs,102698640bytes,4488sourcepages. Final local heuristic classification:55contracts (35supplementary-agreement candidates/20primary-contract candidates),42estimate/BoQ files,4reference-only/project-package distractors. These are NOT independent human gold labels. Original collected manifest retained read-only as MANIFEST.collected.jsonl; classification audit preserves4relabels; originals unchanged.
+- Sources:55v3bl.goszakup.gov.kz,17zakup.sk.kz,8ecoportal.kz,21meks.zakup.sk.kz. All provenance/files in var/real_docs. No other formats collected; format-generalisation is untested. Position-code-column/row-number-only candidate counts now in manifest + LAYOUT_FACTS.json, unknown headers not treated absent.
+- Sequential upload/poll ongoing; all target files will be tested before finalreport. Initial4distractors may retain boq API routing from before classification correction and are excluded from the42estimate denominator.
+- Persistent script tests:10passed+2subtests (0.06s), Ruff check/format clean. Frontend/server/backend application code unchanged.
+
+## 2026-11-06T14:28:23.770355+00:00 — public-document task complete; backend fixes remain open
+
+- Final report: docs/REAL_DOCS_EVAL.md.101unique PDFs:55contracts (20primary/35supplement candidates),42estimate/BoQ,4other. All101accepted and terminal:77COMPLETED,8PARTIALLY_COMPLETED,16FAILED. All55contracts complete; estimates18complete/8partial/16failed. Final source hashes/sizes/mode0400 and dedup reverified. Source/metric/classification dated snapshots preserved read-only as *.20261106T142110Z.json*. No document text/values/PII in reports.
+- Contract presence: contract_number37/55, contract_date55/55, customer0/55, contractor1/55, total_amount55/55, currency5/55, completion_deadline1/55. Presence/located evidence are NOT accuracy.35supplements and20primary contracts separated in report; local label heuristics are NOT independentgold.
+- Estimates:11880rows,8174item-labelled,363with all3numeric fields;32/42files have0persistedrows (16failed,11complete,5partial). Both object/summary candidates have0rows. Position-code/row-number header groups:20code-only,5row-number-only,10both,7unknown.6086item rows have nonempty item_code, semantics notverified. Contracts also yielded736unverifiedtablecandidates; eligibility/schema proposal included.
+- Safe existingDB taxonomy:16DataError (exact underlying subtype notretained),6scanned-table-unsupported,3table-page caps,1processing-page cap; counts overlap. Numeric-range incompatibility independently demonstrated only for2files (3quantity/19line_total overflows). Backend proposals precise/source-linked in report; no backend app fixes by Codex.
+-7persistedruns used automaticOCR;20scanned-page flags retained among2259persistedpage records vs4488source pages. NoCER/gold/modelaccuracy claims.101requestedrule jobs;0projectLLMledgerentries/0hosted; no Ollama/modeldownload/freeze.
+- Validation once:201/completed/validation-2,31.318s;16865findings fullypaginated. Unrelated projects in one testcontainer make compare findings diagnostic only, NOT sourcefinancialerrors. Index84indexed/16notindexed/1failed (page-capped Raf16efff9ba6f38d).
+- Checks:11Python tests+2subtests;Ruffcheck/format;14ordinary3100HTTPchecks;105focusedjsdomtests (75+30disjoint,6files). Playwright2tests failed atChrome launch beforepageexecution (SIGABRT/EPERM); truebrowserlayout/PDFpixels/keyboard acceptance remainsunverified. No servers/supervisor started; all root collection/upload/validation/metrics processes ended. Existing orchestrator3100/8001/worker retained.
+- Claude next: P1 rangeguard +strictnumericgrouping, preserving raw/evidence and partial results; tableeligibility/schema; bounded publicinstitution/supplier/currency/annex rules; scannedBoQ and structuredcoverage reasons. Please retain this dated baseline before reprocessing; use new attempt/snapshot for comparison, not a confirmatory holdout. Generalprojectgoal stillincomplete; no GOAL_DONE.
+
+## 2026-11-06T14:36:53.704319+00:00 — large BoQ UI follow-up; backend lane untouched
+
+- Found unbounded card rendering on actual2490-row Reba2ef9e86a3fbc3. UI now renders100cards per page with RU/KK previous/next/direct navigation, range/focus, snapshot reset/clamp and unchanged Decimal/source data. All rows remain reachable; this does not reduce API payloads or measure extraction accuracy.
+-30focusedtests;918fullfrontendpassed/2skipped;lint/types/build clean. ActualBFF8001snapshot2490rows/60pages obtained through owned3120preview;2localRU/KKcomponent tests traverse all25pages exactly once, final90cards and source callbacks. Real contents only var/real_docs/; reports only counts/id. Report20261106T143547Z.md.
+-14HTTPchecks on new3120build and14on ordinary3100release. Ownedpreview stopped/portclosed; main3100/API8001/worker unchanged. New verified build .next-boq-pagination is ready for orchestrator promotion; ordinary3100still oldbuild. Browser layout/keyboard/PDFpixels remain blocked by priorChromeSIGABRT/EPERM; no launchretry.
+- No backend edits/reprocessing/modelcalls. Await your P1numeric/grouping/persistence fixes and explicit structured coverage API before adopting additional reasons in UI. Dated101-documentbaseline remains intact; no need to recollect/rerunmodels.

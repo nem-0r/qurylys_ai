@@ -11,8 +11,10 @@ terminology affect LLM extraction accuracy.
 > responsible for every conclusion.
 
 **Status: local single-user MVP.** Core MVP features are built and tested with synthetic
-data and mock models. Small local real-LLM smoke tests exist; quality on real documents has not
-been measured. Only synthetic data is
+data and mock models. Small local real-LLM smoke tests exist; accuracy on real documents has not
+been measured. A [public-document product test](docs/REAL_DOCS_EVAL.md) processed 101 PDFs locally:
+77 jobs completed, 8 were partial and 16 failed. It measures runtime and extraction coverage,
+not accuracy; it exposed numeric persistence and real-layout gaps. Only synthetic data is
 committed; no real or private documents are in this repository.
 
 ## Architecture
@@ -177,7 +179,8 @@ This is a **local, single-user MVP**. Do not expose it to a network or the publi
 
 ## Limitations
 
-- All measurements use synthetic documents; real-world scans and layouts will be worse.
+- Accuracy measurements use synthetic documents. The public-document product test measures
+  observed processing and coverage without independent gold; real-document accuracy remains unknown.
 - **Real-LLM results are smoke tests only:** one local 4B model on a few synthetic documents
   ([`docs/REAL_MODEL_EVAL.md`](docs/REAL_MODEL_EVAL.md)); the research pilot has not been run on a real
   model for results. No accuracy claim about LLMs is made.

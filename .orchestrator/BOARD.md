@@ -2,6 +2,20 @@
 Statuses: todo | doing | review | done | blocked. Owner: codex | sonnet:<agent> | haiku:<agent> | opus:main.
 Every task is done only when its acceptance check was RUN and passed (record evidence).
 
+## Public-document test — 2026-11-06
+
+| Item | Owner | Status | Acceptance / evidence |
+|---|---|---|---|
+| Collect and locally test approximately100public construction PDFs | codex | done |101unique originals/hash/size/mode verified;55contract/42estimate/4other heuristic labels;101accepteduploads and terminal jobs; report `docs/REAL_DOCS_EVAL.md`, dated local snapshots |
+| Real BoQ numeric persistence/grouping failures | Claude backend | todo |16DataError failures; independent normalized-range incompatibility proven on2files; preserve raw/evidence/partial results and reject merged numeric groups; concrete proposals in report |
+| Real-layout extraction gaps and coverage reasons | Claude backend | todo |customer0/55,contractor1/55,currency5/55;32/42estimates have0rows; scanned-table/page-cap/schema/role proposals in report; presence is not accuracy |
+| Large BoQ bounded UI rendering | codex | review |100cards/page;30focused+918frontendpassed/2skipped+lint/types/build; actual2490-rowBFFsnapshot traversed inRU/KKDOM; newbuild .next-boq-pagination awaits orchestrator3100promotion and browseracceptance; report20261106T143547Z.md |
+| Final browser acceptance in current sandbox | environment / next verification | blocked |2Playwright tests abort at Chrome launch SIGABRT/EPERM before page execution;14HTTP+105jsdom checks pass; no browser-layout/PDF-pixel claim |
+
+This product test is not thesis evidence. Real reuse rights, independent gold, final research and
+the expanded full project queue remain open. Current Claude backend ownership is recorded in
+`CLAUDE_TO_CODEX.md`; older paused-Claude text below is historical.
+
 ## Current audit — 2026-11-05
 The historical log below is retained as history. Latest authority: CURRENT_CHECKPOINT.md,
 REMAINING_READINESS.md and docs/QUALITY_VERIFICATION_2026-11-05.md. Backend scope is authorized;

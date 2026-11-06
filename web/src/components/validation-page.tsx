@@ -3,6 +3,7 @@ import { DisplayDate } from "./display-date";
 import { useI18n } from "./i18n-provider";
 import { enumLabel } from "@/lib/enum-label";
 import Link from "next/link";
+import { useEffect, useId, useRef, useState } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Info } from "lucide-react";
 import { api, ApiError, USE_MOCKS } from "@/lib/api/client";
@@ -17,7 +18,7 @@ import { StatusSummary } from "./ui/status-summary";
 import { Button } from "./ui/button";
 import { validationActionKey } from "@/lib/validation";
 
-export function ValidationResults({ data, findingId }: { data: FindingsPage; findingId?: string }) {
+export function ValidationResults({ data, findingId, paged = false }: { data: FindingsPage; findingId?: string; paged?: boolean }) {
   const { t, formatLocale, locale } = useI18n();
   if (!data.run) return <Empty title={t.validation.notRun} />;
   const run = data.run;
@@ -33,11 +34,12 @@ export function ValidationResults({ data, findingId }: { data: FindingsPage; fin
         <div><dt>{t.validation.runCount}</dt><dd>{data.counts.total.toLocaleString(formatLocale)}</dd></div>
       </dl>
       {run.status !== "completed" && <div className="error" role="alert"><p>{t.validation.incomplete}</p></div>}
-      {run.status === "completed" && !data.items.length && <p>{t.validation.noFindings}</p>}
+      {run.status === "completed" && data.counts.total === 0 && <p>{t.validation.noFindings}</p>}
       <p className="small muted">{t.validation.snapshot}</p>
     </section>
     <StatusSummary label={t.ui.findingStatuses} items={Object.entries(data.counts.by_status).map(([status, count]) => ({ key: status, label: enumLabel(t.validation.statuses, status, t.ui.unknownStatus), count, tone: statusTone(FINDING_TONES, status) }))} />
     <div className="findings-groups">
+      {paged && <p className="small muted">{t.validation.pageCategories}</p>}
       {findingId && <p role="status">{items.length ? (locale === "kk" ? "Таңдалған ескерту" : "Выбранное замечание") : (locale === "kk" ? "Бұл тексеруде ескерту табылмады." : "Замечание не найдено в текущей проверке.")} <Link className="text-link" href={`/validation?${new URLSearchParams({ project: run.project_id })}`}>{t.validation.title}</Link></p>}
       {categories.map((category) => {
         const findings = items.filter((f) => f.category === category);
@@ -50,10 +52,72 @@ export function ValidationResults({ data, findingId }: { data: FindingsPage; fin
   </>;
 }
 
+// A new latest run remounts this view; every cursor remains pinned to one run.
+function PagedValidationResults({ first, busy }: { first: FindingsPage; busy: boolean }) {
+  const { t, formatLocale } = useI18n();
+  const [history, setHistory] = useState<{ cursor: string; offset: number }[]>([]);
+  const current = history.at(-1);
+  const region = useRef<HTMLDivElement>(null);
+  const resultsId = useId();
+  const shouldFocus = useRef(false);
+  const run = first.run!;
+  const query = useQuery({
+    queryKey: ["findings", run.project_id, "page", run.id, current?.cursor],
+    enabled: !!current,
+    queryFn: async () => {
+      const page = await api.findingsPage(run.project_id, { cursor: current!.cursor, run_id: run.id });
+      if (page.run?.id !== run.id || page.run.project_id !== run.project_id) throw new Error("Validation run changed during pagination");
+      return page;
+    },
+  });
+  const data = current ? query.data : first;
+  const loading = !!current && query.isPending;
+  useEffect(() => {
+    if (shouldFocus.current && !loading) {
+      region.current?.focus();
+      shouldFocus.current = false;
+    }
+  }, [current, loading]);
+  const cycle = !!data?.next_cursor && history.some((entry) => entry.cursor === data.next_cursor);
+  const blocked = busy || (!!current && query.isFetching);
+  const navigation = (first.next_cursor || current) && <div className="documents-navigation" role="group" aria-label={t.validation.navigation}>
+    <Button variant="outline" size="sm" disabled={!current || blocked} aria-controls={resultsId} onClick={() => {
+      shouldFocus.current = true;
+      setHistory((previous) => previous.slice(0, -1));
+    }}>{t.ui.previousPage}</Button>
+    <p role="status" className="small muted">{t.validation.visibleFindings}: {data?.items.length ? `${((current?.offset ?? 0) + 1).toLocaleString(formatLocale)}–${((current?.offset ?? 0) + data.items.length).toLocaleString(formatLocale)}` : "—"} / {(data ?? first).counts.total.toLocaleString(formatLocale)}</p>
+    <Button variant="outline" size="sm" disabled={!data?.next_cursor || cycle || blocked || loading || (!!current && query.isError)} aria-controls={resultsId} onClick={() => {
+      if (!data?.next_cursor || cycle) return;
+      shouldFocus.current = true;
+      setHistory((previous) => previous.at(-1)?.cursor === data.next_cursor ? previous : [...previous, { cursor: data.next_cursor!, offset: (current?.offset ?? 0) + data.items.length }]);
+    }}>{t.ui.nextPage}</Button>
+  </div>;
+  return <div ref={region} id={resultsId} role="region" aria-label={t.validation.title} tabIndex={-1}>
+    {navigation}
+    {cycle && <p role="alert" className="error">{t.validation.paginationError}</p>}
+    {loading ? <Loading /> : current && query.isError ? <ErrorState error={query.error} retry={query.refetch} /> : data && <ValidationResults key={current?.cursor ?? "first"} data={data} paged={!!first.next_cursor || !!current} />}
+    {navigation}
+  </div>;
+}
+
 function ValidationProject({ projectId, findingId }: { projectId: string; findingId?: string }) {
   const { t } = useI18n();
   const client = useQueryClient();
-  const query = useQuery({ queryKey: ["findings", projectId], queryFn: () => api.findings(projectId) });
+  const query = useQuery({
+    queryKey: findingId ? ["findings", projectId, "linked", findingId] : ["findings", projectId, "list"],
+    queryFn: async () => {
+      const page = await api.findingsPage(projectId);
+      if (!findingId) return page;
+      // Resolve a deep link without walking every cursor. Keep latest-run semantics.
+      try {
+        const finding = await api.finding(findingId);
+        return { ...page, items: finding.project_id === projectId && finding.validation_run_id === page.run?.id ? [finding] : [], next_cursor: null };
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return { ...page, items: [], next_cursor: null };
+        throw error;
+      }
+    },
+  });
   const mutationKey = [...validationActionKey(projectId), "run"];
   const busy = useIsMutating({ mutationKey: validationActionKey(projectId) }) > 0;
   const running = useIsMutating({ mutationKey, exact: true }) > 0;
@@ -79,7 +143,7 @@ function ValidationProject({ projectId, findingId }: { projectId: string; findin
     {USE_MOCKS && <p className="dataset-note">{t.validation.mockNote}</p>}
     <ApiProblem error={mutation.error} />
     {mutation.error && (!(mutation.error instanceof ApiError) || mutation.error.status >= 500) && <p role="status" className="small muted">{t.validation.runUncertain}</p>}
-    {query.isPending ? <Loading /> : query.isError ? <ErrorState retry={query.refetch} error={query.error} /> : <ValidationResults data={query.data} findingId={findingId} />}
+    {query.isPending ? <Loading /> : query.isError ? <ErrorState retry={query.refetch} error={query.error} /> : <>{findingId || !query.data.run ? <ValidationResults data={query.data} findingId={findingId} /> : <PagedValidationResults key={query.data.run.id} first={query.data} busy={busy} />}</>}
   </>;
 }
 

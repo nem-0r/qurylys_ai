@@ -67,7 +67,7 @@ describe.each(["ru", "kk"] as const)("%s interface workflows", (locale) => {
     ["settings", createElement(SettingsPage), t.settings.title],
     ["not found", createElement(NotFound), t.common.notFound],
   ])("renders translated %s screen controls", (_name, child, expected) => {
-    const html = render(locale, child, (client) => client.setQueryData(["findings", "p"], validation));
+    const html = render(locale, child, (client) => client.setQueryData(["findings", "p", "list"], validation));
     expect(html).toContain(expected);
     expect(html).not.toContain("<script>");
   });
