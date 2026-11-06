@@ -43,6 +43,70 @@ from qurylys.document_processing.tables.vocab import (
 )
 
 ROW_KINDS = ("item", "section", "subtotal", "total", "vat", "total_with_vat")
+COST_COMPONENT_FLAG = "cost_component"
+# Overheads and profit are added on top of the direct costs and are part of the section total;
+# the other components (labour / machines / materials / "of which") break a position's cost
+# down, so adding them to the position would count the same money twice.
+COST_ADDITIVE_FLAG = "cost_additive"
+_COST_ADDITIVE = re.compile(
+    r"^(?:накладные\s+расходы|сметная\s+прибыль|плановые\s+накопления"
+    r"|үстеме\s+шығыс|сметалық\s+пайда|жоспарлы\s+жинақтар)",
+    re.IGNORECASE,
+)
+# Cost-structure rows of local estimates (RU / KK): overheads, profit, labour / machines /
+# materials breakdown, "of which" lines. They carry a price and a total but no unit and no
+# quantity, so they are not work items. Bounded vocabulary, anchored at the start of the
+# description; bare "материалы" / "машины" only count as a whole label (or before a comma).
+_COST_COMPONENT = re.compile(
+    r"""^(?:
+        в\s*т\s*о\s*м\s+ч\s*и\s*с\s*л\s*е | в\s*т\.\s*ч\b | из\s+них\b
+      | оның\s+ішінде | соның\s+ішінде | оның\s+ішінен
+      | (?:итого|всего|жиыны|барлығы)?\s*(?:прямые|тікелей)\s+(?:затраты|шығыс)
+      | (?:всего|барлығы)\s+по\s+позиции | позиция\s+бойынша\s+барлығы
+      | (?:всего|итого)\s+(?:с|вместе\s+с)\s+накладными
+      | накладные\s+расходы | үстеме\s+шығыс
+      | сметная\s+прибыль | сметалық\s+пайда
+      | плановые\s+накопления | жоспарлы\s+жинақтар
+      | сметная\s+заработная\s+плата | сметалық\s+жалақы
+      | фот\b | фонд\s+оплаты\s+труда
+      | (?:оплата|заработная\s+плата|зарплата)\b | еңбекақы | жалақы\b
+      | затраты\s+(?:на\s+)?(?:оплату\s+)?труд | затраты\s+труда
+      | жұмысшылар\w*\s+еңбег | еңбек\s+шығыны | еңбекке\s+жұмсалған
+      | нормативная\s+трудоемкость | нормативтік\s+еңбек\s*сыйымдылығы
+      | эксплуатация\s+машин | машины\s+и\s+механизмы | машиналар\s+мен\s+механизмдер
+      | машиналарды\s+пайдалану
+      | материалы\s*(?:[,;:(]|$) | материалы\s+и\s+изделия | материалдар\s*(?:[,;:(]|$)
+      | материалы,?\s+изделия | материалдар,?\s+бұйымдар
+      | (?:ндс|ққс)\b
+    )""",
+    re.IGNORECASE | re.VERBOSE,
+)
+# On a row whose unit cell holds the currency ("Тенге" printed as the unit of a money line) these
+# category labels are cost lines too; without a currency unit they may be real positions.
+_MONEY_LINE = re.compile(r"^(?:оборудование|перевозки)\b", re.IGNORECASE)
+UNIT_COLUMN_SUSPECT_FLAG = "unit_column_suspect"
+_CURRENCY_UNIT = re.compile(r"^(?:в)?(?:тенге|теңге|тг|тнг|руб|рублей|₸|kzt)\.?$", re.IGNORECASE)
+_LEADING_PUNCT = re.compile(r"^[\s\-–—•*·:.,;]+")
+
+
+def is_currency_unit(unit: str | None) -> bool:
+    """The unit cell holds a currency word ("Тенге", "т енге", "в тенге"), not a unit of work."""
+    return bool(unit) and _CURRENCY_UNIT.match("".join((unit or "").split())) is not None
+
+
+def cost_component_flags(description: str | None, *, money_unit: bool = False) -> tuple[str, ...]:
+    """Flags for a cost-structure label (see ``_COST_COMPONENT``), empty when it is none. The
+    caller checks that the row has no quantity and a unit that is empty or a currency word."""
+    text = _LEADING_PUNCT.sub("", " ".join((description or "").split()))
+    if not text:
+        return ()
+    if _COST_COMPONENT.match(text) is None and not (money_unit and _MONEY_LINE.match(text)):
+        return ()
+    if _COST_ADDITIVE.match(text):
+        return (COST_COMPONENT_FLAG, COST_ADDITIVE_FLAG)
+    return (COST_COMPONENT_FLAG,)
+
+
 _TOTAL_START = re.compile(
     r"^\s*(?:в\s+том\s+числе|итого|всего|жиыны|барлығы|жалпы|ндс|ққс|без\s+ндс|с\s+ндс)",
     re.IGNORECASE,
@@ -276,6 +340,12 @@ class _Builder:
         if kind == "item" and d.code_from_row_no:
             flags.append("code_is_row_number")
         flags += d.schema_flags
+        if kind == "item":
+            money_unit = is_currency_unit(t["unit"])
+            if money_unit:
+                flags.append(UNIT_COLUMN_SUSPECT_FLAG)
+            if not t["quantity"] and (money_unit or not t["unit"]):
+                flags += cost_component_flags(t["description"], money_unit=money_unit)
         unit_raw = t["unit"] or None
         rec = BoqLineRecord(
             row_index=len(self.records),

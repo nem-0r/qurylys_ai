@@ -97,6 +97,9 @@ def _line_ids(*lines: LineIn) -> tuple[Any, ...]:
 
 
 SUBLINE_FLAG = "resource_subline"
+COST_FLAG = "cost_component"
+COST_ADDITIVE_FLAG = "cost_additive"
+UNIT_SUSPECT_FLAG = "unit_column_suspect"
 THOUSAND_FLAG = "cost_unit:thousand"
 _THOUSAND = Decimal(1000)
 
@@ -110,6 +113,22 @@ def _priced_items(doc: BoqDoc) -> list[LineIn]:
     parent's cost down instead of adding to it, so they never take part in missing-value,
     line-arithmetic, duplicate or sum rules."""
     return [ln for ln in _items(doc) if SUBLINE_FLAG not in ln.flags]
+
+
+def _counts_in_sums(ln: LineIn) -> bool:
+    """Whether an item's total takes part in item-sum / section-subtotal / contract comparison.
+
+    Cost-structure rows (labour, machines, materials, "of which", direct-cost subtotals) break
+    a position's cost down: its total already contains them, so adding them double counts.
+    Overheads and profit (``cost_additive``) are added on top of the direct costs and are part
+    of the section total, so they stay in the sums."""
+    if SUBLINE_FLAG in ln.flags:
+        return False
+    return COST_FLAG not in ln.flags or COST_ADDITIVE_FLAG in ln.flags
+
+
+def _summable_items(doc: BoqDoc) -> list[LineIn]:
+    return [ln for ln in _items(doc) if _counts_in_sums(ln)]
 
 
 def _text_only(ln: LineIn) -> bool:
@@ -291,7 +310,8 @@ def _boq_line_findings(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]
             if f not in bad_fields
             and not (getattr(ln, _RAW_ATTR.get(f, f if f != "unit" else "unit_raw")) or "").strip()
         ]
-        if missing and SUBLINE_FLAG not in ln.flags and not _text_only(ln):
+        is_cost = COST_FLAG in ln.flags  # a cost-structure row, not a work item
+        if missing and SUBLINE_FLAG not in ln.flags and not is_cost and not _text_only(ln):
             out.append(
                 FindingDraft(
                     "boq.missing_value.v1",
@@ -310,7 +330,7 @@ def _boq_line_findings(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]
                 )
             )
         q, p = ln.quantity, ln.unit_price
-        if SUBLINE_FLAG not in ln.flags:
+        if SUBLINE_FLAG not in ln.flags and not is_cost:
             arith = _line_arithmetic(doc, ln, cfg, base)
             if arith is not None:
                 out.append(arith)
@@ -335,7 +355,13 @@ def _boq_line_findings(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]
                     )
                 )
         # lines stored by an older extraction carry no normalized unit: re-read the raw text
-        if ln.unit_raw and ln.unit_normalized is None and normalize_unit(ln.unit_raw) is None:
+        if (
+            ln.unit_raw
+            and not is_cost
+            and UNIT_SUSPECT_FLAG not in ln.flags  # a currency word, not a unit
+            and ln.unit_normalized is None
+            and normalize_unit(ln.unit_raw) is None
+        ):
             out.append(
                 FindingDraft(
                     "boq.unknown_unit.v1",
@@ -393,7 +419,7 @@ def _duplicate_codes(doc: BoqDoc) -> list[FindingDraft]:
 def _sums(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
     out: list[FindingDraft] = []
     did = doc.document_id
-    items = _priced_items(doc)
+    items = _summable_items(doc)
     totals = [ln for ln in doc.lines if ln.row_kind == "total" and ln.line_total is not None]
     unknown = [ln.row_index for ln in items if ln.line_total is None]
     if totals and not unknown:
@@ -465,7 +491,7 @@ def _sums(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
     incomplete = False
     for ln in doc.lines:
         if ln.row_kind == "item":
-            if SUBLINE_FLAG in ln.flags:
+            if not _counts_in_sums(ln):
                 continue
             if ln.line_total is None:
                 incomplete = True
@@ -686,7 +712,7 @@ def _variant_label(v: vat_mod.Variant) -> str:
 
 
 def _boq_values(boq: BoqDoc) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
-    items = _priced_items(boq)
+    items = _summable_items(boq)
     computed = (
         exact_sum([ln.line_total for ln in items if ln.line_total is not None])
         if items and all(ln.line_total is not None for ln in items)
