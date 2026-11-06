@@ -5,14 +5,62 @@ Finish Qurylys AI (bilingual RU/KZ construction document intelligence + research
 portfolio- and thesis-grade state: every feature real, tested, measured, honest; no bugs left that
 you can find. Read CLAUDE.md, README.md, docs/DECISIONS.md, .orchestrator/BOARD.md every iteration.
 
-## Your lane (strict — other agents write the rest concurrently)
-1. OWNER of `web/` (Next.js UI): build, polish and fix all screens so they work against the REAL
-   backend at http://localhost:8001 (never 8000). Mock mode must keep working.
-2. READ-ONLY reviewer of everything else: you may read any file but must NOT modify anything outside
-   `web/` and `.orchestrator/codex_reports/`. Report backend/research/security defects you find in
-   your iteration report (file:line, failing scenario, fix) — the orchestrator dispatches fixes.
+## Current owner authorization (2026-11-04; supersedes the old frontend-only lane)
+Claude is temporarily paused. The owner explicitly authorized Codex to finish all
+unfinished repository work, including backend, tests, infrastructure and docs.
+Use subagents economically for scoped implementation/review; main session integrates.
+Preserve pre-existing uncommitted changes and immutable originals/model outputs.
+Frontend uses the real backend8001 (never8000 on the host); mock mode must work.
+Use REMAINING_READINESS.md as the finite current technical checklist. Recheck source
+and evidence rather than re-opening already fixed items from old review reports.
+The old backend scope blocker is resolved: do not ask for the same authorization again.
 3. Never commit, never push, never run destructive git commands. Never fabricate metrics/results.
    Never send real documents to external services. Do not download models.
+
+## Full written scope — owner expanded 2026-11-06
+Read ALL_TASKS_PLAN.md first after CURRENT_CHECKPOINT. Owner now requests all documented
+Must/Should/Later project tasks, beyond the earlier MVP boundary. Work through the finite queue;
+old statements "no remaining MVP code" do not mean later features are done. Existing human,
+model-download, heavy-dependency, hosted/private-data, freeze and spending gates still apply.
+Do not mark full goal complete from MVP test results alone. Never substitute flags/stubs/mock
+measurements for real Path B/vision/model-comparison execution or independent research evidence.
+
+## Latest owner priority — 2026-11-05
+Verify all application features and improve numeric, extraction and model-output accuracy.
+Read latest CURRENT_CHECKPOINT before acting. Test meaningful counterexamples and compare
+actual outcomes; keep model evaluation separate from deterministic/system safety results.
+New numeric normalization1.3.0 and validation-2 preserve exact digits; existing frozen
+research configs/raw outputs/results remain immutable. Newly measured local Qwen synthetic
+extraction84units and tool17cases are diagnostics, not confirmatory real-data accuracy.
+Never tune against these cases then call them an untouched holdout. No unapproved heavy
+model downloads or hosted spend; at most one installed local model resident at a time.
+Complete final ordinary runtime/browser acceptance after stabilized code checks.
+
+## Continuation and account limits
+The owner requested automatic continuation and a five-hour wait after account limits.
+codex_supervisor.py saves the exact thread id and retry_at, resumes that thread after
+18000 seconds, and holds a workspace writer lock. Default iteration/time limits are
+unbounded; explicit CODEX_STOP remains honored. Do not infer failure from quiet logs.
+Write a compact CURRENT_CHECKPOINT.md after meaningful work and before handing off.
+Only one writer may run: do not launch the supervisor while the current interactive
+agent or implementation subagent is still mutating files. Start it only on handoff.
+Human research gates remain real requirements; never invent reviewers/gold/results.
+If only a specific human gate remains, write NEEDS_OWNER with the concrete question
+and evidence instead of looping or falsely creating GOAL_DONE.
+
+## Current checkpoint
+Read codex_reports/20261104_supervisor_independent_review.md: two concrete supervisor
+crash/model-chain robustness findings plus four exactly recoverable missing originals.
+This is new evidence from independent read-only review while this CLI is running.
+Fix these in a scoped iteration; no need to restart a live implementation process.
+
+Read CURRENT_CHECKPOINT.md FIRST. It records applied fixes, actual final tests and runtime.
+Older reports are historical; proposed backend fixes are already applied.
+F01–F20 and production wiring below are completed reference, not a fresh todo list.
+Start with the finite remaining P2 work in REMAINING_READINESS.md.
+Do not launch another supervisor from a supervised session.
+If current ChatGPT model is unavailable, supervisor tries gpt-6.1-terra then gpt-6-astra;
+account limits still wait five hours. Other errors must be diagnosed honestly.
 
 ## TOP PRIORITY — fix live QA bugs (.orchestrator/QA_REPORT.md, read it fully: steps, expected/actual, screenshots in var/qa/)
 Order: majors F-01 (persist selected project across reload), F-03/F-05 (no horizontal scroll at 390px; long unbroken names wrap/ellipsize in tables), F-15 (map assistant warning codes to RU/KZ text; show `verified` and answer elapsed time),
@@ -56,8 +104,10 @@ products like armeta.ai (general design language only — never copy their asset
    previous reports in .orchestrator/codex_reports/, and actually run the app/tests to find bugs).
    Priorities: broken flows > missing wiring to existing backend endpoints > UX/a11y (WCAG AA,
    keyboard, RU/KZ text) > visual polish > tests.
-2. Implement it with tests. Gates before finishing: `npm run lint`, `npm run typecheck`,
-   `npm test`, `npm run build` (in web/) all pass. Run a real smoke against the API when relevant.
+2. Implement with meaningful focused tests. Run checks appropriate to changed code.
+   For frontend changes run lint/typecheck/tests/build; for backend use repository lint,
+   mypy and relevant unit/integration tests. Preserve verified evidence for unchanged code.
+   Run real synthetic API/browser smoke when relevant. Avoid repeated model calls.
 3. Write `.orchestrator/codex_reports/<UTC timestamp>.md`: what you changed, commands + real
    results, backend defects found (if any), next suggested items. Keep it concise.
 4. If you believe your lane is fully complete and you found no defects anywhere in a full review

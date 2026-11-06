@@ -2,7 +2,8 @@
 
 Target: a single Ubuntu 22.04/24.04 server, 16 GB RAM, 4+ vCPU, 100+ GB SSD, no GPU. Everything
 runs in Docker Compose (`infra/docker-compose.prod.yml`): Postgres, Redis, Qdrant, API, Celery
-worker, Celery beat, web, Caddy (automatic TLS) and optionally Ollama. Day-2 procedures:
+workers, Celery beat, web and Caddy (automatic TLS). Optional local Ollama needs a larger host
+(24 GiB minimum by configured ceilings); it is outside the 16 GiB base budget. Day-2 procedures:
 `docs/OPERATIONS.md`.
 
 ## 0. What you get
@@ -10,7 +11,7 @@ worker, Celery beat, web, Caddy (automatic TLS) and optionally Ollama. Day-2 pro
 ```
 internet -> Caddy :443 (TLS, basic auth) -+-> web  (Next.js standalone)
                                           +-> api  (FastAPI)  -> postgres / redis / qdrant / ollama
-                          worker-control / worker-pipeline / worker-index (Celery solo, one queue group each) + beat (sweepers)  -> same services, shared `storage` volume
+                          worker-control / worker-pipeline / worker-index / worker-research (independent Celery solo consumers) + beat (sweepers)  -> same services, shared `storage` volume
 ```
 
 Only 80/443 are published (Qdrant is bound to 127.0.0.1 for backups). Postgres and Redis are not
@@ -82,6 +83,10 @@ Do **not** run the scripts through `worker-pipeline` with `sh -c`: that fails on
 
 ### Optional: local LLM (Ollama)
 
+Use a host with at least 24 GiB RAM for this profile. The default 16 GiB deployment uses rules/mock
+providers or an explicitly configured and authorised model endpoint outside this host. This does
+not authorise hosted calls or sending private documents to external services.
+
 ```sh
 make prod-up PROFILES="--profile llm"
 docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod exec ollama \
@@ -104,15 +109,26 @@ docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod exec 
 | qdrant | 1.5 GB | |
 | api | 2 GB | one uvicorn process (one E5 copy) |
 | worker-pipeline | 4 GB | OCR + PDF child (3 GB cap); queue `pipeline` (+ legacy `celery`) |
-| worker-index | 1.5 GB | E5 embedding + research batches; queues `index`, `research` |
+| worker-index | 1.5 GB | E5 embedding; queue `index` only |
+| worker-research | 512 MB | HTTP model calls; queue `research` only; no in-process model |
 | worker-control | 256 MB | sweepers, reconcilers, purge, heartbeat; queue `control` only |
 | beat | 320 MB | |
 | web / caddy | 640 / 192 MB | |
 | ollama (profile) | 6 GB | |
 
-Total with Ollama about 14 GB of limits; typical use is well below. Do not raise `--workers` on the
-API or add worker containers without budgeting another ~1-4 GB each (finding #16: every process
-loads its own embedder).
+Default steady services total **12.69 GiB** of limits, leaving about 3.3 GiB on a 16 GiB host for the
+OS and page cache. With local Ollama they total **18.69 GiB**, so provision at least 24 GiB. The
+one-shot migration adds 512 MiB; norms rebuilding adds 3 GiB and should run in a maintenance window
+with heavy workers stopped. These are configured ceilings, not measured resident memory or a
+throughput guarantee. The full production topology is not sized for an 8 GiB host; the combined
+development worker remains available for local demos.
+
+Research and index consumers run independently, so a provider call occupying the research solo
+worker does not block queued indexing. CPU, database, Qdrant and external provider contention can
+still increase latency; measure the deployed workload before promising an indexing SLO. The
+model-free queue-isolation regression is `cd backend && uv run pytest tests/unit/test_prod_worker_fairness.py`.
+Do not raise `--workers` on the API or add worker containers without budgeting another ~1-4 GB each
+(finding #16: every embedding process loads its own E5 copy).
 
 ## 5. Routing (BFF only)
 

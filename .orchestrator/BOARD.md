@@ -2,6 +2,25 @@
 Statuses: todo | doing | review | done | blocked. Owner: codex | sonnet:<agent> | haiku:<agent> | opus:main.
 Every task is done only when its acceptance check was RUN and passed (record evidence).
 
+## Current audit — 2026-11-05
+The historical log below is retained as history. Latest authority: CURRENT_CHECKPOINT.md,
+REMAINING_READINESS.md and docs/QUALITY_VERIFICATION_2026-11-05.md. Backend scope is authorized;
+Claude is paused. Never restore the obsolete NEXT_PUBLIC_API_TOKEN guidance: the current BFF
+attaches the token only on the server. Migration head is0010. No commits/push are authorized.
+
+Current code checks:1226backendunit+267integration passed; frontend829tests/lint/types/build;
+ordinary3100/8001 live synthetic upload/evidence/review/validation-2 passed. These checks predate
+the two new unfinished integrations below; record their final verification separately.
+
+| Item | Owner | Status | Acceptance |
+|---|---|---|---|
+| Production field-name consistency in assistant prompts/tools/eval fixtures | codex | done |82focusedtests +3actualQwenanswers with correctpage/bbox; source/metric nuance in completion audit |
+| Per-stage job status API → RU/KK UI (PRD F03) | codex:api_error_qa | done |latest-attempt stages; real partialpipeline/API+RU/KKrender regressions; actual390pxbrowser verification |
+| Research Lab persisted CSV/JSON export API → UI (PRD F09) | codex:chat_qa | done |authenticated pinned/hash-verified downloads; DB-lifecycle/API/UI tests +actualbrowserdownloads |
+| Qdrant client/server compatibility | codex | done |client1.15.1/server1.15.4;1238unit+30affectedintegration+mypy163+frozenlockcheck pass |
+| Historical missing originals | owner/source needed | blocked |21exact PDF bytes by storedSHA256/size;4alreadyrestored; never fabricate/delete history |
+| Real-data/research/VLM/Paddle/production acceptance | owner/data/environment gates | blocked |DECISIONS.md approvals, real independentgold, finalruns, targetdeployment evidence; no fake results |
+
 ## W1 — vertical slice (target 2026-11-10)
 | ID | Task | Owner | Status | Acceptance |
 |---|---|---|---|---|
@@ -17,8 +36,8 @@ Every task is done only when its acceptance check was RUN and passed (record evi
 | W1-10 | Synthetic contract PDFs generator (RU, KZ, mixed, rotated) | haiku:docs-writer→sonnet | done | fixtures in datasets/synthetic |
 | W1-11 | Fields/pages/file endpoints + review (append-only) | sonnet:backend-engineer | done | API tests |
 | W1-12 | Wire frontend Document Analyzer to real API, highlight evidence | codex | done | E2E: upload → see highlight |
-| W1-13 | Independent review of W1 | codex review + sonnet:code-reviewer | todo | blocking findings fixed |
-| W1-14 | Owner explanation + exercise (Russian) | opus:main | todo | delivered |
+| W1-13 | Independent review of W1 | codex review + sonnet:code-reviewer | done | blocking findings fixed; latest evidence docs/COMPLETION_AUDIT_2026-11-05.md |
+| W1-14 | Owner explanation + exercise (Russian) | codex | done | delivered in codex_reports/OWNER_WALKTHROUGH_20261105.md; linked in completion handoff |
 
 ## W2 — LLM layer + Research Path A (target 2026-11-17)
 LlmProvider (mock/ollama/hosted) + BudgetGuard; structured extraction schemas; research tables; dataset import + provenance; glossary; condition variants; gold annotation workflow (2 reviewers); experiment config freeze; randomized runner with repetition idempotency; normalization; scoring; bootstrap CI; exports; pilot run (5 excerpts) — HUMAN GATE before freeze.

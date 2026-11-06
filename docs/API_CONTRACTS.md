@@ -71,8 +71,14 @@ Status: v1, synced with the implemented code (2026-11-04). Where this document a
  "status": "PENDING|QUEUED|PROCESSING|COMPLETED|PARTIALLY_COMPLETED|FAILED|CANCELLED|RETRYING",
  "cancel_requested": false, "attempts": 1,
  "error": {"category": "corrupt_pdf", "message": "…"} | null,
- "stage_timings": {"inspect": 12, "text": 140} | null, "created_at": "…", "finished_at": "…" | null}
-// stage_timings keys are job_stage names (inspect, text, ocr, extract today; see BP-03).
+ "stage_timings": {"inspect": 12, "text": 140} | null,
+ "latest_attempt_no": 1 | null,
+ "stages": [{"stage": "text", "status": "succeeded|failed|skipped",
+             "duration_ms": 140 | null, "error_code": "stage_failed" | null}],
+ "created_at": "…", "finished_at": "…" | null}
+// stages are persisted facts from latest_attempt_no, not inferred from timings.
+// Empty stages means no recorded details yet; it does not mean every stage succeeded.
+// Native/provider error text is not exposed. Timings and stage rows use the same attempt.
 
 // Evidence
 {"page_no": 1, "bbox": [72.0, 140.5, 310.2, 156.0], "page_width": 595.3, "page_height": 841.9,
@@ -103,8 +109,14 @@ Decimal fields are always strings; money is presented with scale 2.
 | Method | Path | Body | Response |
 |---|---|---|---|
 | POST | `/projects` | `{"name": "ЖК Нурлы", "description": null, "allow_hosted_llm": false}` (name 1-120 chars) | 201 Project |
-| GET | `/projects` | - | 200 page of Project |
-| GET | `/projects/{id}` | - | 200 Project `{id, name, description, allow_hosted_llm, document_count, created_at}` |
+| GET | `/projects` | `?archived=active\|archived\|all&limit=&cursor=` (default `active`; filter precedes keyset pagination) | 200 page of Project |
+| GET | `/projects/{id}` | - | 200 Project `{id, name, description, allow_hosted_llm, document_count, archived_at, created_at}` |
+| PATCH | `/projects/{id}` | Partial `name`, `description` (nullable), `allow_hosted_llm` (strict boolean); omitted values stay unchanged. Unknown fields rejected. | 200 Project |
+| POST | `/projects/{id}/archive` | No body; idempotent | 200 Project with `archived_at` |
+| POST | `/projects/{id}/restore` | No body; idempotent | 200 Project with `archived_at: null` |
+
+Archive only organizes visibility: the project, documents, history, uploads and other existing operations remain accessible by ID. It neither deletes data nor introduces read-only authorization. Archive/restore and changed settings are audited atomically; settings audit payloads contain changed field names only. Hosted model permission defaults to false and changes only when explicitly submitted. The UI confirms archive/restore and moves the active selection to another active project when the selected project is archived. A default-language setting is not implemented.
+
 
 ## Documents and jobs (Implemented)
 
@@ -167,9 +179,11 @@ Finding: `{id, validation_run_id, project_id, document_id, category (missing\|ar
 
 Tools available to the model (read-only): `search_documents`, `search_norms`, `get_document_metadata`, `get_extracted_fields`, `retrieve_source_evidence`, `calculate_boq_line` (Decimal), `list_findings`. The project id is bound server-side, never taken from the model. Limits: 6 model iterations, 12 tool calls, 60 s total per turn.
 
-## Research (Implemented: experiments and runs; the rest is CLI-only or planned)
+## Research (Implemented: experiments, runs and persisted result downloads)
 
-Router prefix `/api/v1/research`. Dataset import, validation, scoring, analysis and export run through the `qurylys-research` CLI, not HTTP.
+Router prefix `/api/v1/research`. Dataset import, validation, scoring and analysis generation
+run through the `qurylys-research` CLI. HTTP/UI can download already persisted analysis results;
+downloads do not start analysis, model calls or freeze operations.
 
 | Method | Path | Notes |
 |---|---|---|
@@ -181,11 +195,12 @@ Router prefix `/api/v1/research`. Dataset import, validation, scoring, analysis 
 | POST | `/research/runs/{id}/start` | → 202 and enqueues a Celery task. Allowed from `planned`, `incomplete`, `paused` |
 | POST | `/research/runs/{id}/pause` · `/resume` · `/cancel` | `pause`: in_progress → paused; `resume`: → 202 and re-enqueue; `cancel` keeps all rows. Illegal moves: 409 `invalid-run-transition` |
 | GET | `/research/runs/{id}/analysis` | latest persisted analysis of the run exactly as exported (`analysis_run_ids`, `analysis_plan_sha256`, condition accuracy with CIs, contrasts); never recomputed by the API |
+| GET | `/research/runs/{id}/exports/{filename}` | authenticated download of a registered CSV, `analysis.json` (verified persisted result rows) or `manifest.json` (sanitized DB receipt). Optional `?analysis_id=<uuid>` pins both analysis and download to the displayed snapshot and must belong to the run. Unknown filename:404; missing/corrupt/oversized artifact:409. CSV bytes are SHA-256 verified and unchanged; JSON includes no server filesystem paths. The legacy unhashed disk manifest is not served. Downloads are bounded to64MiB per CSV and100000parsed rows. |
 | GET | `/research/runs/{id}/calls` | page of calls in execution order, `?status=pending\|started\|terminal&include_raw=false`; `include_raw=true` returns the immutable raw model output |
 
 Run statuses: `planned`, `in_progress`, `paused`, `completed`, `incomplete`, `failed`, `cancelled`. Call statuses: `pending`, `started`, `terminal`; call outcomes: `ok`, `invalid_json`, `schema_error`, `infra_failure`.
 
-**Planned, not mounted** (use the CLI): `GET /research/datasets`, `GET .../export`. The analysis output (CLI `analyze`/`export`) contains condition accuracy with bootstrap CIs and contrasts. Contrast sign convention is fixed in code: C1 = pooled **VARIANT minus STANDARD**, C2 = KZ_S minus RU_S, C3 = MIX_S minus RU_S, all in percentage points. `GET /research/runs/{id}/analysis` exposes the same `contrast_id` rows (there is no `standard_minus_variant` field).
+**Planned, not mounted** (use the CLI): `GET /research/datasets`. The analysis output (CLI `analyze`/`export`) contains condition accuracy with bootstrap CIs and contrasts. Contrast sign convention is fixed in code: C1 = pooled **VARIANT minus STANDARD**, C2 = KZ_S minus RU_S, C3 = MIX_S minus RU_S, all in percentage points. `GET /research/runs/{id}/analysis` exposes the same `contrast_id` rows (there is no `standard_minus_variant` field).
 
 ## System endpoints (Implemented)
 

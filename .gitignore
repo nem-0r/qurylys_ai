@@ -26,3 +26,9 @@ datasets/research/*
 !.env.prod.example
 backups/
 celerybeat-schedule*
+
+# Codex scratch artifacts
+.orchestrator/codex_reports/*.log
+.orchestrator/codex_reports/*.patch
+.orchestrator/codex_reports/*baseline*.json
+.orchestrator/codex_reports/backend_proposal/

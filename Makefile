@@ -52,7 +52,7 @@ dev-all: ## Print the processes a complete dev stack needs (run each in its own 
 	@echo "make web      # UI on :$(WEB_PORT)"
 
 web: ## Next.js dev server on $(WEB_PORT) against the API on $(API_PORT)
-	cd web && NEXT_PUBLIC_API_URL=http://localhost:$(API_PORT) npm run dev -- --port $(WEB_PORT)
+	cd web && QURYLYS_API_URL=http://localhost:$(API_PORT) npm run dev -- --port $(WEB_PORT)
 
 test: ## Backend unit tests + web tests (no services needed)
 	$(UV) pytest

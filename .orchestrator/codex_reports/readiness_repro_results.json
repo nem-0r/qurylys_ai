@@ -1,0 +1,10 @@
+{
+  "ocr_failure_returned_as_successful_empty_text": true,
+  "empty_failed_text_triggers_old_index_cleanup": true,
+  "failed_text_index_result": {
+    "status": "indexed",
+    "chunks": 0
+  },
+  "failed_null_version_selected_for_fresh_retry": true,
+  "terminal_only_idle_run_excluded_from_recovery": true
+}

@@ -186,7 +186,7 @@ flowchart TD
   1. UI submits `POST /api/v1/projects`.
   2. System validates input.
   3. System inserts project with `created_at`, `id` (UUID), `hosted_llm_allowed`.
-  4. (Planned) audit event `project.created`; there is no `audit_event` table yet.
+  4. System appends `project.created` to the append-only audit ledger in the same transaction.
   5. System returns the project; UI opens the empty workspace (empty-state, no fake counters).
 - **Alternative flows**
   - A1 Duplicate name: allowed (names are not unique); UI shows creation time to disambiguate.
@@ -194,7 +194,7 @@ flowchart TD
 - **Failure flows**
   - F1 Validation error (empty/too-long name, bad flag type): 422 with field-level errors; nothing stored.
   - F2 DB unavailable: 503; UI keeps form content.
-- **State transitions**: project `ACTIVE` (only state in MVP); archive is Later.
+- **State transitions**: active <-> archived (`archived_at`). Archive/restore is idempotent and changes list visibility only; data and operations remain available by ID. `GET /projects` defaults to active; `archived=archived|all` exposes the other views. `PATCH /projects/{id}` edits only explicitly supplied name, description and hosted-model permission; there is no default-language setting. Archive/restore is confirmed in the UI and settings audit contains field names only.
 - **Output**: project record; empty workspace.
 - **Audit trail**: `project.created` (actor=local-user, timestamp, payload with flags incl. `hosted_llm_allowed`). Later changes to `hosted_llm_allowed` are audited too.
 - **Acceptance criteria**

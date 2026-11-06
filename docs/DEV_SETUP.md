@@ -77,15 +77,17 @@ OCR integration tests skip themselves when the data is missing. Details and meas
 
 ```sh
 cd web
-cp .env.example .env.local     # NEXT_PUBLIC_API_URL=http://localhost:8001
+cp .env.example .env.local     # QURYLYS_API_URL=http://localhost:8001
 npm ci
-make web                       # from repo root; sets NEXT_PUBLIC_API_URL and port 3000
+cd .. && make web              # from repo root; server-side proxy to API8001, UI3000
 ```
 
-Set `NEXT_PUBLIC_USE_MOCKS=true` to run the UI with in-browser synthetic data and no backend.
-`NEXT_PUBLIC_*` values are compiled into the bundle: restart/rebuild after changing them. Note
-that `web/README.md` still mentions port 8000 in one example; the `.env.example` value (8001) is
-the one in use.
+Set `NEXT_PUBLIC_USE_MOCKS=true` to run the UI with in-browser synthetic data and no backend;
+this client variable requires a rebuild. Browser requests use same-origin `/api/v1/*`.
+The Next.js server forwards them to `QURYLYS_API_URL` (default `http://localhost:8001`)
+and attaches the server-only `QURYLYS_API_TOKEN` when configured. Use the same token as
+the backend and restart Next.js after server environment changes. Never put a token in
+`NEXT_PUBLIC_*`. See `web/README.md` for proxy and browser-test details.
 
 ## 6. Environment variables
 
@@ -95,7 +97,9 @@ All backend settings use the `QURYLYS_` prefix and can be placed in `backend/.en
 |---|---|---|
 | `QURYLYS_DATABASE_URL` | `postgresql+psycopg://qurylys:qurylys@localhost:5432/qurylys` | SQLAlchemy URL; also used by Alembic |
 | `QURYLYS_REDIS_URL` | `redis://localhost:6379/0` | Celery broker |
-| `QURYLYS_CORS_ORIGINS` | `["http://localhost:3000"]` | JSON list of allowed web origins. Change it when the web app runs on another port/host, otherwise browser requests fail with CORS errors |
+| `QURYLYS_CORS_ORIGINS` | `["http://localhost:3000"]` | JSON list of allowed web origins. For direct API clients only; the browser uses the same-origin Next.js proxy |
+| `QURYLYS_API_URL` | `http://localhost:8001` | Next.js server-only upstream origin |
+| `QURYLYS_API_TOKEN` | unset | Shared backend token; set on both backend and Next.js server, never in browser variables |
 | `QURYLYS_STORAGE_ROOT` | `../var/storage` | Original uploads; relative paths resolve against `backend/` |
 | `QURYLYS_MAX_UPLOAD_BYTES` | `26214400` (25 MiB) | Upload limit, enforced in middleware and while streaming |
 | `QURYLYS_JOB_MAX_ATTEMPTS` | `3` | Total attempts per processing job |

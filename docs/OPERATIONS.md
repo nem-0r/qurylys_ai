@@ -10,8 +10,8 @@ alias dc='docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.
 
 ```sh
 make prod-ps                          # everything running/healthy?
-curl -fsS localhost:8000/health/ready # (inside: dc exec api ...) database, redis, embedder
-dc logs --since 24h worker-control worker-pipeline worker-index | grep -E '"level": "(error|critical)"' | tail
+dc exec api python -c "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8000/health/ready').read().decode())"
+dc logs --since 24h worker-control worker-pipeline worker-index worker-research | grep -E '"level": "(error|critical)"' | tail
 df -h / && docker system df           # disk
 ls -1 backups | tail -3               # last backup exists and is today's
 ```
@@ -24,11 +24,12 @@ Symptoms: documents stay `QUEUED`/`PROCESSING`; `/health/ready` reports `workers
 nothing in `dc logs worker-pipeline`.
 
 Services: `worker-control` (queue `control`: sweepers, reconcilers, purge, heartbeat), `worker-pipeline` (queue
-`pipeline`: OCR/extraction), `worker-index` (queues `index`, `research`), `beat`. A busy pipeline or index worker
-never delays recovery because the sweepers run on `control`. `curl localhost:8000/health/ready` names the missing part
-(`missing_queues:index,research` = `worker-index` is down); `/metrics` shows `qurylys_queue_depth{queue=...}`.
+`pipeline`: OCR/extraction), `worker-index` (queue `index`), `worker-research` (queue `research`), `beat`.
+Research batches cannot occupy the index consumer; sweepers run independently on `control`.
+`/health/ready` names the missing part (`missing_queues:research` = research consumer absent);
+`/metrics` shows `qurylys_queue_depth{queue=...}`.
 
-1. `dc ps` - restart what is absent: `dc up -d worker-control worker-pipeline worker-index beat`.
+1. `dc ps` - restart what is absent: `dc up -d worker-control worker-pipeline worker-index worker-research beat`.
 2. **Beat must be running.** Without it nothing recovers lost jobs. `dc logs --tail 20 beat` should show
    `Scheduler: Sending due task sweep-stuck-jobs` every ~60 s.
 3. Jobs lost with the worker are republished/reclaimed by `qurylys.sweep_stuck_jobs` within
@@ -54,7 +55,7 @@ Real recovery on a fresh/broken server:
 
 1. Follow `DEPLOY.md` sections 1-3 on the new server (do not start api/workers/beat yet: `dc up -d postgres redis qdrant`).
 2. Copy the backup directory to the server and verify: `cd backups/<ts> && shasum -a 256 -c MANIFEST.sha256`.
-3. `dc stop api worker-control worker-pipeline worker-index beat web`; then restore straight into the
+3. `dc stop api worker-control worker-pipeline worker-index worker-research beat web`; then restore straight into the
    service volume (extraction runs as root in a container, so files end up owned by uid/gid 10001
    with the archived modes 0400/0600/0700; the script chowns and verifies, and fails otherwise):
    `CONFIRM=yes TARGET_DB=qurylys QDRANT_SUFFIX= TARGET_STORAGE=volume:qurylys-prod_storage infra/scripts/restore.sh backups/<ts>`.
@@ -74,12 +75,17 @@ live in `var/research_exports`: pass that in `EXTRA_PATHS`). Redis is intentiona
 
 The index is derived data; Postgres + originals are the source of truth.
 
-1. Document indexes: set `QURYLYS_INDEX_PROJECT_INDEX_VERSION` to a new value (e.g. `pd2`), `dc up -d api worker-control worker-pipeline worker-index beat`.
+1. Document indexes: set `QURYLYS_INDEX_PROJECT_INDEX_VERSION` to a new value (e.g. `pd2`), `dc up -d api worker-control worker-pipeline worker-index worker-research beat`.
    The beat task `sweep-unindexed-documents` (every 5 min, batch `sweep_batch=50`) re-enqueues every
    document whose indexed version differs. Watch progress: `dc logs -f worker-index | grep index.`
 2. Norms corpus: `dc run --rm norms   # fetch + rebuild (DEPLOY.md "Build the Qdrant index")`.
-3. Known gap (Codex finding #13): if the Qdrant volume is wiped but the DB still says `indexed` at the
-   current version, the sweeper does not notice. Bump the version as in step 1 (this forces a rebuild).
+3. The sweeper also randomly samples current-version `indexed` documents older than the grace period
+   (`QURYLYS_INDEX_VERIFY_BATCH=20`, `QURYLYS_INDEX_SWEEP_GRACE_S=120` by default). It compares exact point
+   counts filtered by document, project, index version and extraction run with the recorded chunk count;
+   mismatches and a missing collection reset the sampled document to `pending` for re-indexing. A Qdrant
+   outage leaves DB state unchanged. Sampling does not guarantee detection within one sweep, and a
+   same-count corruption within the same generation is not detected. A zero-chunk document correctly
+   remains indexed with zero points. Bump the version as in step 1 for an explicit full rebuild.
 4. Restore from snapshot instead (faster): `infra/scripts/restore.sh` with `QDRANT_SUFFIX=` and `CONFIRM=yes`.
 
 ### Ollama down / slow
@@ -121,7 +127,7 @@ database they hold locks that block the API.
 * The `migrate` service sets `PGOPTIONS="-c lock_timeout=10s -c statement_timeout=30min"`: a migration that
   cannot get its lock fails fast instead of queueing every request behind it. Re-run in a quiet moment.
 * Procedure for any release with new revisions: announce a maintenance window, `make backup`,
-  `dc stop api worker-control worker-pipeline worker-index beat` (queued work waits safely), `make prod-migrate`, `make prod-up`.
+  `dc stop api worker-control worker-pipeline worker-index worker-research beat` (queued work waits safely), `make prod-migrate`, `make prod-up`.
 * Review new migrations for: `CREATE INDEX CONCURRENTLY` (needs `autocommit_block()`), `NOT VALID` +
   later `VALIDATE CONSTRAINT`, batched backfills (10k rows per transaction), no table rewrite
   (`ALTER COLUMN TYPE`, adding a column with a volatile default).
@@ -137,11 +143,44 @@ What grows and what bounds it today:
 | Data | Bound today | Action |
 |---|---|---|
 | idempotency records | purged hourly by beat | none |
-| originals | per-project cap `QURYLYS_MAX_PROJECT_STORAGE_BYTES` (5 GB) and `MAX_DOCUMENTS_PER_PROJECT` | no global cap: watch `df`; lower caps per project |
+| originals | per-project cap `QURYLYS_MAX_PROJECT_STORAGE_BYTES` (5 GB) and `MAX_DOCUMENTS_PER_PROJECT` | shared storage admission thresholds below; immutable history retained |
 | extraction runs / BoQ / evidence / findings copies (reprocess adds new rows) | **none** | manual: see below; automated retention is a follow-up |
 | LangGraph checkpoints, budget reservations, research JSONL/exports | **none** | follow-up |
 | container logs | json-file 5 x 20 MB | none |
 | backups | `RETENTION_DAYS` (14) | tune; off-site copy keeps its own policy |
+
+Storage admission uses `QURYLYS_STORAGE_MIN_FREE_BYTES` (default 256 MiB) and
+`QURYLYS_STORAGE_MAX_BYTES` (default 50 GiB; zero disables the aggregate limit).
+Before consuming an upload/derived stream, reserve its `max_bytes` in the check;
+staging writes are serialized across processes with a filesystem lock. All regular
+files under storage count, including staging and retained uncertain originals.
+Workers recheck capacity before PDF/OCR/model pipeline execution and use bounded
+transient retries on refusal. Readiness returns storage `capacity-exhausted`/503
+when a maximum upload cannot fit. Metrics expose `qurylys_storage_free_bytes`,
+`used_bytes`, `min_free_bytes`, `max_bytes`, and `admission_available` (same prefix),
+with cached refresh and storage source-error reporting.
+
+This is admission control, not a filesystem quota or a bound on future OCR/DB/temp
+output. External writers can consume disk after a check; Postgres, model caches,
+research exports outside storage, and container volumes need separate disk monitoring.
+Capacity checks walk storage metadata (no file contents), so cost grows with file
+count; the pilot assumes a modest local filesystem and responsive kernel.
+
+Abandoned staging cleanup is an explicit operator command, **dry-run by default**:
+`cd backend && python -m qurylys.documents.storage_maintenance` (use the backend environment).
+`--apply` removes only eligible `tmp/upload-XXXXXXXX.part` regular files after the
+24-hour grace (`--grace-seconds`) and a successful current document-reference query.
+Database errors abort. Exact names, no-follow directory/file descriptors, inode
+checks and nonblocking file locks protect symlinks, hard links and active files.
+The writer retains its lease through inspection/promotion even past the grace;
+process exit releases it. Legacy temp names are deliberately left untouched.
+No automatic schedule is installed. Test cleanup runs only against temporary fixtures.
+
+Originals (including uncertain-COMMIT orphans), raw outputs, derived history,
+append-only audit rows and checkpoints are **never removed by this command**.
+A negative DB SELECT does not prove an original safe to delete: an ambiguous
+transaction may still commit. Their retention/reconciliation policy remains
+unresolved and requires explicit agreement; staging cleanup does not close that policy.
 
 Monitor: `dc exec postgres psql -U qurylys -c "select relname, pg_size_pretty(pg_total_relation_size(oid)) from pg_class where relkind='r' and relnamespace='public'::regnamespace order by pg_total_relation_size(oid) desc limit 15"`
 and `docker system df`. Alert at 70 % disk. Reclaim bloat after large deletes with `VACUUM (ANALYZE)`.
@@ -163,7 +202,7 @@ The id chain: the outermost API middleware accepts or creates `X-Request-ID`, bi
 `job_id/document_id/project_id` (`process_document`) or `document_id/run_id` (`index_document`).
 
 Query examples: `dc logs --since 1h worker-pipeline | jq -c 'select(.job_id=="<uuid>")'`; follow one request across
-services with `dc logs --since 1h api worker-pipeline worker-index | jq -c 'select(.request_id=="<id>")'`.
+services with `dc logs --since 1h api worker-pipeline worker-index worker-research | jq -c 'select(.request_id=="<id>")'`.
 
 Key events: `http.request`, `task.finished` (task, state, runtime_s, small result), `task.failed`, `job.finished`
 (outcome), `job.unexpected_error`, `job.persist_failed`, `sweeper.run` (republished, reclaimed, failed),
@@ -184,6 +223,15 @@ alerts below once Prometheus scrapes `/metrics`.
 | budget refusals | `BudgetExceededError` / `budget` in api+worker error lines | any (cap reached; owner decision) |
 | dependency down | `/health/ready` != 200 (external probe, e.g. UptimeRobot on the domain) | 2 consecutive failures |
 | disk | `df` > 80 %, backup dir has no file < 26 h old | |
+
+Readiness checks PostgreSQL through a fresh, unpooled asynchronous connection with a
+2-second client deadline covering connection and `SELECT 1`. This also detects a paused
+server, for which server-side `statement_timeout` cannot run. It does not consume a
+potentially stuck application-pool connection. Local OS DNS/kernel responsiveness and
+storage metadata traversal remain outside a universal wall-clock guarantee. A direct
+handler smoke with Docker Desktop manually paused returned503 in4.13s, including Redis
+and Qdrant checks (`var/readiness-db-paused-live.log`); the existing API process must be
+restarted to use new source.
 
 ### Metrics (`GET /metrics`, Prometheus text)
 
@@ -215,8 +263,22 @@ Each worker process writes `qurylys:heartbeat:worker:<host>` (TTL 60 s, lists it
 busy with a 20 min OCR task still counts as alive. Beat is proven end to end by the `qurylys.heartbeat` task it schedules on
 `control` every 30 s (`qurylys:heartbeat:beat`, TTL 150 s). `/health/ready` returns `workers` and `beat`; absent = status
 `degraded` with HTTP 200, or HTTP 503 when `QURYLYS_HEALTH_REQUIRE_WORKERS=1` (set in the prod compose, so the uptime probe
-sees a dead worker). A container healthcheck on workers is deliberately not used (`celery inspect ping` flaps while a solo
-worker runs a long task).
+sees a dead worker). Each worker container checks its role-specific Redis heartbeat, and beat checks
+its own heartbeat; `celery inspect ping` is avoided because it flaps while a solo worker runs a long task.
+
+### Storage and retrieval capability readiness
+
+`/health/ready` also reports `storage` and `qdrant`. Storage probes create a tiny uniquely named file
+in each of `tmp`, `originals` and `derived`, then write, fsync, read and remove it. Existing blobs are
+never opened or removed. A storage failure yields HTTP 503. Work is fixed, but local filesystem calls
+assume a responsive kernel/filesystem; a Python deadline cannot interrupt a hung filesystem syscall.
+
+Qdrant is optional: configured index/chat URLs receive `GET /readyz` (at most two distinct URLs,
+one-second transport timeouts, no retries). Failure yields `qdrant: unavailable`, `status: degraded`
+and HTTP 200 when required dependencies/workers are healthy, including with
+`QURYLYS_HEALTH_REQUIRE_WORKERS=1`. It is `disabled` only when indexing is disabled and chat is
+unconfigured. Probes never load a model. OS DNS resolution is outside the transport timeout, and a
+healthy Qdrant process does not prove collection completeness or retrieval quality.
 
 ## 4. Follow-ups (not implemented)
 
@@ -224,9 +286,10 @@ worker runs a long task).
    beyond N days; orphan/temp file cleanup; global disk-budget admission (finding #21).
 2. **`output: "standalone"`** in `web/next.config.ts` (the Dockerfile injects it at build time if missing).
 3. ~~Next.js BFF~~ done: it is the only production routing (DEPLOY.md section 5). Open: per-user login instead of basic auth.
-4. `web` `e2e` npm script (CI runs it automatically once defined).
-5. Missing Qdrant detection when the volume is lost but DB says indexed (finding #13) is partly covered by the index
-   sweeper's sampled count check; a full audit command is still open.
+4. `web` `npm run e2e` is implemented (Playwright + axe; see `web/README.md`) and invoked by CI. Local
+   browser evidence does not establish a successful remote CI run or production-topology smoke.
+5. Qdrant loss detection uses the sampled, generation-filtered count check described above; a full
+   audit command and same-count content-integrity checks are still open.
 6. Bundled Prometheus + Grafana (`monitoring` profile) and OpenTelemetry traces.
 7. Upgrading from the single-queue release: leftover messages in the legacy `celery` queue are consumed by
    `worker-pipeline` (it listens on `pipeline,celery`); once `qurylys_queue_depth{queue="celery"}` stays 0, drop `,celery`.

@@ -4,9 +4,11 @@
 #   make prod-up                                  # build + migrate + start
 #   docker compose -f infra/docker-compose.prod.yml --env-file infra/.env.prod --profile llm up -d   # + Ollama
 #
-# Memory budget (mem_limit sums to ~18 GB with ollama, ~12 GB without; limits are ceilings, not reservations; the rest is page cache/OS):
-#   postgres 1.5G | redis 0.3G | qdrant 1.5G | api 2G | worker-pipeline 4G | worker-index 1.5G | worker-control 0.25G | beat 0.3G | web 0.6G | caddy 0.2G
+# Memory budget: default steady services total 12.69 GiB of limits on a 16 GiB host,
+# leaving ~3.3 GiB for the host/page cache. Limits are ceilings, not measured usage.
+#   postgres 1.5G | redis 320M | qdrant 1.5G | api 2G | worker-pipeline 4G | worker-index 1.5G | worker-research 512M | worker-control 256M | beat 320M | web 640M | caddy 192M
 #   ollama 6G (profile llm; qwen3:4b-instruct q4 ~3 GB + KV cache for 8192 ctx)
+# With local Ollama the ceilings total 18.69 GiB: use a >=24 GiB host, not the 16 GiB base budget.
 name: qurylys-prod
 
 x-backend: &backend
@@ -111,7 +113,8 @@ services:
     mem_limit: 2g
     cpus: 2
 
-  # Three worker services so heavy work can never delay recovery (review finding #8).
+  # Four independent workers: long research batches cannot occupy the index consumer,
+  # and neither heavy queue can delay recovery (review finding #8).
   # Queues: control (sweepers, reconcilers, purge, heartbeat) | pipeline (OCR) | index (E5) |
   # research (LLM batches). Solo pool each (see celery_app.py); scale a group with more containers.
   # Upgrading from the single-queue release: messages left in the legacy `celery` queue are drained
@@ -157,8 +160,8 @@ services:
 
   worker-index:
     <<: *backend
-    # Embedding (E5, ~1 GB resident) and research batches (LLM calls) share this process group.
-    command: ["celery", "-A", "qurylys.jobs.celery_app", "worker", "--pool=solo", "-Q", "index,research",
+    # E5 embedding has its own consumer, independent of long research provider calls.
+    command: ["celery", "-A", "qurylys.jobs.celery_app", "worker", "--pool=solo", "-Q", "index",
               "-n", "index@%h", "--loglevel=info"]
     depends_on:
       migrate: { condition: service_completed_successfully }
@@ -171,6 +174,24 @@ services:
       # Redis heartbeat key (written by the worker's heartbeat thread / the beat task), NOT the API
       # HTTP check inherited from the image and NOT `celery inspect ping` (blocks on a busy solo worker).
       test: ["CMD", "python", "-c", "import os,sys,redis;r=redis.Redis.from_url(os.environ['QURYLYS_REDIS_URL'],socket_timeout=3);sys.exit(0 if any(True for _ in r.scan_iter('qurylys:heartbeat:worker:index@*',count=100)) else 1)"]
+      interval: 30s
+      timeout: 8s
+      start_period: 90s
+      retries: 3
+
+  worker-research:
+    <<: *backend
+    # Calls configured providers over HTTP; does not load an embedding or LLM model here.
+    command: ["celery", "-A", "qurylys.jobs.celery_app", "worker", "--pool=solo", "-Q", "research",
+              "-n", "research@%h", "--loglevel=info"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    mem_limit: 512m
+    cpus: 0.5
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,redis;r=redis.Redis.from_url(os.environ['QURYLYS_REDIS_URL'],socket_timeout=3);sys.exit(0 if any(True for _ in r.scan_iter('qurylys:heartbeat:worker:research@*',count=100)) else 1)"]
       interval: 30s
       timeout: 8s
       start_period: 90s

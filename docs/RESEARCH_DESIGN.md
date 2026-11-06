@@ -126,6 +126,15 @@ The same frozen normaliser `norm_f` is applied to gold and prediction. Global st
 ### 8.2 Normaliser governance
 The map is code + a versioned lexicon file, both hashed at freeze. Pilot outputs may add mappings that are *formatting* equivalents; mappings that would hide terminology errors (e.g. folding Kazakh letters, accepting a wrong unit) are prohibited. Every change before freeze is logged with its trigger.
 
+Normalizer 1.3.0 (2026-11-05) fixes two numeric correctness defects: decimal
+canonicalization retains every significant digit independently of the active Decimal
+precision, and thousands groups must contain exactly three digits after the initial
+1–3 digit group. Malformed forms such as `1.2.3` and `12,34,56` remain different from
+`123` and `123456`. A single decimal comma retains its existing protocol meaning.
+The trigger was deterministic counterexamples where incorrect predictions previously
+received credit. This changes the normalization hash for new configurations; existing
+frozen configurations, raw outputs and stored results are not rewritten or relabelled.
+
 ### 8.3 Accepted party-name forms
 Annotators record each surface form of a party's name core that appears in any of the six condition texts of that excerpt (e.g. `Курылыс` in RU, `Құрылыс` in KZ). A prediction is correct if its legal form code matches and its normalised core is in that set. Forms not present in the inputs are never accepted. A lenient "name core only" accuracy is reported as exploratory.
 
