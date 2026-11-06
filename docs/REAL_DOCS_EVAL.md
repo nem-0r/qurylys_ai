@@ -176,7 +176,7 @@ Fix commits: 067e354 (contract rules), c62a5e2, f4ad0f1, 2085d1c, 9dd3128 (BoQ),
 | Estimate item rows with qty+price+total | 363 | 11115 |
 | … of which qty×price≈total (1%) | — | 10336 (93.0%) |
 | Estimate docs with zero lines | 32 | 7 (6 are tender specs/drawings, 1 resource-only) |
-| Validation findings / errors | 16865 / — (41477 / 8304 after line growth, before validation fixes) | 7229 / 88 |
+| Validation findings / errors | 16865 / — (41477 / 8304 after line growth, before validation fixes) | 7229 / 88 (reprocess4); 6123 / 88 after 4f50e32 (reprocess5) |
 | Validation run time | 31 s (16865) → >30 min (auto-resolve row by row) | 8.4 s |
 
 Presence and spot-check precision are NOT accuracy: no independent gold labels exist for this corpus.
