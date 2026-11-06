@@ -163,14 +163,20 @@ with cached refresh and storage source-error reporting.
 This is admission control, not a filesystem quota or a bound on future OCR/DB/temp
 output. External writers can consume disk after a check; Postgres, model caches,
 research exports outside storage, and container volumes need separate disk monitoring.
-Capacity checks walk storage metadata (no file contents), so cost grows with file
-count; the pilot assumes a modest local filesystem and responsive kernel.
+Capacity usage (`used_bytes`) is a cached counter: the tree is walked (metadata only) at
+most once per `QURYLYS_STORAGE_USAGE_TTL_S` (default 45 s), never under the global staging
+lock; uploads add/subtract their own bytes immediately, other processes' writes and manual
+deletions become visible at the next refresh (bounded drift = TTL). `/health/ready` probes
+only `tmp/` (never `originals/`/`derived/`, never `mkdir`: a missing mount reports
+`unavailable`) and caches the result ~10 s. The pilot assumes a modest local filesystem and
+responsive kernel.
 
 Abandoned staging cleanup is an explicit operator command, **dry-run by default**:
 `cd backend && python -m qurylys.documents.storage_maintenance` (use the backend environment).
 `--apply` removes only eligible `tmp/upload-XXXXXXXX.part` regular files after the
-24-hour grace (`--grace-seconds`) and a successful current document-reference query.
-Database errors abort. Exact names, no-follow directory/file descriptors, inode
+24-hour grace (`--grace-seconds`). A successful DB query is required first, but it is a
+fail-closed gate only (document keys are originals-relative and never name staging files);
+in-flight uploads are protected by the flock lease and the grace. Database errors abort. Exact names, no-follow directory/file descriptors, inode
 checks and nonblocking file locks protect symlinks, hard links and active files.
 The writer retains its lease through inspection/promotion even past the grace;
 process exit releases it. Legacy temp names are deliberately left untouched.

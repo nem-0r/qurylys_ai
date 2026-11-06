@@ -1,7 +1,13 @@
 """Explicit, dry-run-by-default cleanup of this implementation's abandoned staging.
 
-No original, derived artifact, or database row is ever removed. Callers must supply
-current DB references; database errors must propagate, never become an empty set.
+No original, derived artifact, or database row is ever removed.
+
+About `references`: `Document.storage_key` holds originals-relative keys, and a staged file
+leaves `tmp/` the moment it is promoted (hard link, then unlink), so no DB row ever names a
+`tmp/upload-*.part` file. The callable therefore cannot protect individual staging files; its
+real function is a fail-closed gate: if the database is unreachable the exception propagates
+and nothing is deleted. Names it does return (basename, `tmp/<name>` or absolute) are skipped.
+Protection of in-flight uploads comes from the flock lease and the grace period, not from it.
 """
 
 import fcntl
@@ -13,7 +19,7 @@ import time
 from collections.abc import Callable, Collection
 from pathlib import Path
 
-from qurylys.storage.capacity import staging_lock
+from qurylys.storage.capacity import invalidate_usage, staging_lock
 
 _NAME = re.compile(r"upload-[a-z0-9_]{8}\.part\Z")
 
@@ -27,7 +33,7 @@ def cleanup_staging(
 ) -> list[str]:
     """Return eligible basenames, deleting only when explicitly requested.
 
-    Paths in references may be basenames, root-relative keys or absolute paths.
+    Names in references (basename, `tmp/<name>` or absolute path) are skipped; see module docs.
     Retained flock leases protect writers AND post-stage inspectors past the grace.
     Directory descriptors and O_NOFOLLOW prohibit symlink traversal during removal.
     """
@@ -63,6 +69,7 @@ def cleanup_staging(
                     eligible.append(name)
                     if not dry_run:
                         os.unlink(name, dir_fd=directory)
+                        invalidate_usage(root)
                 finally:
                     os.close(fd)
         finally:

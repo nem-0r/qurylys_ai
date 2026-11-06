@@ -16,10 +16,14 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
-from qurylys.db.dispatch import DEFAULT_DISPATCH_LEASE_S, claim_dispatch, release_dispatch
+from qurylys.db.dispatch import (
+    DEFAULT_DISPATCH_LEASE_S,
+    claim_dispatch_counted,
+    release_dispatch,
+)
 from qurylys.db.research_models import ExperimentRun, ModelCall
 from qurylys.research.experiments import DEFAULT_LEASE_S
 
@@ -27,6 +31,22 @@ log = logging.getLogger(__name__)
 
 DEFAULT_IDLE_S = 600.0  # > the slowest single call incl. retries' backoff is not required: any
 # claim/finish refreshes activity; this only has to exceed one call's wall time.
+
+
+MAX_REPUBLISHES = 5  # publications per run (per dispatch-lease row lifetime) before giving up
+GIVE_UP_REASON = (
+    f"reconciler republished this run {MAX_REPUBLISHES} times without it finishing; "
+    "giving up (inspect the worker, then start a new run)"
+)
+
+
+def _give_up(session_factory: sessionmaker[Session], run_id: uuid.UUID) -> None:
+    with session_factory.begin() as s:
+        s.execute(
+            update(ExperimentRun)
+            .where(ExperimentRun.id == run_id, ExperimentRun.status == "in_progress")
+            .values(status="failed", failure_reason=GIVE_UP_REASON, finished_at=func.now())
+        )
 
 
 def _idle_runs(session: Session, idle_s: float) -> list[Any]:
@@ -80,13 +100,23 @@ def reconcile_runs(
     dispatch_lease_s: float = DEFAULT_DISPATCH_LEASE_S,
 ) -> list[uuid.UUID]:
     """Republish idle in-progress runs; returns the ids that were published. An enqueue failure
-    leaves the run eligible for the next pass."""
+    leaves the run eligible for the next pass. A run that is still idle after MAX_REPUBLISHES
+    publications is marked failed with a reason instead of being republished forever."""
     with session_factory() as s:
         candidates = _idle_runs(s, idle_s)
     published: list[uuid.UUID] = []
     for run_id in candidates:
-        token = claim_dispatch(session_factory, "research", run_id, lease_s=dispatch_lease_s)
-        if token is None:
+        claimed = claim_dispatch_counted(
+            session_factory, "research", run_id, lease_s=dispatch_lease_s
+        )
+        if claimed is None:
+            continue
+        token, publications = claimed
+        if publications > MAX_REPUBLISHES:
+            _give_up(session_factory, run_id)
+            log.error(
+                "research reconciler: run %s failed after %d republishes", run_id, MAX_REPUBLISHES
+            )
             continue
         try:
             enqueue(run_id)

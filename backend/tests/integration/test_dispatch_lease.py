@@ -182,3 +182,73 @@ def test_same_count_wrong_generation_is_not_treated_as_healthy(
         == 1
     )
     assert published == [(doc_id, run)]
+
+
+def test_purge_removes_only_leases_expired_more_than_a_day_ago(session_factory):
+    from qurylys.db.dispatch import purge_expired_dispatch_leases
+
+    now = datetime.now(UTC)
+    ids = {name: uuid.uuid4() for name in ("old", "recent", "live")}
+    offsets = {
+        "old": timedelta(days=-2),
+        "recent": timedelta(hours=-1),
+        "live": timedelta(minutes=10),
+    }
+    with session_factory.begin() as session:
+        for name, target in ids.items():
+            session.add(
+                TaskDispatchLease(
+                    kind="index",
+                    target_id=target,
+                    token=uuid.uuid4(),
+                    expires_at=now + offsets[name],
+                )
+            )
+    assert purge_expired_dispatch_leases(session_factory) >= 1
+    with session_factory() as session:
+        left = {
+            row.target_id
+            for row in session.scalars(
+                select(TaskDispatchLease).where(TaskDispatchLease.target_id.in_(ids.values()))
+            )
+        }
+    assert left == {ids["recent"], ids["live"]}
+    with session_factory.begin() as session:
+        session.query(TaskDispatchLease).filter(
+            TaskDispatchLease.target_id.in_(ids.values())
+        ).delete()
+
+
+def test_research_reconciler_gives_up_after_capped_republishes(sf):
+    from qurylys.db.research_models import ExperimentRun
+    from qurylys.research import reconciler
+
+    _dataset, _config, run = pilot_setup(sf)
+    _start_run(sf, run)
+    published: list = []
+
+    def expire() -> None:
+        with sf.begin() as session:
+            session.execute(
+                update(TaskDispatchLease)
+                .where(TaskDispatchLease.target_id == run)
+                .values(expires_at=datetime.now(UTC) - timedelta(seconds=1))
+            )
+
+    for _ in range(reconciler.MAX_REPUBLISHES):
+        assert reconcile_runs(sf, published.append) == [run]
+        expire()
+    assert len(published) == reconciler.MAX_REPUBLISHES
+    # A failed publish is un-counted: it must not eat into the budget.
+    assert reconcile_runs(sf, lambda _r: (_ for _ in ()).throw(ConnectionError("down"))) == []
+    expire()
+    # Sixth publication would exceed the cap: the run is failed with a reason, not published.
+    assert reconcile_runs(sf, published.append) == []
+    assert len(published) == reconciler.MAX_REPUBLISHES
+    with sf() as session:
+        row = session.get(ExperimentRun, run)
+        assert row.status == "failed"
+        assert row.failure_reason == reconciler.GIVE_UP_REASON
+        assert row.finished_at is not None
+    expire()
+    assert reconcile_runs(sf, published.append) == []  # failed runs are never republished

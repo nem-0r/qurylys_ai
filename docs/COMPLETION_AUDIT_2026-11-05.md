@@ -97,3 +97,19 @@ second full run after the package change. Browser/HTTP checks after the pin are 
 
 Owner explanation and exercise (Russian):
 [walkthrough](../.orchestrator/codex_reports/OWNER_WALKTHROUGH_20261105.md).
+
+## Cross-provider review follow-up (2026-11-06)
+
+- Seal/signature presence detection is wired into package inspection behind
+  `QURYLYS_PACKAGE_PRESENCE_ENABLED` (default **off**, experimental). When on, each document
+  gets `presence.seal` / `presence.signature` of `unknown|candidates` plus candidate regions for
+  a human to look at. It never asserts authenticity, validity or absence (`unknown` is not
+  "missing"). Covered by an API end-to-end test; the earlier "not called in production" gap is
+  closed, but the detector is still only a synthetic-shape experiment, not a quality benchmark.
+- Storage capacity uses a cached usage counter (TTL `QURYLYS_STORAGE_USAGE_TTL_S`, no tree walk
+  under the staging lock or per readiness hit); readiness probes `tmp/` only, no `mkdir`, ~10 s cache.
+- Rejected-upload audit rows are bucketed per (project, reason, minute); repeats are counted by
+  `qurylys_upload_rejections_total`, not stored. Validation retries a stale snapshot twice, then
+  records error code `stale_inputs`. Package inspection has a total deadline
+  (`QURYLYS_PACKAGE_INSPECTION_DEADLINE_S`, default 90 s); unreached documents are reported as
+  `not_checked / deadline_exceeded` (partial result). Migration 0014 adds the publication counter.

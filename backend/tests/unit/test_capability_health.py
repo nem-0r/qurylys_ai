@@ -13,23 +13,99 @@ from qurylys.core.config import Settings
 from qurylys.retrieval.indexing import IndexSettings
 
 
-def test_storage_preserves_originals_and_removes_probes(tmp_path, monkeypatch):
-    monkeypatch.setattr(capabilities, "get_settings", lambda: Settings(storage_root=tmp_path))
-    original = tmp_path / "originals" / "committed.pdf"
-    original.parent.mkdir()
+@pytest.fixture(autouse=True)
+def _fresh_storage_cache():
+    capabilities.reset_storage_state_cache()
+    yield
+    capabilities.reset_storage_state_cache()
+
+
+def _ready_root(tmp_path: Path) -> Path:
+    for area in ("tmp", "originals", "derived"):
+        (tmp_path / area).mkdir()
+    return tmp_path
+
+
+def test_storage_probes_only_tmp_and_removes_probes(tmp_path, monkeypatch):
+    root = _ready_root(tmp_path)
+    monkeypatch.setattr(capabilities, "get_settings", lambda: Settings(storage_root=root))
+    original = root / "originals" / "committed.pdf"
     original.write_bytes(b"immutable synthetic original")
     original.chmod(0o400)
+    before = {p: p.stat().st_mtime_ns for p in (root / "originals", root / "derived")}
+    probed: list[str] = []
+    real = capabilities.tempfile.NamedTemporaryFile
+
+    def spy(*args, **kwargs):
+        probed.append(str(kwargs["dir"]))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(capabilities.tempfile, "NamedTemporaryFile", spy)
     assert capabilities.storage_state() == "ok"
+    assert probed == [str(root / "tmp")]
     assert original.read_bytes() == b"immutable synthetic original"
-    assert list(tmp_path.rglob(".health-*")) == []
+    assert list(root.rglob(".health-*")) == []
+    assert before == {p: p.stat().st_mtime_ns for p in (root / "originals", root / "derived")}
 
 
-@pytest.mark.parametrize("failure", ["create", "write", "sync", "read", "remove"])
+def test_missing_mount_is_a_failure_and_nothing_is_created(tmp_path, monkeypatch):
+    root = tmp_path / "unmounted"
+    monkeypatch.setattr(capabilities, "get_settings", lambda: Settings(storage_root=root))
+    assert capabilities.storage_state() == "unavailable"
+    assert not root.exists()
+    root.mkdir()  # root present but tmp/ missing: still a failure, no mkdir
+    capabilities.reset_storage_state_cache()
+    assert capabilities.storage_state() == "unavailable"
+    assert list(root.iterdir()) == []
+
+
+def test_storage_state_is_cached_for_ten_seconds(tmp_path, monkeypatch):
+    root = _ready_root(tmp_path)
+    monkeypatch.setattr(capabilities, "get_settings", lambda: Settings(storage_root=root))
+    now = [100.0]
+    monkeypatch.setattr(capabilities.time, "monotonic", lambda: now[0])
+    calls = {"n": 0}
+    real = capabilities._probe_directory
+
+    def counting(directory):
+        calls["n"] += 1
+        real(directory)
+
+    monkeypatch.setattr(capabilities, "_probe_directory", counting)
+    for _ in range(5):
+        assert capabilities.storage_state() == "ok"
+    assert calls["n"] == 1
+    now[0] += 11
+    assert capabilities.storage_state() == "ok"
+    assert calls["n"] == 2
+
+
+def test_readiness_does_not_walk_the_tree_per_hit(tmp_path, monkeypatch):
+    import qurylys.storage.capacity as cap
+
+    cap.reset_usage_cache()
+    root = _ready_root(tmp_path)
+    monkeypatch.setattr(capabilities, "get_settings", lambda: Settings(storage_root=root))
+    walks = {"n": 0}
+    real_walk = cap._walk
+    monkeypatch.setattr(cap, "get_settings", lambda: Settings(storage_root=root))
+
+    def counting(r):
+        walks["n"] += 1
+        return real_walk(r)
+
+    monkeypatch.setattr(cap, "_walk", counting)
+    for _ in range(3):
+        capabilities.reset_storage_state_cache()  # defeat the 10 s cache: capacity cache must hold
+        assert capabilities.storage_state() == "ok"
+    assert walks["n"] == 1
+
+
+@pytest.mark.parametrize("failure", ["write", "sync", "read", "remove"])
 def test_storage_failures(tmp_path, monkeypatch, failure):
-    monkeypatch.setattr(capabilities, "get_settings", lambda: Settings(storage_root=tmp_path))
-    if failure == "create":
-        monkeypatch.setattr(Path, "mkdir", Mock(side_effect=PermissionError))
-    elif failure == "sync":
+    root = _ready_root(tmp_path)
+    monkeypatch.setattr(capabilities, "get_settings", lambda: Settings(storage_root=root))
+    if failure == "sync":
         monkeypatch.setattr(capabilities.os, "fsync", Mock(side_effect=OSError))
     else:
         monkeypatch.setattr(capabilities.os, "fsync", Mock())

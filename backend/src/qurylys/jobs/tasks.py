@@ -166,11 +166,13 @@ def sweep_stuck_jobs_task() -> dict[str, int]:
 
 @celery_app.task(name="qurylys.purge_idempotency_records")  # type: ignore[untyped-decorator]
 def purge_idempotency_records_task() -> int:
-    """Hourly beat entry: delete idempotency records past their retention window."""
+    """Hourly beat entry: delete idempotency records and long-expired publication leases."""
+    from qurylys.db.dispatch import purge_expired_dispatch_leases
     from qurylys.db.maintenance import purge_idempotency_records
 
     purged = purge_idempotency_records(SessionLocal)
-    log.info("sweeper.purge_idempotency", purged=purged)
+    leases = purge_expired_dispatch_leases(SessionLocal)  # expired > 1 day publication leases
+    log.info("sweeper.purge_idempotency", purged=purged, dispatch_leases=leases)
     return purged
 
 

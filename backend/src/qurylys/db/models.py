@@ -46,6 +46,8 @@ class TaskDispatchLease(Base):
     target_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     token: Mapped[uuid.UUID] = mapped_column(Uuid)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    # Successful claims while this row lived; the research reconciler caps it per run.
+    publish_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 JOB_STATUSES = (

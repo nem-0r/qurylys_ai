@@ -35,12 +35,21 @@ class Settings(BaseSettings):
     storage_min_free_bytes: int = Field(default=256 * 1024**2, ge=0)
     storage_max_bytes: int = Field(default=50 * 1024**3, ge=0)
 
+    # used_bytes is cached; the tree is walked at most once per TTL (never under the lock).
+    storage_usage_ttl_s: float = Field(default=45.0, ge=0)
+
     storage_root: Path = Path("../var/storage")
 
     @field_validator("storage_root")
     @classmethod
     def _resolve_storage_root(cls, v: Path) -> Path:
         return v if v.is_absolute() else (BACKEND_DIR / v).resolve()
+
+    # Package inspection: total wall budget for one run (documents left over are reported as
+    # not_checked/deadline_exceeded). A single native step may overshoot by its own timeout.
+    package_inspection_deadline_s: float = Field(default=90.0, gt=0)
+    # EXPERIMENTAL seal/signature *presence candidates* (never authenticity). Default OFF.
+    package_presence_enabled: bool = False
 
     max_upload_bytes: int = Field(default=25 * 1024 * 1024, gt=0)
 

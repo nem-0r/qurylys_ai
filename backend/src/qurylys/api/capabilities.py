@@ -3,6 +3,8 @@
 import asyncio
 import os
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -12,20 +14,41 @@ from sqlalchemy.engine import make_url
 from qurylys.core.config import get_settings
 from qurylys.storage.capacity import capacity
 
+_STORAGE_TTL_S = 10.0
+_storage_cache: dict[str, tuple[float, str]] = {}
+_storage_lock = threading.Lock()
+
+
+def reset_storage_state_cache() -> None:
+    with _storage_lock:
+        _storage_cache.clear()
+
 
 def storage_state() -> str:
-    """Exercise create/write/fsync/read/remove on each local storage area.
+    """Write/fsync/read/remove probe in `tmp/` only; result cached for ~10 s.
 
-    Fixed work (four bytes per area, no traversal). Like uploads, this assumes a local
-    filesystem: a hung kernel/filesystem cannot be interrupted by a Python deadline.
-    Only uniquely named probe files are removed; existing blobs are never opened.
+    Never creates directories: a missing or unmounted storage root (or `tmp/`) must surface
+    as `unavailable`, not be silently recreated on the wrong filesystem. `originals/` and
+    `derived/` are never written to by health checks. Capacity comes from the cached usage
+    counter (no tree walk). Like uploads, this assumes a local filesystem: a hung kernel
+    cannot be interrupted by a Python deadline.
     """
     root = get_settings().storage_root
+    key = str(root)
+    now = time.monotonic()
+    with _storage_lock:
+        cached = _storage_cache.get(key)
+        if cached is not None and now - cached[0] < _STORAGE_TTL_S:
+            return cached[1]
+    state = _storage_state_uncached(root)
+    with _storage_lock:
+        _storage_cache[key] = (time.monotonic(), state)
+    return state
+
+
+def _storage_state_uncached(root: Path) -> str:
     try:
-        for area in ("tmp", "originals", "derived"):
-            directory = root / area
-            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-            _probe_directory(directory)
+        _probe_directory(root / "tmp")
     except OSError:
         return "unavailable"
     try:

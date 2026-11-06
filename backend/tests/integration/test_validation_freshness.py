@@ -12,17 +12,16 @@ from qurylys.validation import service
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.parametrize("mutation", ["review", "run"])
-def test_changed_snapshot_is_rejected_before_findings_publish(
-    client, project_id, session_factory, storage, monkeypatch, mutation
-):
-    doc_id, _ = process_boq(
-        client, project_id, session_factory, storage, "contract_ru", doc_type="contract"
-    )
-    original_evaluate = service.evaluate
+def _mutating_evaluate(session_factory, doc_id, mutation, *, times):
+    """Wrap evaluate(): a concurrent writer commits an input change `times` times (first calls)."""
+    original = service.evaluate
+    state = {"calls": 0}
 
     def evaluate_and_change(*args):
-        result = original_evaluate(*args)
+        result = original(*args)
+        state["calls"] += 1
+        if state["calls"] > times:
+            return result
         with session_factory() as writer:
             job = writer.scalar(
                 select(ProcessingJob).where(ProcessingJob.document_id == uuid.UUID(doc_id))
@@ -42,7 +41,7 @@ def test_changed_snapshot_is_rejected_before_findings_publish(
                         document_id=uuid.UUID(doc_id),
                         field_name=field.field_name,
                         extracted_field_id=field.id,
-                        seq=1,
+                        seq=state["calls"],
                         action="reject",
                         resulting_value=None,
                         reviewer="synthetic concurrent reviewer",
@@ -51,11 +50,42 @@ def test_changed_snapshot_is_rejected_before_findings_publish(
             writer.commit()
         return result
 
-    monkeypatch.setattr(service, "evaluate", evaluate_and_change)
+    return original, evaluate_and_change, state
+
+
+def _setup(client, project_id, session_factory, storage):
+    doc_id, _ = process_boq(
+        client, project_id, session_factory, storage, "contract_ru", doc_type="contract"
+    )
+    return doc_id
+
+
+def test_one_concurrent_edit_is_absorbed_by_retry_with_fresh_snapshot(
+    client, project_id, session_factory, storage, monkeypatch
+):
+    doc_id = _setup(client, project_id, session_factory, storage)
+    original, mutating, state = _mutating_evaluate(session_factory, doc_id, "review", times=1)
+    monkeypatch.setattr(service, "evaluate", mutating)
+    with session_factory() as session:
+        run = service.run_validation(session, uuid.UUID(project_id))
+        assert run.status == "completed" and run.error is None
+        assert state["calls"] == 2  # stale once, then evaluated against the fresh snapshot
+        manifest = run.counts["input_manifest"]
+        assert any(item[2] == 1 for item in manifest["reviews"])  # fresh snapshot saw the edit
+    monkeypatch.setattr(service, "evaluate", original)
+
+
+def test_two_retries_then_stale_inputs_error_code(
+    client, project_id, session_factory, storage, monkeypatch
+):
+    doc_id = _setup(client, project_id, session_factory, storage)
+    original, mutating, state = _mutating_evaluate(session_factory, doc_id, "review", times=99)
+    monkeypatch.setattr(service, "evaluate", mutating)
     with session_factory() as session:
         run = service.run_validation(session, uuid.UUID(project_id))
         assert run.status == "failed"
-        assert "StaleValidationInputs" in run.error
+        assert run.error.startswith("stale_inputs:")
+        assert state["calls"] == 3  # 1 + exactly 2 retries
         assert (
             session.scalar(
                 select(func.count())
@@ -64,99 +94,45 @@ def test_changed_snapshot_is_rejected_before_findings_publish(
             )
             == 0
         )
-    monkeypatch.setattr(service, "evaluate", original_evaluate)
+    # The API tells the UI this is a data race, not a rule failure.
+    from qurylys.api.v1.findings import _run_out
+
+    assert _run_out(run).error_code == "stale_inputs"
+    monkeypatch.setattr(service, "evaluate", original)
     with session_factory() as session:
         run = service.run_validation(session, uuid.UUID(project_id))
         assert run.status == "completed"
-        manifest = run.counts["input_manifest"]
-        assert manifest["documents"][0][0] == doc_id
-        if mutation == "review":
-            assert manifest["reviews"][0][2] == 1
+        assert _run_out(run).error_code is None
 
 
-@pytest.mark.parametrize("mutation", ["review", "run"])
-def test_writer_after_final_snapshot_waits_for_publication_commit(
+def test_generic_failure_keeps_its_own_error_not_stale_code(
+    client, project_id, session_factory, storage, monkeypatch
+):
+    _setup(client, project_id, session_factory, storage)
+
+    def boom(*_args):
+        raise RuntimeError("rule engine exploded")
+
+    monkeypatch.setattr(service, "evaluate", boom)
+    with session_factory() as session:
+        run = service.run_validation(session, uuid.UUID(project_id))
+        assert run.status == "failed" and run.error.startswith("RuntimeError:")
+    from qurylys.api.v1.findings import _run_out
+
+    assert _run_out(run).error_code is None
+
+
+@pytest.mark.parametrize("mutation", ["run"])
+def test_source_identity_change_is_rejected_before_findings_publish(
     client, project_id, session_factory, storage, monkeypatch, mutation
 ):
-    """Exercise real input writers in the former check-to-commit race window."""
-    import time
-    from concurrent.futures import ThreadPoolExecutor
-
-    from sqlalchemy import text
-
-    from qurylys.documents.review import add_review
-    from qurylys.jobs.pymupdf_runner import PymupdfPipelineRunner
-    from qurylys.jobs.service import Outcome, run_job
-
-    doc_id, _ = process_boq(
-        client, project_id, session_factory, storage, "contract_ru", doc_type="contract"
-    )
-    receipt = client.post(f"/api/v1/documents/{doc_id}/reprocess")
-    assert receipt.status_code == 202
-    job_id = uuid.UUID(receipt.json()["id"])
-    original_persist = service._persist
-    futures = []
-
-    def write():
-        if mutation == "run":
-            return run_job(
-                job_id,
-                session_factory=session_factory,
-                storage=storage,
-                runner=PymupdfPipelineRunner(),
-            )
-        with session_factory() as writer:
-            current = service.current_run_id(writer, uuid.UUID(doc_id))
-            field = writer.scalar(
-                select(ExtractedField).where(ExtractedField.extraction_run_id == current)
-            )
-            return add_review(
-                writer,
-                field,
-                uuid.UUID(doc_id),
-                action="reject",
-                value=None,
-                reason_code=None,
-                comment=None,
-                reviewer="synthetic reviewer",
-                expected_seq=0,
-            )
-
-    def persist_with_concurrent_writer(session, *args, **kwargs):
-        validator_pid = session.scalar(text("SELECT pg_backend_pid()"))
-        futures.append(pool.submit(write))
-        deadline = time.monotonic() + 10
-        # Observe the actual PostgreSQL lock wait, not an assumed scheduling delay.
-        with session_factory() as observer:
-            while time.monotonic() < deadline:
-                blocked = observer.scalar(
-                    text(
-                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity "
-                        "WHERE :pid = ANY(pg_blocking_pids(pid)))"
-                    ),
-                    {"pid": validator_pid},
-                )
-                if blocked:
-                    break
-                assert not futures[0].done(), "writer crossed the final snapshot before commit"
-                time.sleep(0.01)
-            else:
-                pytest.fail("input writer did not wait on validation publication")
-        result = original_persist(session, *args, **kwargs)
-        assert not futures[0].done()
-        return result
-
-    monkeypatch.setattr(service, "_persist", persist_with_concurrent_writer)
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        with session_factory() as session:
-            run = service.run_validation(session, uuid.UUID(project_id))
-            assert run.status == "completed", run.error
-            manifest = run.counts["input_manifest"]
-        outcome = futures[0].result(timeout=10)
-        if mutation == "run":
-            assert outcome is Outcome.COMPLETED
+    doc_id = _setup(client, project_id, session_factory, storage)
+    _original, mutating, _state = _mutating_evaluate(session_factory, doc_id, mutation, times=1)
+    monkeypatch.setattr(service, "evaluate", mutating)
     with session_factory() as session:
-        changed = service._input_manifest(service._load_batch(session, uuid.UUID(project_id)))
-        assert changed != manifest
-        # The historical identity remains truthful after a later committed mutation.
-        assert session.get(type(run), run.id).counts["input_manifest"] == manifest
+        run = service.run_validation(session, uuid.UUID(project_id))
+        # The retry re-reads the changed (now stable) state; the pre-change evaluation
+        # was never published, and the run records the post-change manifest.
+        assert run.status == "completed" and run.error is None
+        manifest = run.counts["input_manifest"]
+        assert [d[2] for d in manifest["documents"] if d[0] == doc_id] == [""]

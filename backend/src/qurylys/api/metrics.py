@@ -164,11 +164,22 @@ def _db_families() -> list[Any]:
             "Documents by vector index status",
             labels=["status"],
         )
-        for status, n in s.execute(
-            select(Document.index_status, func.count()).group_by(Document.index_status)
-        ):
+        by_status = {
+            status: n
+            for status, n in s.execute(
+                select(Document.index_status, func.count()).group_by(Document.index_status)
+            )
+        }
+        for status, n in by_status.items():
             idx.add_metric([status], n)
         out.append(idx)
+        # Always present (0 when none) so an alert on "> 0" never depends on label existence.
+        failed_index = GaugeMetricFamily(
+            "qurylys_documents_index_failed",
+            "Documents whose vector indexing ended in index_status=failed (needs operator)",
+        )
+        failed_index.add_metric([], by_status.get("failed", 0))
+        out.append(failed_index)
 
         calls = CounterMetricFamily(
             "qurylys_llm_calls", "LLM provider attempts", labels=["purpose", "outcome", "hosted"]

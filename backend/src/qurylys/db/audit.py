@@ -1,6 +1,7 @@
 """Transaction-owned, content-free audit writes. This module never commits."""
 
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -75,6 +76,35 @@ def append_event(
     )
     session.add(event)
     return event
+
+
+def record_upload_rejected(
+    session: Session, project_id: uuid.UUID, reason: str, *, now: datetime | None = None
+) -> bool:
+    """At most one audit row per (project, reason, minute); returns True if a row was written.
+
+    The ledger is append-only (DB triggers), so repeats inside the bucket are dropped
+    (`ON CONFLICT DO NOTHING` on `dedupe_key`) and only counted by the caller's metric
+    `qurylys_upload_rejections_total`. Repeated rejected uploads therefore create a bounded
+    number of rows: <= 10 reasons x 1 per minute per project.
+    """
+    if reason not in _REASONS:
+        raise ValueError("Unsupported audit rejection classification")
+    bucket = int((now or datetime.now(UTC)).timestamp() // 60)
+    result = session.execute(
+        insert(AuditEvent)
+        .values(
+            id=new_id(),
+            project_id=project_id,
+            event_type="document.upload_rejected",
+            actor="local",
+            payload={"reason": reason},
+            dedupe_key=f"upload_rejected:{project_id}:{reason}:{bucket}",
+        )
+        .on_conflict_do_nothing(index_elements=[AuditEvent.dedupe_key])
+        .returning(AuditEvent.id)
+    )
+    return result.first() is not None
 
 
 def record_job_finished(

@@ -14,9 +14,10 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from qurylys.api.schemas import JobOut, UploadAccepted
+from qurylys.core import telemetry
 from qurylys.core.config import get_settings
 from qurylys.core.errors import ApiProblem
-from qurylys.db.audit import append_event, record_job_finished
+from qurylys.db.audit import append_event, record_job_finished, record_upload_rejected
 from qurylys.db.ids import new_id
 from qurylys.db.models import Document, IdempotencyRecord, ProcessingJob, Project
 from qurylys.db.project_inputs import lock_project_inputs
@@ -267,16 +268,13 @@ def upload_document(
             "idempotency-conflict": "idempotency_conflict",
         }
         reason = reasons.get(exc.slug, "unavailable" if exc.status == 503 else "internal")
+        telemetry.incr("qurylys_upload_rejections_total", {"reason": reason})
         try:
             session.rollback()
             with Session(bind=session.get_bind()) as audit_session:
                 if audit_session.get(Project, project_id) is not None:
-                    append_event(
-                        audit_session,
-                        project_id=project_id,
-                        event_type="document.upload_rejected",
-                        payload={"reason": reason},
-                    )
+                    # Deduplicated per (project, reason, minute): bounded rows under abuse.
+                    record_upload_rejected(audit_session, project_id, reason)
                     audit_session.commit()
         except Exception:
             with contextlib.suppress(Exception):

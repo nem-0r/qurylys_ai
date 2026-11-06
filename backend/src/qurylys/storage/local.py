@@ -17,7 +17,13 @@ from qurylys.storage.base import (
     StagedObject,
     StorageError,
 )
-from qurylys.storage.capacity import admit, staging_lock
+from qurylys.storage.capacity import (
+    adjust_usage,
+    admit,
+    invalidate_usage,
+    refresh_usage,
+    staging_lock,
+)
 
 
 def _private_dirs(stop: Path, leaf: Path) -> None:
@@ -58,15 +64,23 @@ class LocalStorage:
         return path
 
     def stage(self, chunks: Iterable[bytes], *, max_bytes: int) -> StagedObject:
+        # The (possibly slow) usage walk happens here, outside the global staging lock.
+        try:
+            refresh_usage(self._root)
+        except OSError as exc:
+            raise StorageError("storage capacity unavailable") from exc
         with staging_lock(self._root):
-            admit(self._root, max_bytes)
-            return self._stage(chunks, max_bytes=max_bytes)
+            admit(self._root, max_bytes, locked=True)  # cached usage; never walks
+            staged = self._stage(chunks, max_bytes=max_bytes)
+            adjust_usage(self._root, staged.size_bytes)  # visible to the next admission at once
+            return staged
 
     def _stage(self, chunks: Iterable[bytes], *, max_bytes: int) -> StagedObject:
         digest = hashlib.sha256()
         size = 0
         tmp_path: str | None = None
         lease: BinaryIO | None = None
+        fd: int | None = None
         try:
             try:
                 fd, tmp_path = tempfile.mkstemp(dir=self._tmp, prefix="upload-", suffix=".part")
@@ -74,7 +88,9 @@ class LocalStorage:
                 raise StorageError(str(exc)) from exc
             lease = os.fdopen(os.dup(fd), "rb")
             fcntl.flock(lease.fileno(), fcntl.LOCK_EX)
-            with os.fdopen(fd, "wb") as out:
+            out_file = os.fdopen(fd, "wb")
+            fd = None  # now owned (and closed) by out_file
+            with out_file as out:
                 for chunk in chunks:  # errors from the source stream propagate unchanged
                     size += len(chunk)
                     if size > max_bytes:
@@ -93,6 +109,9 @@ class LocalStorage:
             tmp_path = None
             return staged
         finally:
+            if fd is not None:  # dup()/fdopen()/flock() failed before the file object took it
+                with contextlib.suppress(OSError):
+                    os.close(fd)
             if tmp_path is not None:
                 if lease is not None:
                     lease.close()
@@ -121,8 +140,11 @@ class LocalStorage:
 
     def discard(self, staged: StagedObject) -> None:
         try:
-            with contextlib.suppress(FileNotFoundError):
+            try:
                 staged.path.unlink()
+                adjust_usage(self._root, -staged.size_bytes)
+            except FileNotFoundError:
+                pass
         finally:
             if staged.lease is not None:
                 staged.lease.close()
@@ -140,3 +162,4 @@ class LocalStorage:
         """Compensating cleanup only; never used on committed originals."""
         with contextlib.suppress(FileNotFoundError):
             self._resolve(area, key).unlink()
+        invalidate_usage(self._root)

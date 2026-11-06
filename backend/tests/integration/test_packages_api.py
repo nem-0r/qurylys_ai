@@ -192,3 +192,87 @@ def test_package_migration_matches_registered_models(engine):
     with engine.connect() as connection:
         context = MigrationContext.configure(connection, opts={"include_object": include_object})
         assert compare_metadata(context, Base.metadata) == []
+
+
+def _seal_pdf() -> bytes:
+    import pymupdf
+
+    with pymupdf.open() as canvas:
+        pen = canvas.new_page(width=600, height=360)
+        blue = (0.1, 0.18, 0.65)
+        pen.draw_oval(pymupdf.Rect(170, 65, 350, 245), color=blue, width=6)
+        pen.draw_oval(pymupdf.Rect(182, 77, 338, 233), color=blue, width=3)
+        image = pen.get_pixmap(colorspace=pymupdf.csRGB, alpha=False).tobytes("png")
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=600, height=800)
+        page.insert_text((80, 100), "CONTRACT 77", fontsize=20)
+        page.insert_image(pymupdf.Rect(100, 400, 400, 580), stream=image)
+        return doc.tobytes()
+
+
+def test_presence_is_off_by_default_and_absent_from_reports(client, project_id):
+    from qurylys.core.config import get_settings
+
+    assert get_settings().package_presence_enabled is False
+    upload(client, project_id, _seal_pdf(), "sealed.pdf")
+    report = start(client, project_id)
+    assert all("presence" not in d for d in report["snapshot"]["documents"])
+    assert report["snapshot"]["inspection"]["presence_enabled"] is False
+
+
+def test_presence_flag_adds_candidates_only_never_authenticity(client, project_id, monkeypatch):
+    import json
+
+    from qurylys.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "package_presence_enabled", True)
+    upload(client, project_id, _seal_pdf(), "sealed.pdf")
+    upload(client, project_id, make_pdf("Plain text only"), "plain.pdf")
+    report = start(client, project_id)
+    assert report["snapshot"]["inspection"]["presence_enabled"] is True
+    docs = {d["filename"]: d for d in report["current"]["documents"]}
+    sealed, plain = docs["sealed.pdf"]["presence"], docs["plain.pdf"]["presence"]
+    assert sealed["experimental"] is True and sealed["status"] in {"checked", "partially_checked"}
+    assert sealed["seal"] == "candidates" and sealed["signature"] == "unknown"
+    assert sealed["candidates"] and all(c["kind"] == "seal_like" for c in sealed["candidates"])
+    assert plain["seal"] == "unknown" and plain["signature"] == "unknown"
+    assert plain["candidates"] == []
+    for presence in (sealed, plain):
+        assert presence["seal"] in {"unknown", "candidates"}
+        assert presence["signature"] in {"unknown", "candidates"}
+    text = json.dumps([sealed, plain]).lower()
+    for forbidden in ("authentic", "genuine", "forged", "valid_signature", "verified"):
+        assert forbidden not in text.replace("not authenticity", "")
+    # Classification keeps working alongside the experimental layer.
+    assert docs["sealed.pdf"]["classification"] == "contract"
+
+
+def test_total_deadline_reports_unreached_documents_as_not_checked(client, project_id, monkeypatch):
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(service.time, "monotonic", lambda: clock["now"])
+    real = service.inspect_document
+
+    def slow(row, storage):
+        result = real(row, storage)
+        clock["now"] += 1000  # this document consumed the whole budget
+        return result
+
+    monkeypatch.setattr(service, "inspect_document", slow)
+    upload(client, project_id, make_pdf("CONTRACT 01"), "a.pdf")
+    upload(client, project_id, make_pdf("CONTRACT 02"), "b.pdf")
+    upload(client, project_id, make_pdf("CONTRACT 03"), "c.pdf")
+    report = start(client, project_id)
+    assert report["status"] == "partial"
+    inspection = report["snapshot"]["inspection"]
+    assert inspection["deadline_exceeded"] is True and inspection["documents_skipped"] == 2
+    reasons = sorted(d["reason"] or "" for d in report["snapshot"]["documents"])
+    assert reasons.count("deadline_exceeded") == 2
+    skipped = [d for d in report["snapshot"]["documents"] if d["reason"] == "deadline_exceeded"]
+    assert all(d["status"] == "not_checked" and d["classification"] == "unknown" for d in skipped)
+
+
+def test_no_deadline_hit_when_budget_is_ample(client, project_id):
+    upload(client, project_id, make_pdf("CONTRACT 01"), "a.pdf")
+    report = start(client, project_id)
+    assert report["snapshot"]["inspection"]["deadline_exceeded"] is False
+    assert report["snapshot"]["inspection"]["documents_skipped"] == 0

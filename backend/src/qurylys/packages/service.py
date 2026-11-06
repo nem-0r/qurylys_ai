@@ -2,6 +2,7 @@
 
 import copy
 import hashlib
+import time
 import uuid
 from collections import Counter
 from typing import Any
@@ -9,6 +10,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from qurylys.core.config import get_settings
 from qurylys.core.errors import ApiProblem
 from qurylys.db.ids import new_id
 from qurylys.db.models import Document, Project
@@ -16,6 +18,7 @@ from qurylys.db.package_models import PackageDecision, PackageRun, PackageTempla
 from qurylys.db.project_inputs import lock_project_inputs
 from qurylys.jobs.isolation import run_isolated
 from qurylys.packages.classifier import VERSION, classify
+from qurylys.packages.presence import PresenceReport, inspect_presence
 from qurylys.packages.schemas import DecisionInput, TemplateInput
 from qurylys.storage import Storage
 
@@ -108,6 +111,43 @@ def _manifest(documents: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{k: v for k, v in row.items() if k != "storage_key"} for row in documents]
 
 
+def skipped_document(row: dict[str, Any]) -> dict[str, Any]:
+    base = {k: v for k, v in row.items() if k != "storage_key"}
+    return {
+        **base,
+        "row_id": str(new_id()),
+        "classification": "unknown",
+        "status": "not_checked",
+        "reason": "deadline_exceeded",
+        "evidence": [],
+    }
+
+
+def presence_summary(report: PresenceReport) -> dict[str, Any]:
+    """Experimental output: only `unknown|candidates` per kind, never authenticity or absence.
+
+    A candidate is a region a human should look at. `unknown` means "nothing proposed", which
+    is NOT evidence that a seal/signature is missing (or present).
+    """
+    found: dict[str, list[dict[str, Any]]] = {"seal_like": [], "signature_like": []}
+    for page in report.pages:
+        for candidate in page.candidates:
+            found[candidate.kind].append(
+                {"page_no": page.page_no, "bbox": list(candidate.bbox), "kind": candidate.kind}
+            )
+    return {
+        "experimental": True,
+        "method_version": report.method_version,
+        "status": report.status,
+        "reason": report.reason,
+        "seal": "candidates" if found["seal_like"] else "unknown",
+        "signature": "candidates" if found["signature_like"] else "unknown",
+        "candidates": found["seal_like"] + found["signature_like"],
+        "checked_pages": report.checked_pages,
+        "note": "Candidate regions for human review; not authenticity, validity or absence.",
+    }
+
+
 def inspect_document(row: dict[str, Any], storage: Storage) -> dict[str, Any]:
     base = {k: v for k, v in row.items() if k != "storage_key"}
     base.update(
@@ -129,6 +169,18 @@ def inspect_document(row: dict[str, Any], storage: Storage) -> dict[str, Any]:
             return {**base, "reason": "original_mismatch"}
     except Exception:
         return base
+    extra: dict[str, Any] = {}
+    if get_settings().package_presence_enabled:  # experimental, default OFF
+        try:
+            extra["presence"] = presence_summary(
+                inspect_presence(
+                    storage.local_path("originals", row["storage_key"]),
+                    expected_sha256=row["sha256"],
+                    size_bytes=row["size_bytes"],
+                )
+            )
+        except Exception:
+            extra["presence"] = {"experimental": True, "status": "not_checked", "reason": "error"}
     try:
         blocks = run_isolated(
             "package_text",
@@ -137,9 +189,9 @@ def inspect_document(row: dict[str, Any], storage: Storage) -> dict[str, Any]:
             cpu_s=5,
             wall_timeout_s=8,
         )
-        return {**base, **classify(blocks, row["declared_type"])}
+        return {**base, **extra, **classify(blocks, row["declared_type"])}
     except Exception:
-        return {**base, "reason": "text_unavailable"}
+        return {**base, **extra, "reason": "text_unavailable"}
 
 
 def requirements(
@@ -170,7 +222,16 @@ def create_run(
     manifest = _manifest(docs)
     # Native work holds no transaction/project locks. Everything below uses plain copies.
     db.rollback()
-    inspected = [inspect_document(row, storage) for row in docs]
+    settings = get_settings()
+    deadline = time.monotonic() + settings.package_inspection_deadline_s
+    inspected: list[dict[str, Any]] = []
+    skipped = 0
+    for doc in docs:
+        if time.monotonic() >= deadline:  # total budget spent: report the rest honestly
+            skipped += 1
+            inspected.append(skipped_document(doc))
+            continue
+        inspected.append(inspect_document(doc, storage))
     failed = sum(row["status"] == "not_checked" for row in inspected)
     status = (
         "failed" if inspected and failed == len(inspected) else "partial" if failed else "completed"
@@ -183,6 +244,12 @@ def create_run(
         "documents": inspected,
         "requirements": requirements(checklist["items"], inspected) if checklist else [],
         "classification_only": checklist is None,
+        "inspection": {
+            "deadline_s": settings.package_inspection_deadline_s,
+            "deadline_exceeded": skipped > 0,
+            "documents_skipped": skipped,
+            "presence_enabled": settings.package_presence_enabled,
+        },
     }
     lock_project_inputs(db, project_id)
     if _manifest(_documents(db, project_id)) != manifest:

@@ -108,6 +108,8 @@ class RunOut(BaseModel):
     rules_version: str
     counts: dict[str, Any] | None
     error: str | None
+    # Machine-readable failure class; `stale_inputs` = data changed during validation, rerun.
+    error_code: str | None = None
     created_at: datetime
     finished_at: datetime | None
 
@@ -134,6 +136,7 @@ def _run_out(run: ValidationRun) -> RunOut:
         rules_version=run.rules_version,
         counts=run.counts,
         error=run.error,
+        error_code=("stale_inputs" if (run.error or "").startswith("stale_inputs:") else None),
         created_at=run.created_at,
         finished_at=run.finished_at,
     )

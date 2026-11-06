@@ -65,7 +65,7 @@ Status is taken from the git history and the code, not from plans.
 | Research Path A: dataset import/validation, config freeze, randomized idempotent runner, scoring, paired bootstrap, Holm, CSV export, CLI + API | Done (code) | no frozen final run yet; no real gold labels yet |
 | Research pilot run (synthetic fixture, mock model) | Done (code) | pilot results are labelled non-confirmatory |
 | Research Lab UI (persisted runs, call inspector, stored analysis, CSV/JSON downloads) | Done | downloads pin an analysis snapshot and verify recorded CSV hashes; no recomputation |
-| Database migrations 0001 to 0010 (research immutability, budget reservations, job methods, index state, query indexes, durable dispatch leases) | Done | CI runs up / down / up and `alembic check` |
+| Database migrations 0001 to 0010 (research immutability, budget reservations, job methods, index state, query indexes, durable publication leases) | Done | CI runs up / down / up and `alembic check` |
 | Observability: JSON logs with request/job ids, `/metrics` (Prometheus), worker/beat heartbeats in `/health/ready` | Done | no bundled Prometheus/Grafana yet; see [`docs/OPERATIONS.md`](docs/OPERATIONS.md) |
 | Architecture import check (`make arch-check`, CI) | Done | 8 documented exceptions and 1 allowed cycle listed in `backend/scripts/check_imports.py` |
 | Security hardening (auth token, hosted-call policy, resource limits, quotas) | Done | open items listed in [`docs/SECURITY_HARDENING.md`](docs/SECURITY_HARDENING.md) |
@@ -75,7 +75,7 @@ Status is taken from the git history and the code, not from plans.
 | PaddleOCR comparison | Planned / awaiting owner | heavy dependency, needs owner approval |
 | Real-dataset experiment (real documents, two independent annotators) | Planned / awaiting owner | |
 | Research Path A final run (540 calls per model) and Path B experiment | Planned | needs real LLM runs and real gold labels |
-| Package completeness, seal presence, per-project access control | Planned / later | |
+| Package completeness, per-project access control | Planned / later | Seal/signature *presence candidates* exist as an experimental, default-off flag (`unknown|candidates`, never authenticity) |
 
 ## Measured results
 

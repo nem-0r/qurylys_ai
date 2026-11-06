@@ -255,3 +255,38 @@ def test_audit_api_is_bounded_paginated_and_project_scoped(
     assert client.get(f"{route}?limit=201").status_code == 422
     assert client.get(f"{route}?cursor=bad").status_code == 400
     assert client.get(f"/api/v1/projects/{uuid.uuid4()}/audit-events").status_code == 404
+
+
+def test_repeated_rejected_uploads_create_bounded_audit_rows(
+    client: TestClient, project_id: str, session_factory: sessionmaker[Session]
+) -> None:
+    for _ in range(12):
+        assert upload(client, project_id, b"PRIVATE BAD FILE", "a.pdf").status_code == 415
+    rejected = [
+        r for r in events(session_factory, project_id) if r.event_type == "document.upload_rejected"
+    ]
+    # One row per (project, reason, minute bucket); a minute boundary may split it in two.
+    assert 1 <= len(rejected) <= 2
+    assert {r.payload["reason"] for r in rejected} == {"unsupported_format"}
+
+
+def test_rejection_audit_buckets_by_project_reason_and_minute(
+    project_id: str, session_factory: sessionmaker[Session]
+) -> None:
+    from datetime import UTC, datetime
+
+    from qurylys.db.audit import record_upload_rejected
+
+    pid = uuid.UUID(project_id)
+    t0 = datetime(2026, 11, 6, 10, 0, 5, tzinfo=UTC)
+    t1 = datetime(2026, 11, 6, 10, 0, 55, tzinfo=UTC)
+    t2 = datetime(2026, 11, 6, 10, 1, 1, tzinfo=UTC)
+    with session_factory.begin() as s:
+        wrote = [
+            record_upload_rejected(s, pid, "duplicate", now=t0),
+            record_upload_rejected(s, pid, "duplicate", now=t1),  # same bucket: dropped
+            record_upload_rejected(s, pid, "too_large", now=t1),  # other reason: kept
+            record_upload_rejected(s, pid, "duplicate", now=t2),  # next minute: kept
+        ]
+    assert wrote == [True, False, True, True]
+    assert len([r for r in events(session_factory, project_id) if r.dedupe_key]) == 3

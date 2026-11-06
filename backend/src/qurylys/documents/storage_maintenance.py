@@ -20,6 +20,8 @@ def main() -> None:
     args = parser.parse_args()
 
     def references() -> list[str]:
+        # Originals-relative keys never equal a staging name, so this protects nothing
+        # by itself; it makes cleanup fail closed when PostgreSQL is unreachable.
         with SessionLocal() as session:
             return list(session.scalars(select(Document.storage_key)))
 

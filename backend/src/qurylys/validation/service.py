@@ -552,59 +552,91 @@ def count_findings(findings: list[ValidationFinding]) -> dict[str, Any]:
     }
 
 
+STALE_RETRIES = 2  # extra evaluations with a fresh snapshot before giving up
+STALE_ERROR_CODE = "stale_inputs"  # prefix of ValidationRun.error; exposed as `error_code`
+
+
+def _failed_run(
+    session: Session, project_id: uuid.UUID, run_id: uuid.UUID, cfg: ValidationConfig, error: str
+) -> ValidationRun:
+    session.rollback()
+    _lock_project(session, project_id)
+    run = ValidationRun(
+        id=run_id,
+        project_id=project_id,
+        status="failed",
+        rules_version=RULES_VERSION,
+        config=cfg.as_json(),
+        error=error[:1000],
+        created_at=datetime.now(UTC),
+        finished_at=datetime.now(UTC),
+    )
+    session.add(run)
+    session.commit()
+    return run
+
+
 def run_validation(
     session: Session, project_id: uuid.UUID, config: ValidationConfig | None = None
 ) -> ValidationRun:
-    """Validate the project (BoQ checks + contract/BoQ comparison). Commits."""
+    """Validate the project (BoQ checks + contract/BoQ comparison). Commits.
+
+    If inputs change while the pure rules evaluate, the evaluation is repeated (up to
+    STALE_RETRIES times) against a fresh snapshot. Still stale after that: the run is persisted
+    as failed with error code `stale_inputs` (distinct from rule/system failures).
+    """
     cfg = config or ValidationConfig()
-    _lock_project(session, project_id)
-    prev_run_id = session.scalar(
-        select(ValidationRun.id)
-        .where(ValidationRun.project_id == project_id)
-        .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())
-        .limit(1)
-    )
-    run = ValidationRun(
-        id=new_id(),
-        project_id=project_id,
-        status="running",
-        rules_version=RULES_VERSION,
-        config=cfg.as_json(),
-        created_at=datetime.now(UTC),
-    )
-    session.add(run)
-    session.flush()
-    try:
-        with _snapshot_reader(session) as reader:
-            batch = _load_batch(reader, project_id)
-            manifest = _input_manifest(batch)
-        boqs, contracts = _inputs_of(batch)
-        result = evaluate(boqs, contracts, cfg)
-        lock_project_inputs(session, project_id)
-        # Guard stays held through _persist and commit; input writers cannot cross
-        # the final snapshot/publication boundary.
-        # A fresh independent snapshot is essential: the writer/ORM identity map may
-        # still contain old documents and decisions from the first snapshot.
-        with _snapshot_reader(session) as reader:
-            if _input_manifest(_load_batch(reader, project_id)) != manifest:
-                raise StaleValidationInputs("inputs changed during validation; run again")
-        findings = _persist(session, run, prev_run_id, result, frozenset(batch.incomplete_groups))
-    except Exception as exc:  # recorded as FAILED, never a silent pass (BP-05 F3)
-        session.rollback()
+    attempt = 0
+    while True:
         _lock_project(session, project_id)
+        prev_run_id = session.scalar(
+            select(ValidationRun.id)
+            .where(ValidationRun.project_id == project_id)
+            .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())
+            .limit(1)
+        )
         run = ValidationRun(
-            id=run.id,
+            id=new_id(),
             project_id=project_id,
-            status="failed",
+            status="running",
             rules_version=RULES_VERSION,
             config=cfg.as_json(),
-            error=f"{type(exc).__name__}: {exc}"[:1000],
             created_at=datetime.now(UTC),
-            finished_at=datetime.now(UTC),
         )
         session.add(run)
-        session.commit()
-        return run
+        session.flush()
+        try:
+            with _snapshot_reader(session) as reader:
+                batch = _load_batch(reader, project_id)
+                manifest = _input_manifest(batch)
+            boqs, contracts = _inputs_of(batch)
+            result = evaluate(boqs, contracts, cfg)
+            lock_project_inputs(session, project_id)
+            # Guard stays held through _persist and commit; input writers cannot cross
+            # the final snapshot/publication boundary.
+            # A fresh independent snapshot is essential: the writer/ORM identity map may
+            # still contain old documents and decisions from the first snapshot.
+            with _snapshot_reader(session) as reader:
+                if _input_manifest(_load_batch(reader, project_id)) != manifest:
+                    raise StaleValidationInputs("inputs changed during validation; run again")
+            findings = _persist(
+                session, run, prev_run_id, result, frozenset(batch.incomplete_groups)
+            )
+            break
+        except StaleValidationInputs as exc:
+            if attempt < STALE_RETRIES:  # release locks/run row; re-read everything
+                session.rollback()
+                attempt += 1
+                continue
+            return _failed_run(
+                session,
+                project_id,
+                run.id,
+                cfg,
+                f"{STALE_ERROR_CODE}: {exc} (after {attempt + 1} attempts)",
+            )
+        except Exception as exc:  # recorded as FAILED, never a silent pass (BP-05 F3)
+            return _failed_run(session, project_id, run.id, cfg, f"{type(exc).__name__}: {exc}")
     run.inputs_hash = result.inputs_hash
     run.counts = {**count_findings(findings), "failed_groups": result.failed_groups}
     run.counts["input_manifest"] = manifest
