@@ -169,4 +169,12 @@ export interface ResearchAnalysis {
   variants: string[];
   condition_accuracy: ConditionAccuracy[];
   contrasts: AnalysisContrast[];
+  exports?: string[];
 }
+
+export const ANALYSIS_EXPORT_FILES = [
+  "analysis.json", "manifest.json", "calls.csv", "field_scores.csv",
+  "doc_condition_accuracy.csv", "condition_accuracy.csv", "contrasts.csv",
+  "error_categories.csv", "boq_spurious_lines.csv", "agreement.csv",
+] as const;
+export type AnalysisExportFile = typeof ANALYSIS_EXPORT_FILES[number];

@@ -10,6 +10,7 @@ import type {
   ToolTraceEntry,
 } from "@/lib/api/chat-types";
 import { ApiError } from "@/lib/api/client";
+import { apiErrorCopy } from "@/lib/api-error-copy";
 import {
   chatErrorKind,
   citationHref,
@@ -116,11 +117,22 @@ export function ToolTimeline({ trace }: { trace: ToolTraceEntry[] }) {
   );
 }
 
-export function AnswerPanel({ answer }: { answer: ChatAnswer }) {
-  const { t } = useI18n();
+const answerCopy = {
+  ru: { title: "Ответ ассистента", elapsed: "Время ответа", checked: "Проверка чисел пройдена", unchecked: "Ответ заменён: числа не подтверждены инструментами", unknown: "Результат проверки чисел не сообщён", scope: "Проверяются только числа из результатов инструментов. Это не подтверждает достоверность всего ответа." },
+  kk: { title: "Көмекшінің жауабы", elapsed: "Жауап беру уақыты", checked: "Сандарды тексеру сәтті өтті", unchecked: "Жауап ауыстырылды: сандар құралдармен расталмады", unknown: "Сандарды тексеру нәтижесі берілмеген", scope: "Тек құралдар нәтижелеріндегі сандар тексеріледі. Бұл бүкіл жауаптың дұрыстығын растамайды." },
+};
+export function AnswerPanel({ answer, elapsedMs }: { answer: ChatAnswer; elapsedMs?: number }) {
+  const { t, locale, formatLocale } = useI18n();
+  const copy = answerCopy[locale];
   return (
     <div className="answer-panel">
-      <div className="message-label">{t.assistant.generated}</div>
+      <div className="message-label">{copy.title}</div>
+      <div className="chat-notice" role="note" data-numeric-verified={String(answer.verified ?? "unknown")}>
+        <Badge tone={answer.verified === false ? "warning" : answer.verified === true ? "info" : "neutral"}>
+          {answer.verified === false ? copy.unchecked : answer.verified === true ? copy.checked : copy.unknown}
+        </Badge>
+        <p>{copy.scope}</p>
+      </div>
       <p className="answer-text">{publicAnswer(answer.answer)}</p>
       {!!answer.citations.length && (
         <nav className="citation-chips" aria-label={t.assistant.citations}>
@@ -136,13 +148,16 @@ export function AnswerPanel({ answer }: { answer: ChatAnswer }) {
         <div className="chat-warnings" role="note">
           {answer.warnings.map((warning, index) => (
             <p className="chat-notice" key={index}>
-              {warningText(warning, t)}
+              {warningText(warning, t, locale)}
             </p>
           ))}
         </div>
       )}
       <ToolTimeline trace={answer.tool_trace} />
       <dl className="chat-usage">
+        {elapsedMs !== undefined && Number.isFinite(elapsedMs) && elapsedMs >= 0 && (
+          <div><dt>{copy.elapsed}</dt><dd>{new Intl.NumberFormat(formatLocale, { maximumFractionDigits: 1 }).format(elapsedMs / 1000)} {t.assistant.seconds}</dd></div>
+        )}
         <div>
           <dt>{t.assistant.modelId}</dt>
           <dd>{answer.model}</dd>
@@ -177,7 +192,7 @@ export function ChatFailure({
   retry: () => void;
   disabled?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const kind = chatErrorKind(error);
   const problem = error instanceof ApiError ? error.problem : undefined;
   return (
@@ -213,9 +228,7 @@ export function ChatFailure({
             <p>
               {kind === "unavailable"
                 ? t.assistant.unavailableHint
-                : publicAnswer(
-                    error instanceof Error ? error.message : t.common.error,
-                  )}
+                : apiErrorCopy(problem, locale)}
             </p>
           </>
         )}

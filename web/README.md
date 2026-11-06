@@ -2,13 +2,13 @@
 
 A local, single-user construction document review workspace with Russian and Kazakh interfaces. Russian is the default. Copy is in `src/lib/i18n.ts`, `src/lib/kk.ts` and the paired `src/lib/ui-copy.ts` dictionary. The API supports an optional shared bearer token; multi-user authentication is not implemented.
 
-The native language selector in the top bar and Settings switches screen controls without reloading, clearing forms or replacing the API cache. Supported locale codes are `ru` and `kk` (Kazakh's HTML/Intl code; the product also uses the display abbreviation KZ). The browser stores `qurylys-locale`, restores it before hydration, synchronizes changes between tabs and updates the document's `lang` attribute. Blocked storage still permits switching for the current page. Server HTML and the first hydration render use Russian; React then reads the restored locale. Documents, project names, model answers, raw JSON, API error details, protocol tokens and synthetic fixture content retain their original language. Dates/counters use the selected Intl locale; exact decimal strings never pass through floating point. Kazakh translation has not had an independent native-speaker terminology review.
+The native language selector in the top bar and Settings switches screen controls without reloading, clearing forms or replacing the API cache. Supported locale codes are `ru` and `kk` (Kazakh's HTML/Intl code; the product also uses the display abbreviation KZ). The browser stores `qurylys-locale`, restores it before hydration, synchronizes changes between tabs and updates the document's `lang` attribute. Blocked storage still permits switching for the current page. Server HTML and the first hydration render use Russian; React then reads the restored locale. Documents, project names, model answers, raw JSON, explicitly labelled source diagnostics, protocol tokens and synthetic fixture content retain their original language. API problems are mapped to RU/KK messages by stable code/type/status. Counters use the selected Intl locale; validation timestamps use explicit dd.mm.yyyy formatting; exact decimal strings never pass through floating point. Kazakh translation has not had an independent native-speaker terminology review.
 
 ## Real-stack browser checks (B2)
 
 `npm run e2e` uses pinned Playwright and axe-core, builds the live frontend, starts
 its own production Next server on `127.0.0.1:3120`, and stops that server on exit.
-It never reuses another frontend. The backend must already be running on **8001**
+It never reuses another frontend. By default the backend must already be running on **8001**
 with PostgreSQL, Redis and the ordinary Celery worker. No API responses are mocked.
 Set `QURYLYS_API_TOKEN` in the shell if the backend requires it; only Next receives
 the token. `QURYLYS_E2E_PORT` selects another free frontend port. Remote backends
@@ -19,14 +19,27 @@ For Playwright's managed Chromium, install it with `npx playwright install chrom
 and run with `PLAYWRIGHT_CHANNEL=chromium`. No browser or model is downloaded by
 `npm run e2e`. A denied browser launch is a failed test, never a silent skip.
 
-The one scenario creates a uniquely named project with hosted calls disabled,
+The workflow scenario creates a uniquely named project with hosted calls disabled,
 uploads only `public/demo-contract.pdf`, waits up to 60 seconds for the real worker,
 selects a located contract field, checks a painted PDF and a visible bbox, approves
-the field, verifies the stored review, runs validation, and asks the assistant for
+the field, verifies the stored review, requests rule+LLM reprocessing, checks that
+the previous human decision survives, runs validation, and asks the assistant for
 findings. A non-empty successful `list_findings` tool trace is required. A 503 setup
 card, failed job, missing overlay or empty trace fails the test. There are no
 automatic retries of writes/model calls. Test projects/append-only reviews remain
 as synthetic evidence; the test does not delete records or restart shared services.
+
+Reprocessing uses the worker's existing extraction configuration and may finish
+partially when LLM extraction is unavailable or rejected by validators. The test
+requires this status to be visible; it does not infer extraction accuracy. It may
+load an already configured local model, but never downloads one or enables hosted
+calls on the synthetic project. Run without competing heavy workloads.
+
+For the explicit browser-cancellation check, start the scripted fixture with
+`QURYLYS_E2E_MODEL_DELAY_MS=1500 npm run e2e:chat-mock` and add
+`QURYLYS_E2E_CANCEL_CHECK=true` to the E2E command below. This adds a pending request,
+browser cancellation and a successful follow-up request; it asserts the fixture
+model id and does not claim to cancel server computation.
 
 Configure a local tool-capable LLM, or run the small scripted protocol fixture:
 
@@ -34,17 +47,21 @@ Configure a local tool-capable LLM, or run the small scripted protocol fixture:
 # Terminal 1, from web/: no LLM, no external request, no prompt logging
 npm run e2e:chat-mock
 
-# Terminal 2, from backend/: use this when starting your test API on 8001.
-# Stop your existing API yourself first if the port is occupied.
+# Terminal 2, from backend/: an isolated test API; keep the ordinary 8001 API running.
 QURYLYS_CHAT_PROVIDER=openai_compatible \
 QURYLYS_CHAT_MODEL_ID=qurylys-e2e-scripted \
 QURYLYS_HOSTED_LLM_BASE_URL=http://127.0.0.1:8019/v1 \
 QURYLYS_HOSTED_LLM_ENABLED=false \
-uv run uvicorn qurylys.api.main:app --host 127.0.0.1 --port 8001
+uv run uvicorn qurylys.api.main:app --host 127.0.0.1 --port 8002
 
 # Terminal 3, from web/ (worker and database already running)
-npm run e2e
+QURYLYS_E2E_ALLOW_ISOLATED_API=true QURYLYS_API_URL=http://127.0.0.1:8002 npm run e2e
 ```
+
+Stop the test API and fixture with Ctrl+C when finished. The default E2E upstream
+remains localhost:8001. The explicit isolated-test flag permits only a loopback
+API on 8002; port 8000 and external APIs stay forbidden. Playwright uses a separate
+`.next-e2e` build directory so it does not rewrite a running `.next` build.
 
 The fixture replaces only the OpenAI model protocol. The real backend executes
 `list_findings` against the current project and returns its real trace. Fixture

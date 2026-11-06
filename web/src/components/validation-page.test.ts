@@ -6,6 +6,7 @@ import { FINDING_CATEGORIES } from "@/lib/api/types";
 import { findingSources, findingTransitions } from "@/lib/validation";
 import { FindingSummary, FindingHistory } from "./finding-card";
 import { ValidationResults } from "./validation-page";
+import { LocalePreview } from "./i18n-provider";
 
 const finding: Finding = {
   id: "f", project_id: "p", document_id: "contract", validation_run_id: "run", category: "arithmetic_mismatch",
@@ -20,6 +21,10 @@ const finding: Finding = {
 const page: FindingsPage = { items: [], next_cursor: null, counts: { total: 0, by_category: {}, by_severity: {}, by_status: {} }, run: { id: "run", project_id: "p", status: "completed", rules_version: "v1", counts: null, error: null, created_at: finding.created_at, finished_at: finding.created_at } };
 
 describe("validation presentation", () => {
+  it.each(["ru", "kk"] as const)("formats the main validation timestamp consistently in %s", (locale) => {
+    const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(ValidationResults, { data: page })));
+    expect(html).toContain("01.01.2026"); expect(html).not.toContain("2026-01-01");
+  });
   it("renders backend severity, field names, row numbers and exact decimals, escaping document text", () => {
     const html = renderToStaticMarkup(createElement(FindingSummary, { finding }));
     expect(html).toContain("Ошибка");
@@ -54,7 +59,7 @@ describe("validation presentation", () => {
     const completed = renderToStaticMarkup(createElement(ValidationResults, { data: page }));
     expect(none).toContain("ещё не запускалась");
     expect(none).not.toContain("замечаний нет");
-    expect(failed).toContain("rule group failed");
+    expect(failed).not.toContain("rule group failed");
     expect(failed).toContain("Проверка не завершена");
     expect(failed).not.toContain("По выполненным правилам замечаний нет");
     expect(completed).toContain("По выполненным правилам замечаний нет");

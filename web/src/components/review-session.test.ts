@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PendingReview, ReviewSession } from "@/lib/api/review-types";
 import { ReviewDecisionForm, ReviewSessionSummary, ReviewSuggestion } from "./review-session";
 import { ru } from "@/lib/i18n";
+import { LocalePreview } from "./i18n-provider";
+import { apiErrorCopy } from "@/lib/api-error-copy";
 
 const base: ReviewSession = {
   session_id: "s", project_id: "p", status: "awaiting_review", pending: null, report: null, history: [],
@@ -13,6 +15,18 @@ const base: ReviewSession = {
 const report = { session_id: "s", project_id: "p", generated_at: "2026-01-01", validation_run_id: "v", validation_status: "completed", complete: true, truncated: false, counts: { total: 2, by_status: { confirmed: 1, open: 1 }, by_category: {} }, decision_counts: {}, decisions: [], remaining_open: [{ id: "f", subject_key: "k", rule_id: "r", category: "missing", severity: "info" }], model_assisted_suggestions: [], notes: [] };
 const render = (session: ReviewSession) => renderToStaticMarkup(createElement(ReviewSessionSummary, { session }));
 describe("review session presentation", () => {
+  it("explains checkpoint recovery instead of declaring a resumable session unavailable", () => {
+    const html = render({ ...base, status: "stalled", resumable: true });
+    expect(html).toContain("можно восстановить");
+    expect(html).not.toContain("Продолжение такой сессии через API недоступно");
+  });
+  it.each(["ru", "kk"] as const)("localizes saved decision failures in %s", (locale) => {
+    const session: ReviewSession = { ...base, history: [{ seq: 1, finding_id: "f", subject_key: "k", rule_id: "r", category: "missing", decision: "confirm", actor: "local", decided_at: "2026-11-04T00:00:00Z", comment: null, corrected_value: null, outcome: "rejected", problem: { status: 409, slug: "finding-conflict", detail: "Raw English server detail" }, model_suggestion_shown: false }] };
+    const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(ReviewSessionSummary, { session })));
+    expect(html).toContain(apiErrorCopy({status:409,title:"",type:"urn:qurylys:finding-conflict"}, locale));
+    expect(html).not.toContain("Raw English server detail");
+    expect(html).toContain("04.11.2026");
+  });
   it("distinguishes waiting, stalled and completed reports without a clean-project claim", () => {
     expect(render(base)).toContain("Ожидает решения");
     expect(render(base)).toContain("Решений пока нет");
@@ -29,7 +43,7 @@ describe("review session presentation", () => {
   it("renders applied/rejected history and original correction strings as escaped text", () => {
     const html = render({ ...base, history: [{ seq: 1, finding_id: "f", subject_key: "k", rule_id: "r", category: "missing", decision: "correct", actor: "local", decided_at: "2026-01-01T00:00:00Z", comment: "<script>note</script>", corrected_value: "9007199254740993.02", outcome: "rejected", problem: { status: 409, slug: "conflict", detail: "Changed" }, model_suggestion_shown: false }] });
     expect(html).toContain("Отклонено сервером"); expect(html).toContain("9007199254740993.02");
-    expect(html).toContain("Changed"); expect(html).not.toContain("<script>");
+    expect(html).not.toContain("Changed"); expect(html).not.toContain("<script>");
   });
   it("labels advisory model text, strips reasoning, escapes content and links actual evidence", () => {
     const html = renderToStaticMarkup(createElement(ReviewSuggestion, { suggestion: { label: "model_assisted", applied: false, status: "ok", model: "test", text: "<think>hidden</think>Check <script> [E1]", citations: [{ ref: "E1", document_id: "doc/a", page_no: 2, bbox: [10, 20, 30, 40], label: null, text: null, page_width: 600, page_height: 800 }] } }));

@@ -15,15 +15,24 @@ export interface ProjectCreate {
   description: string | null;
   allow_hosted_llm?: boolean;
 }
+export type ProjectPatch = Partial<ProjectCreate>;
+export type ProjectArchiveFilter = "active" | "archived" | "all";
 export interface Project extends ProjectCreate {
   id: string;
   allow_hosted_llm: boolean;
+  archived_at?: string | null;
   document_count: number;
   created_at: string;
 }
 export interface CursorPage<T> {
   items: T[];
   next_cursor: string | null;
+}
+export interface JobStage {
+  stage: string;
+  status: "succeeded" | "failed" | "skipped";
+  duration_ms: number | null;
+  error_code: "stage_failed" | null;
 }
 export interface Job {
   id: string;
@@ -35,6 +44,8 @@ export interface Job {
   attempts: number;
   error: { category: string | null; message: string | null } | null;
   stage_timings: Record<string, unknown> | null;
+  latest_attempt_no?: number | null;
+  stages?: JobStage[];
   created_at: string;
   finished_at: string | null;
 }
@@ -106,6 +117,8 @@ export interface Review {
   reason_code: string | null;
   comment: string | null;
   reviewer: string;
+  /** Present only on a correction POST receipt, not immutable review history. */
+  revalidation?: { status: "completed" | "incomplete" | "failed" | "unconfirmed"; run_id: string | null } | null;
   created_at: string;
 }
 export interface ExtractedField {

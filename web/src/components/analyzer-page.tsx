@@ -18,6 +18,7 @@ import {
   type CitationLocation,
 } from "@/lib/chat";
 import { PdfViewer } from "./pdf-viewer";
+import { ComponentBoundary } from "./component-boundary";
 import { useDocumentSource } from "./use-document-source";
 import { useWorkspace } from "./providers";
 import { FieldCard } from "./field-card";
@@ -33,10 +34,10 @@ export function AnalyzerDocument({
   fieldId: string | null;
   source: CitationLocation;
 }) {
-  const { t, formatLocale } = useI18n();
+  const { t, formatLocale, locale } = useI18n();
   const client = useQueryClient();
   const reprocess = useMutation({
-    mutationFn: () => api.reprocess(id),
+    mutationFn: (withLlm: boolean) => api.reprocess(id, withLlm ? ["rule", "llm"] : ["rule"]),
     onSuccess: (job) => cacheJob(client, job, true),
     onSettled: () => client.invalidateQueries({ queryKey: ["jobs", id] }),
     retry: false,
@@ -112,9 +113,12 @@ export function AnalyzerDocument({
               (!!job.data && isActiveJob(job.data.status)) ||
               job.isError
             }
-            onClick={() => reprocess.mutate()}
+            onClick={() => reprocess.mutate(false)}
           >
             {t.analyzer.reprocess}
+          </Button>
+          <Button variant="outline" size="sm" disabled={reprocess.isPending || !jobs.isSuccess || (!!jobs.data?.length && !job.data) || (!!job.data && isActiveJob(job.data.status)) || job.isError} onClick={() => reprocess.mutate(true)}>
+            {locale === "kk" ? "LLM арқылы қайта өңдеу" : "Повторная обработка с LLM"}
           </Button>
         </div>
       </div>
@@ -124,17 +128,20 @@ export function AnalyzerDocument({
         job.isError ? <ErrorState retry={job.refetch} error={job.error} /> :
         !!jobs.data?.length && <Loading />}
       <ApiProblem error={reprocess.error} />
+      {job.data?.status === "CANCELLED" && (!!fields.data?.length || !!boq.data?.lines.length) && <p className="notice" role="status">
+        {locale === "kk" ? "Қайта өңдеу тоқтатылды. Төменде алдыңғы өңдеудің сақталған нәтижелері көрсетілген." : "Повторная обработка отменена. Ниже показаны сохранённые результаты предыдущей обработки."}
+      </p>}
       <div className="analyzer-split">
         {original.source?.error ? (
           <ErrorState error={original.source.error} retry={original.retry} />
         ) : original.source?.url ? (
-          <PdfViewer
+          <ComponentBoundary key={original.source.url}><PdfViewer
             fileUrl={original.source.url}
             evidence={evidence}
             sourcePage={currentSelection?.page ?? source.page}
             selectionKey={currentSelection?.revision}
             pages={pages.data}
-          />
+          /></ComponentBoundary>
         ) : <Loading />}
         <section className="fields-panel" aria-label={showBoq ? t.boq.title : t.analyzer.fields}>
           {showBoq && <>
@@ -232,6 +239,7 @@ export function AnalyzerPage() {
             <label className="inline-label">
               {t.analyzer.select}
               <select
+                name="active-document"
                 value={selected ?? ""}
                 onChange={(e) => {
                   setChoice(e.target.value);

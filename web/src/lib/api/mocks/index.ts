@@ -171,6 +171,18 @@ export const mockApi = {
     projects.push(project);
     return copy(project);
   },
+  async updateProject(projectId: string, input: Partial<ProjectCreate>) {
+    const project = projects.find((p) => p.id === projectId);
+    if (!project) throw new Error("Project not found");
+    Object.assign(project, input);
+    return copy(project);
+  },
+  async archiveProject(projectId: string, archived: boolean) {
+    const project = projects.find((p) => p.id === projectId);
+    if (!project) throw new Error("Project not found");
+    if (!!project.archived_at !== archived) project.archived_at = archived ? new Date().toISOString() : null;
+    return copy(project);
+  },
   async project(projectId: string) {
     const project = projects.find((p) => p.id === projectId);
     if (!project) throw new Error("Project not found");

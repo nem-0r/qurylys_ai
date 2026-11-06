@@ -2,7 +2,7 @@
 import { useI18n } from "./i18n-provider";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   ArrowUpRight,
   Blocks,
@@ -24,6 +24,7 @@ import { useWorkspace } from "./providers";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { LocaleSelect } from "./locale-select";
+import { packageCopy } from "@/lib/packages-copy";
 const nav = [
   { href: "/", label: "dashboard", icon: LayoutDashboard },
   { href: "/projects", label: "projects", icon: FolderKanban },
@@ -38,8 +39,20 @@ const subscribe = (fn: () => void) => {
 };
 const snapshot = () => document.documentElement.dataset.theme === "dark";
 export function Shell({ children }: { children: React.ReactNode }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const packageTitle = packageCopy(locale).title;
   const pathname = usePathname();
+  useEffect(() => {
+    const title = pathname === "/packages" ? packageTitle : pathname === "/settings" ? t.settings.title : pathname === "/reviews" ? t.reviewSession.title : pathname.startsWith("/projects/") ? t.projects.workspace : nav.find((item) => item.href === pathname)?.label;
+    const expected = `${title && title in t.nav ? t.nav[title as keyof typeof t.nav] : title || t.common.notFound} · Qurylys AI`;
+    const synchronize = () => { if (document.title !== expected) document.title = expected; };
+    synchronize();
+    // Next may finish inserting route metadata after this client layout effect.
+    // Keep the user's selected language without refreshing/remounting forms.
+    const observer = new MutationObserver(synchronize);
+    observer.observe(document.head, { childList: true, subtree: true, characterData: true });
+    return () => observer.disconnect();
+  }, [pathname, t, packageTitle]);
   const router = useRouter();
   const workspace = useWorkspace();
   const [menu, setMenu] = useState(false);
@@ -89,6 +102,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               {t.nav[label]}
             </Link>
           ))}
+          <Link href="/packages" aria-current={pathname === "/packages" ? "page" : undefined} onClick={() => setMenu(false)}><FolderKanban size={18} strokeWidth={1.6} />{packageTitle}</Link>
           <span className="nav-disabled" aria-disabled="true">
             <Blocks size={18} />
             {t.nav.model}
@@ -129,6 +143,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <span className="topbar-label">{t.common.project}</span>
             <div className="project-select">
               <select
+                name="active-project"
                 aria-label={t.common.selectProject}
                 value={workspace.projectId}
                 onChange={(e) => {

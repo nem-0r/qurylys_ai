@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { apiErrorCopy } from "@/lib/api-error-copy";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -93,7 +94,7 @@ describe("validation action lifecycle", () => {
     await show(); await act(async () => button(dictionaries.ru.validation.start).click()); await flush();
     expect(api.findings).toHaveBeenCalledExactlyOnceWith("p");
     expect(host.textContent).toContain("committed-run");
-    expect(host.textContent).toContain("Synthetic response lost");
+    expect(host.textContent).toContain(apiErrorCopy(undefined, "ru"));
     expect(api.validate).toHaveBeenCalledTimes(1);
   });
   it("keeps start locked through the authoritative findings refresh", async () => {
@@ -164,7 +165,7 @@ describe("finding decision lifecycle", () => {
     expect(client.getQueryState(["findings", "p"])?.isInvalidated).toBe(true);
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(dictionaries[locale].validation.statuses.confirmed);
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("v2");
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Synthetic response lost");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(apiErrorCopy(undefined, locale));
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(dictionaries[locale].validation.decisionUncertain);
     captureDialog("uncertain", locale);
     expect(api.updateFinding).toHaveBeenCalledTimes(1);
@@ -233,7 +234,7 @@ describe("finding decision lifecycle", () => {
   it("does not label a definite 422 rejection as an uncertain save", async () => {
     vi.mocked(api.updateFinding).mockRejectedValue(new ApiError(422, { status: 422, title: "Synthetic invalid decision" }));
     await openFinding(); await act(async () => submit()); await flush();
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Synthetic invalid decision");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(apiErrorCopy({ status: 422, title: "Synthetic invalid decision" }, "ru"));
     expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain(dictionaries.ru.validation.decisionUncertain);
   });
 });

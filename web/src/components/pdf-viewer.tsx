@@ -226,7 +226,7 @@ function PdfDocumentViewer({
           </button>
         </div>
       </div>
-      <div ref={stageRef} className="pdf-stage" aria-busy={loading}>
+      <div ref={stageRef} className="pdf-stage" aria-busy={loading} tabIndex={0} role="region" aria-label={t.analyzer.title}>
         {loading && !error && (
           <p className="pdf-message" role="status">
             {t.pdf.loading}

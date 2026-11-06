@@ -11,6 +11,7 @@ import {
 import type { Citation } from "./api/chat-types";
 import type { DocumentPage } from "./api/types";
 import { scalePdfBbox } from "./bbox";
+import { dictionaries } from "./locale-store";
 
 const citation: Citation = {
   ref: "S1",
@@ -129,4 +130,15 @@ describe("public answer and warning notices", () => {
   );
   it("keeps unknown warning codes visible", () =>
     expect(warningText("new_warning:detail")).toBe("Другое предупреждение: detail"));
+});
+
+
+describe.each(["ru", "kk"] as const)("%s live assistant warnings", (locale) => {
+  it.each(["grounding_retry", "no_tool_evidence", "answer_without_citations", "tool_name_as_citation:calculate_boq_line", "unknown_citation_ref:S99", "timeout"])("explains %s without the generic fallback", (code) => {
+    const dictionary = dictionaries[locale];
+    const text = warningText(code, dictionary, locale);
+    expect(text).not.toContain(dictionary.ui.unknownWarning);
+    expect(text).not.toContain(code.split(":")[0]);
+    if (code.includes(":")) expect(text).toContain(code.split(":")[1]);
+  });
 });

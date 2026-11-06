@@ -545,7 +545,10 @@ pre {
   font-weight: 400;
 }
 .table-scroll {
+  position: relative;
   overflow-x: auto;
+  min-width: 0;
+  max-width: 100%;
 }
 .documents-virtual-scroll { max-height: 560px; overflow: auto; overflow-anchor: none; }
 .documents-virtual-scroll thead { position: sticky; top: 0; z-index: 1; }
@@ -582,9 +585,16 @@ tr:hover td {
   max-width: 600px;
 }
 .project-name strong {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
   font-size: 12px;
   font-weight: 550;
 }
+.project-name > span:last-child { min-width: 0; }
+.content, .panel, .page-heading > div { min-width: 0; }
+.page-heading h1 { overflow-wrap: anywhere; }
+.sidebar { max-height: 100dvh; overflow-y: auto; }
 .project-name small {
   display: block;
   font-size: 11px;
@@ -1871,7 +1881,9 @@ dd {
   border-radius: 0;
 }
 .form-stack textarea {
-  font: 12px/1.5 monospace;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
   width: 100%;
 }
 .config-grid dd {

@@ -1,3 +1,4 @@
+import { apiErrorCopy } from "@/lib/api-error-copy";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -41,7 +42,7 @@ describe("Analyzer BoQ integration", () => {
   });
   it("offers retry on an endpoint error instead of claiming the table is empty", () => {
     const html = render({ state: "error" });
-    expect(html).toContain("BoQ temporarily unavailable");
+    expect(html).toContain(apiErrorCopy(undefined, "ru"));
     expect(html).toContain("Повторить");
     expect(html).not.toContain("строки сметы не найдены");
   });
@@ -71,7 +72,7 @@ describe("Analyzer processing controls", () => {
   });
   it("blocks new work and offers a retry when the latest-job lookup fails", () => {
     const html = render({ jobsError: true });
-    expect(html).toContain("jobs unavailable");
+    expect(html).toContain(apiErrorCopy(undefined, "ru"));
     expect(html).toContain("Повторить");
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Повторная обработка<\/button>/);
   });

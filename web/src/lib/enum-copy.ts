@@ -1,7 +1,7 @@
 /** Backend enum vocabulary. Raw payload inspectors retain original codes. */
 export const ruEnums = {
   tableMode: { ruled: "Таблица с границами", borderless: "Таблица без границ", grid: "Таблица с границами" },
-  jobError: { corrupt_pdf: "Повреждённый PDF", encrypted_pdf: "Зашифрованный PDF", empty_pdf: "Пустой PDF", pipeline_failed: "Ошибка обработки", runner_not_configured: "Обработчик не настроен", internal: "Внутренняя ошибка", persist_error: "Ошибка сохранения", resource_limit: "Лимит ресурсов", lease_expired: "Истекло время обработки" },
+  jobError: { storage_capacity: "Недостаточно места в хранилище", corrupt_pdf: "Повреждённый PDF", encrypted_pdf: "Зашифрованный PDF", empty_pdf: "Пустой PDF", pipeline_failed: "Ошибка обработки", runner_not_configured: "Обработчик не настроен", internal: "Внутренняя ошибка", persist_error: "Ошибка сохранения", resource_limit: "Лимит ресурсов", lease_expired: "Истекло время обработки" },
   failureKind: { infra: "Инфраструктура", model: "Ответ модели" },
   finishReason: { stop: "Ответ завершён", length: "Лимит длины", tool_calls: "Вызов инструментов", function_call: "Вызов функции", content_filter: "Фильтр содержимого" },
   runKind: { pilot: "Пилотный", final: "Итоговый" },
@@ -16,7 +16,7 @@ export const ruEnums = {
 type EnumDictionary = { [D in keyof typeof ruEnums]: { [K in keyof (typeof ruEnums)[D]]: string } };
 export const kkEnums: EnumDictionary = {
   tableMode: { ruled: "Шекаралары бар кесте", borderless: "Шекарасыз кесте", grid: "Шекаралары бар кесте" },
-  jobError: { corrupt_pdf: "Бүлінген PDF", encrypted_pdf: "Шифрланған PDF", empty_pdf: "Бос PDF", pipeline_failed: "Өңдеу қатесі", runner_not_configured: "Өңдегіш бапталмаған", internal: "Ішкі қате", persist_error: "Сақтау қатесі", resource_limit: "Ресурстар шегі", lease_expired: "Өңдеу уақыты аяқталды" },
+  jobError: { storage_capacity: "Қоймада бос орын жеткіліксіз", corrupt_pdf: "Бүлінген PDF", encrypted_pdf: "Шифрланған PDF", empty_pdf: "Бос PDF", pipeline_failed: "Өңдеу қатесі", runner_not_configured: "Өңдегіш бапталмаған", internal: "Ішкі қате", persist_error: "Сақтау қатесі", resource_limit: "Ресурстар шегі", lease_expired: "Өңдеу уақыты аяқталды" },
   failureKind: { infra: "Инфрақұрылым", model: "Модель жауабы" },
   finishReason: { stop: "Жауап аяқталды", length: "Ұзындық шегі", tool_calls: "Құралдарды шақыру", function_call: "Функцияны шақыру", content_filter: "Мазмұн сүзгісі" },
   runKind: { pilot: "Пилоттық", final: "Қорытынды" },

@@ -1,6 +1,7 @@
 "use client";
 import { useI18n } from "./i18n-provider";
 import { enumLabel } from "@/lib/enum-label";
+import { findingDate } from "@/lib/finding-copy";
 import Link from "next/link";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Info } from "lucide-react";
@@ -27,10 +28,10 @@ export function ValidationResults({ data }: { data: FindingsPage }) {
       <dl>
         <div><dt>ID</dt><dd><code>{run.id}</code></dd></div>
         <div><dt>{t.validation.runRules}</dt><dd>{run.rules_version}</dd></div>
-        {run.finished_at && <div><dt>{t.validation.runTime}</dt><dd>{new Date(run.finished_at).toLocaleString(formatLocale)}</dd></div>}
+        {run.finished_at && <div><dt>{t.validation.runTime}</dt><dd>{findingDate(run.finished_at)}</dd></div>}
         <div><dt>{t.validation.runCount}</dt><dd>{data.counts.total.toLocaleString(formatLocale)}</dd></div>
       </dl>
-      {run.status !== "completed" && <div className="error" role="alert"><p>{t.validation.incomplete}</p>{run.error && <p>{run.error}</p>}</div>}
+      {run.status !== "completed" && <div className="error" role="alert"><p>{t.validation.incomplete}</p></div>}
       {run.status === "completed" && !data.items.length && <p>{t.validation.noFindings}</p>}
       <p className="small muted">{t.validation.snapshot}</p>
     </section>

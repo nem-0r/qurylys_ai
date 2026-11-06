@@ -10,6 +10,7 @@ import {
 import { ApiError, parseProblem } from "@/lib/api/client";
 import type { ToolTraceEntry } from "@/lib/api/chat-types";
 import { ru } from "@/lib/i18n";
+import { LocalePreview } from "./i18n-provider";
 import { syntheticChat } from "@/lib/api/mocks/chat";
 const trace: ToolTraceEntry[] = [
   {
@@ -80,7 +81,7 @@ describe("answer rendering", () => {
     expect(html).toContain(
       "/analyzer?document=demo-contract&amp;page=1&amp;bbox=",
     );
-    expect(html).toContain("Текст модели");
+    expect(html).toContain("Ответ ассистента");
     expect(html).toContain("Public [S1]");
     expect(html).not.toContain("SECRET");
     expect(html).not.toContain("HIDDEN");
@@ -146,5 +147,32 @@ describe("chat error rendering", () => {
     expect(html).toContain('data-error-kind="other"');
     expect(html).not.toContain("QURYLYS_CHAT_PROVIDER");
     expect(html).toContain('disabled=""');
+  });
+});
+
+
+describe.each(["ru", "kk"] as const)("%s numeric verification and timing", (locale) => {
+  function panel(verified?: boolean, elapsedMs?: number) {
+    const answer = { ...syntheticChat({ message: "q" }, "d"), verified, warnings: ["no_tool_evidence", "grounding_retry"] };
+    return renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(AnswerPanel, { answer, elapsedMs })));
+  }
+  it("warns prominently when numeric grounding replaced the model answer", () => {
+    const html = panel(false, 16250);
+    expect(html).toContain('data-numeric-verified="false"');
+    expect(html).toContain(locale === "ru" ? "Ответ заменён" : "Жауап ауыстырылды");
+    expect(html).toContain(locale === "ru" ? "Время ответа" : "Жауап беру уақыты");
+    expect(html).toContain("16,3");
+    expect(html).not.toContain(locale === "ru" ? "Другое предупреждение" : "Басқа ескерту");
+  });
+  it("qualifies verified=true as numeric checking rather than factual approval", () => {
+    const html = panel(true);
+    expect(html).toContain('data-numeric-verified="true"');
+    expect(html).toContain(locale === "ru" ? "Это не подтверждает достоверность всего ответа" : "Бұл бүкіл жауаптың дұрыстығын растамайды");
+    expect(html).not.toContain(locale === "ru" ? "Время ответа" : "Жауап беру уақыты");
+  });
+  it("does not claim old APIs or mock responses have passed verification", () => {
+    const html = panel();
+    expect(html).toContain('data-numeric-verified="unknown"');
+    expect(html).toContain(locale === "ru" ? "не сообщён" : "берілмеген");
   });
 });

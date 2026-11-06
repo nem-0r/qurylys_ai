@@ -41,7 +41,14 @@ function FieldCardContent({
     mutationFn: (action: FieldDecision) => api.review(action.documentId, action.fieldId, action.input),
     retry: false,
     onSuccess: async (_review, action) => {
-      await client.invalidateQueries({ queryKey: ["fields", action.documentId] });
+      await client.invalidateQueries({ queryKey: ["fields", action.documentId] }).catch(() => {});
+      if (action.input.action === "correct") {
+        // A correction now creates a fresh validation snapshot, including failures.
+        await Promise.all([
+          client.invalidateQueries({ queryKey: ["findings"] }).catch(() => {}),
+          client.invalidateQueries({ queryKey: ["finding"] }).catch(() => {}),
+        ]);
+      }
       setEdit(null);
     },
     onError: async (error, action) => {
@@ -86,14 +93,16 @@ function FieldCardContent({
     >
       <div className="field-heading">
         <h3>{label}</h3>
-        <Badge
+        {latestReview ? <Badge tone={statusTone({ approve: "success", correct: "info", reject: "danger" }, latestReview.action)}>
+          {enumLabel({ approve: t.analyzer.approved, correct: t.analyzer.corrected, reject: t.ui.rejected }, latestReview.action, t.ui.unknownResult)}
+        </Badge> : <Badge
           tone={statusTone(VALIDATION_TONES, field.validation_status)}
         >
           {enumLabel({ ok: t.ui.checked, warning: t.ui.needsReview, error: t.ui.finding, unchecked: t.ui.unchecked }, field.validation_status, t.ui.unknownStatus)}
-        </Badge>
+        </Badge>}
       </div>
       <div className="field-value tabular-nums">
-        {value(field.current_value)}
+        {latestReview?.action === "reject" && field.current_value === null ? t.ui.rejected : value(field.current_value)}
       </div>
       {evidenceTexts.map((text) => (
         <p className="small muted field-evidence" key={text}>
@@ -115,9 +124,7 @@ function FieldCardContent({
         <EvidenceBadge field={field} />
         {field.current_value === null && field.normalized_value === null && field.review_seq === 0 && <Badge>{t.ui.notFound}</Badge>}
         {field.review_seq === 0 && <Badge>{t.ui.reviewPending}</Badge>}
-        {latestReview && <Badge tone={statusTone({ approve: "success", correct: "info", reject: "danger" }, latestReview.action)}>
-          {enumLabel({ approve: t.analyzer.approved, correct: t.analyzer.corrected, reject: t.ui.rejected }, latestReview.action, t.ui.unknownResult)}
-        </Badge>}
+        {latestReview && <span className="small muted">{locale === "kk" ? "Автоматты тексеру" : "Автопроверка"}: {enumLabel({ ok: t.ui.checked, warning: t.ui.needsReview, error: t.ui.finding, unchecked: t.ui.unchecked }, field.validation_status, t.ui.unknownStatus)}</span>}
       </div>
       {field.reviews.length > 0 && (
         <p className="small muted">
@@ -173,6 +180,17 @@ function FieldCardContent({
           >{t.ui.reject}</Button>
         </div>
       </div>
+      {mutation.isSuccess && mutation.variables.input.action === "correct" && mutation.data.revalidation && (
+        <p role="status" className={mutation.data.revalidation.status === "completed" ? "small success" : "small warning"}>
+          {locale === "kk"
+            ? mutation.data.revalidation.status === "completed" ? "Түзету сақталды. Детерминдік тексеру жаңартылды."
+              : mutation.data.revalidation.status === "incomplete" ? "Түзету сақталды. Қайта тексеру аяқталды, бірақ кейбір деректер толық емес. Тексеру бөлімін ашыңыз."
+                : "Түзету сақталды. Қайта тексерудің сәтті аяқталғаны расталмады. Тексеру бөлімінде тексеруді қайта іске қосыңыз; түзетуді қайта жіберудің қажеті жоқ."
+            : mutation.data.revalidation.status === "completed" ? "Исправление сохранено. Детерминированная проверка обновлена."
+              : mutation.data.revalidation.status === "incomplete" ? "Исправление сохранено. Повторная проверка завершена, но часть исходных данных неполная. Откройте раздел проверки."
+                : "Исправление сохранено. Успешное завершение повторной проверки не подтверждено. Запустите проверку в разделе проверки; отправлять исправление повторно не нужно."}
+        </p>
+      )}
       <ApiProblem error={mutation.error} />
       {mutation.error instanceof ApiError && mutation.error.status === 409 && (
         <p role="status">{t.ui.refreshed}</p>

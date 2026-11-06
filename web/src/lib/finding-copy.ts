@@ -1,0 +1,80 @@
+import type { Finding } from "./api/types";
+import type { Locale } from "./locale-store";
+import { formatAmount, formatDecimal } from "./decimal";
+
+type Pair = readonly [string, string];
+export type FindingCopyInput = Pick<Finding, "rule_id" | "explanation"> & Partial<Pick<Finding, "details" | "affected_lines" | "category">>;
+const ruleText: Record<string, Pair> = {
+  "boq.unparseable_number.v1": ["Значение не распознано как число. Арифметическая проверка строки пропущена.", "Мән сан ретінде танылмады. Жолдың арифметикалық тексеруі өткізілмеді."],
+  "boq.number_ambiguous.v1": ["Числовой разделитель допускает два прочтения; принято десятичное. Требуется проверка.", "Сан бөлгішін екі түрлі түсінуге болады; ондық бөлгіш ретінде қабылданды. Тексеру қажет."],
+  "boq.missing_value.v1": ["Не извлечены обязательные значения. Арифметическая проверка строки пропущена.", "Міндетті мәндер алынбады. Жолдың арифметикалық тексеруі өткізілмеді."],
+  "boq.line_arithmetic.v1": ["Произведение количества и цены не совпадает со стоимостью позиции.", "Саны мен бағасының көбейтіндісі позиция құнына сәйкес келмейді."],
+  "boq.nonpositive.v1": ["Ожидается положительное количество или цена; получено неположительное значение.", "Оң сан немесе баға күтіледі; нөл не теріс мән алынды."],
+  "boq.unknown_unit.v1": ["Единица измерения отсутствует в справочнике единиц.", "Өлшем бірлігі анықтамалықта жоқ."],
+  "boq.duplicate_code.v1": ["Номер позиции встречается в нескольких строках.", "Позиция нөмірі бірнеше жолда қайталанады."],
+  "boq.no_lines.v1": ["В ведомости не извлечено ни одной позиции.", "Ведомостан бірде-бір позиция алынбады."],
+  "boq.total_missing.v1": ["Итог ведомости не найден. Проверка суммы позиций пропущена.", "Ведомость қорытындысы табылмады. Позициялар сомасын тексеру өткізілмеді."],
+  "boq.sum_skipped.v1": ["У части позиций нет распознанной стоимости. Проверка суммы пропущена.", "Кейбір позициялардың құны танылмады. Соманы тексеру өткізілмеді."],
+  "boq.sum_total.v1": ["Сумма стоимостей позиций не совпадает с итогом ведомости.", "Позициялар құнының сомасы ведомость қорытындысына сәйкес келмейді."],
+  "boq.subtotal.v1": ["Сумма позиций раздела не совпадает с его подитогом.", "Бөлім позицияларының сомасы оның аралық қорытындысына сәйкес келмейді."],
+  "boq.vat_total.v1": ["Сумма итога и НДС не совпадает с указанным итогом с НДС.", "Қорытынды мен ҚҚС сомасы көрсетілген ҚҚС-пен қорытындыға сәйкес келмейді."],
+  "boq.vat_rate.v1": ["НДС по указанной ставке не совпадает с суммой НДС в документе.", "Көрсетілген мөлшерлеме бойынша ҚҚС құжаттағы ҚҚС сомасына сәйкес келмейді."],
+  "contract.number_homoglyph.v1": ["В номере договора есть латинские буквы, похожие на кириллические. Исходное значение не изменено; требуется проверка.", "Шарт нөмірінде кириллицаға ұқсас латын әріптері бар. Бастапқы мән өзгертілмеді; тексеру қажет."],
+  "llm.unlocated.v1": ["Значение получено моделью, но источник в документе не найден. Требуется проверка.", "Мән модельден алынды, бірақ құжаттан дереккөзі табылмады. Тексеру қажет."],
+  "rule_error.v1": ["Группа правил завершилась ошибкой. Результаты этой группы неполны.", "Ережелер тобы қатемен аяқталды. Бұл топтың нәтижелері толық емес."],
+  "compare.selection.v1": ["Есть несколько документов одного типа. Для сравнения выбран последний загруженный; подтвердите выбор.", "Бір түрдегі бірнеше құжат бар. Салыстыруға соңғы жүктелгені таңдалды; таңдауды растаңыз."],
+  "compare.contract_boq_total.v1": ["Сравнение суммы договора с вариантами итога ведомости требует проверки.", "Шарт сомасын ведомость қорытындысының нұсқаларымен салыстыруды тексеру қажет."],
+};
+const reasons: Record<string, Pair> = {
+  date_missing: ["Дата договора не извлечена.", "Шарт күні алынбады."],
+  spans_boundary: ["Срок договора пересекает дату смены ставки НДС.", "Шарт мерзімі ҚҚС мөлшерлемесінің өзгеру күнін қамтиды."],
+  single: ["Ставка определена по дате договора.", "Мөлшерлеме шарт күні бойынша анықталды."],
+  deadline_unknown: ["Ставка определена по дате договора; срок договора не установлен.", "Мөлшерлеме шарт күні бойынша анықталды; шарт мерзімі белгіленбеді."],
+};
+const labels: Record<string, Pair> = {
+  quantity: ["Количество", "Саны"], unit_price: ["Цена", "Бағасы"], computed: ["Расчёт", "Есеп"], stated: ["В документе", "Құжатта"],
+  difference: ["Разница", "Айырмасы"], tolerance: ["Допуск", "Рұқсат етілген ауытқу"], computed_sum: ["Сумма позиций", "Позициялар сомасы"],
+  contract_total: ["Сумма договора", "Шарт сомасы"],
+};
+function decimal(value: unknown, amount = true): string | null {
+  return typeof value === "string" && /^[+-]?\d+(?:\.\d+)?$/.test(value) ? (amount ? formatAmount(value) : formatDecimal(value)) : null;
+}
+/** No arithmetic or inferred translation: templates are keyed to known backend rule versions. */
+export function findingCopy(finding: FindingCopyInput, locale: Locale): { text: string; known: boolean; facts: string[]; sourceLabel: string } {
+  const i = locale === "kk" ? 1 : 0;
+  const details = finding.details ?? {};
+  let text = ruleText[finding.rule_id]?.[i];
+  if (finding.rule_id === "compare.contract_boq_total.v1") {
+    if (typeof details.missing === "string") text = i ? "Деректер жеткіліксіз. Шарт пен ведомосты салыстыру өткізілмеді." : "Недостаточно данных. Сравнение договора и ведомости пропущено.";
+    else if (finding.category === "document_inconsistency") text = i ? "Шарт сомасы ведомость нұсқаларының біріне сәйкес келеді." : "Сумма договора согласуется с одним из вариантов ведомости.";
+    else if (details.vat_rate_certain === false) text = i ? "Қолданылатын ҚҚС мөлшерлемесі белгісіз. Салыстыру нәтижесін сарапшы тексеруі қажет." : "Применимая ставка НДС не определена однозначно. Результат сравнения требует экспертной проверки.";
+  }
+  const facts: string[] = [];
+  for (const [key, label] of Object.entries(labels)) {
+    const value = decimal(details[key], key !== "quantity");
+    if (value !== null) facts.push(`${label[i]}: ${value}`);
+  }
+  const reason = typeof details.vat_decision === "string" ? reasons[details.vat_decision] : undefined;
+  if (reason) facts.push(reason[i]);
+  return { text: text ?? finding.explanation, known: text !== undefined, facts, sourceLabel: i ? "Сервердің бастапқы түсіндірмесі" : "Исходное объяснение сервера" };
+}
+/** Backend v1 exposes variant labels, but no basis/code: recognize its exact controlled grammar. */
+export function findingVariantLabel(label: unknown, locale: Locale): string | null {
+  if (typeof label !== "string") return null;
+  const match = /^(сумма позиций|итог ведомости с НДС|итог ведомости)(?: (\+ НДС|без НДС) (\d+(?:\.\d+)?)%)?$/.exec(label);
+  if (!match) return null;
+  const i = locale === "kk" ? 1 : 0;
+  const bases: Record<string, Pair> = {
+    "сумма позиций": ["Сумма позиций", "Позициялар сомасы"],
+    "итог ведомости": ["Итог ведомости", "Ведомость қорытындысы"],
+    "итог ведомости с НДС": ["Итог ведомости с НДС", "ҚҚС-пен ведомость қорытындысы"],
+  };
+  const suffix = !match[2] ? "" : match[2] === "+ НДС" ? (i ? `; ҚҚС қосылған (${match[3]}%)` : `; с добавлением НДС (${match[3]}%)`) : (i ? `; ҚҚС алынып тасталған (${match[3]}%)` : `; за вычетом НДС (${match[3]}%)`);
+  return bases[match[1]][i] + suffix;
+}
+export function findingDate(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${pad(date.getDate())}.${pad(date.getMonth() + 1)}.${date.getFullYear()}, ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}

@@ -8,9 +8,26 @@ import type { Job } from "@/lib/api/types";
 import { enumLabel } from "@/lib/enum-label";
 import { ApiError } from "@/lib/api/client";
 import { canCancelJob, cancelDocumentJob, isActiveJob, refreshJobDocument } from "@/lib/jobs";
-import { JobBadge } from "./ui/badge";
+import { Badge, JobBadge } from "./ui/badge";
 import { ApiProblem } from "./api-problem";
 import { Button } from "./ui/button";
+
+/** Display persisted statuses, never infer a successful stage from a timing value. */
+export function JobStages({ job }: { job: Job }) {
+  const { t, formatLocale } = useI18n();
+  const stages = job.stages ?? [];
+  const tones = { succeeded: "success", failed: "danger", skipped: "muted" } as const;
+  return <details className="job-stages" open={job.status === "PARTIALLY_COMPLETED"}>
+    <summary>{t.jobStages.stages}{typeof job.latest_attempt_no === "number" && job.latest_attempt_no > 0 ? ` · ${t.jobStages.stageAttempt} ${job.latest_attempt_no.toLocaleString(formatLocale)}` : ""}</summary>
+    <p className="small muted">{stages.length ? t.jobStages.stageRecorded : isActiveJob(job.status) ? t.jobStages.stagesPending : t.jobStages.stagesUnknown}</p>
+    {!!stages.length && <ul>{stages.map((stage) => <li key={stage.stage}>
+      <span>{enumLabel(t.jobStages.stageNames, stage.stage, t.ui.unknownCategory)}</span>{" · "}
+      <Badge tone={Object.hasOwn(tones, stage.status) ? tones[stage.status] : "neutral"}>{enumLabel(t.jobStages.stageStatuses, stage.status, t.jobStages.stageStatuses.unknown)}</Badge>
+      {typeof stage.duration_ms === "number" && Number.isFinite(stage.duration_ms) && stage.duration_ms >= 0 && <span className="small muted"> · {stage.duration_ms.toLocaleString(formatLocale)} {t.jobStages.stageDuration}</span>}
+      {stage.status === "failed" && <p className="small error">{t.jobStages.stageFailure}</p>}
+    </li>)}</ul>}
+  </details>;
+}
 
 export function JobStatusPanel({ job, cancelling, onCancel, error = null, pollError = null, retry, showAnalyzerLink = true }: {
   job: Job;
@@ -37,7 +54,8 @@ export function JobStatusPanel({ job, cancelling, onCancel, error = null, pollEr
         )}
       </div>
       <p className="small muted" role="status">{waiting ? t.jobs.cancelRequested : cancelling && canCancelJob(job) ? t.jobs.cancelling : ""}</p>
-      {job.error && <p className="error">{enumLabel(t.enums.jobError, job.error.category, t.ui.unknownCategory)}: {job.error.message}</p>}
+      {job.error && <p className="error">{enumLabel(t.enums.jobError, job.error.category, t.ui.unknownCategory)}</p>}
+      <JobStages job={job} />
       <ApiProblem error={error} />
       {error && <p className="small">{error instanceof ApiError && error.status === 409 ? t.jobs.cancelConflict : t.jobs.cancelUncertain}</p>}
       <ApiProblem error={pollError} />

@@ -114,3 +114,30 @@ describe("chat wire contract", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 });
+
+it("passes abort to the real transport and does not retry a cancelled request", async () => {
+  const controller = new AbortController();
+  const fetch = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_resolve, reject) => {
+    init.signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+  }));
+  vi.stubGlobal("fetch", fetch);
+  const { api } = await import("./client");
+  const pending = api.chat("p", { message: "q" }, controller.signal);
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][1].signal).toBe(controller.signal);
+  await expect(api.chat("p", { message: "q" }, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("reads paginated project-fenced history via GET only, preserving public snapshot strings", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ items: [{ id: "opaque.v1", created_at: "2026-11-06" }], next_cursor: "next" })).mockResolvedValueOnce(Response.json({ conversation_id: "opaque.v1", items: [{ kind: "assistant", payload: { answer: { answer: "Сумма 9007199254740993.02" } } }], next_cursor: null }));
+  vi.stubGlobal("fetch", fetch);
+  const { chatHistory } = await import("./chat");
+  expect((await chatHistory.conversations("project/a", "cursor/a")).next_cursor).toBe("next");
+  const page = await chatHistory.messages("project/a", "opaque.v1", "before/a");
+  expect(page.items[0].payload.answer?.answer).toContain("9007199254740993.02");
+  expect(fetch.mock.calls.map((call) => call[0])).toEqual(["/api/v1/projects/project%2Fa/chat/conversations?limit=20&cursor=cursor%2Fa", "/api/v1/projects/project%2Fa/chat/conversations/opaque.v1/messages?limit=40&cursor=before%2Fa"]);
+  expect(fetch.mock.calls.every((call) => !call[1].method || call[1].method === "GET")).toBe(true);
+});

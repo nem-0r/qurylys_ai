@@ -68,8 +68,9 @@ describe.each(["ru", "kk"] as const)("%s enum presentation", (locale) => {
     const facts = host.querySelector("dl")!.textContent!;
     for (const label of [t.enums.conditions.KZ_VARIANT, t.ui.callTerminal, t.ui.callInvalidJson, t.enums.failureKind.model, t.enums.finishReason.length]) expect(facts).toContain(label);
     for (const code of ["KZ_VARIANT", "invalid_json", "terminal", "length"]) expect(facts).not.toContain(code);
-    expect(host.querySelector("pre")?.textContent).toBe(call.raw_text);
-    expect(facts).toContain(call.id); expect(facts).toContain(call.error);
+    expect(host.querySelector("pre.research-json")?.textContent).toBe(call.raw_text);
+    expect(facts).toContain(call.id); expect(facts).not.toContain(call.error);
+    expect(host.querySelector("details pre")?.textContent).toBe(call.error);
     expect(call).toEqual(original);
     const unknown = fragment(createElement(CallDetails, { call: { ...call, condition: "future_condition" as ResearchCall["condition"], outcome: "future_outcome" as ResearchCall["outcome"], failure_kind: "future_failure", finish_reason: "future_finish" } }), locale);
     expect(unknown.querySelector("dl")?.textContent).not.toMatch(/future_/);

@@ -7,7 +7,8 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { ArrowUpRight } from "lucide-react";
 import { api, ApiError } from "@/lib/api/client";
 import type { Finding, FindingUserStatus } from "@/lib/api/types";
-import { formatDecimal } from "@/lib/decimal";
+import { formatAmount, formatDecimal } from "@/lib/decimal";
+import { findingCopy, findingDate, findingVariantLabel, type FindingCopyInput } from "@/lib/finding-copy";
 import { findingActionKey, findingSources, findingTransitions, validationActionKey } from "@/lib/validation";
 import { ApiProblem } from "./api-problem";
 import { ErrorState, Loading } from "./feedback";
@@ -16,8 +17,28 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "./ui/dialog";
 
-export function FindingSummary({ finding }: { finding: Pick<Finding, "evidence" | "document_id" | "affected_field_ids" | "severity" | "status" | "explanation" | "affected_fields" | "affected_lines" | "expected" | "actual" | "rule_id"> & { provenance?: string } }) {
+function FindingExplanation({ finding }: { finding: FindingCopyInput }) {
+  const { locale } = useI18n();
+  const copy = findingCopy(finding, locale);
+  const variants = Array.isArray(finding.details?.variants) ? finding.details.variants : [];
+  return <>
+    {!copy.known && <p className="small muted">{copy.sourceLabel}</p>}
+    <p>{copy.text}</p>
+    {!!copy.facts.length && <ul className="small">{copy.facts.map((fact, index) => <li key={index}>{fact}</li>)}</ul>}
+    {!!variants.length && <details><summary>{locale === "kk" ? "Ведомость нұсқалары" : "Варианты ведомости"}</summary><ul className="small">{variants.map((variant, index) => {
+      if (!variant || typeof variant !== "object") return null;
+      const record = variant as Record<string, unknown>;
+      if (typeof record.label !== "string" || typeof record.value !== "string") return null;
+      const label = findingVariantLabel(record.label, locale);
+      return <li key={index}>{label ?? `${copy.sourceLabel}: ${record.label}`} — {formatAmount(record.value)}{record.matched === true ? (locale === "kk" ? " · сәйкес келеді" : " · совпадает") : ""}</li>;
+    })}</ul></details>}
+    {copy.known && <details><summary>{copy.sourceLabel}</summary><p>{finding.explanation}</p></details>}
+  </>;
+}
+
+export function FindingSummary({ finding }: { finding: Pick<Finding, "evidence" | "document_id" | "affected_field_ids" | "severity" | "status" | "explanation" | "affected_fields" | "affected_lines" | "expected" | "actual" | "rule_id"> & { provenance?: string; details?: Finding["details"]; category?: string } }) {
   const { t } = useI18n();
+  const number = finding.details?.field === "quantity" ? formatDecimal : formatAmount;
   const sources = findingSources(finding, t);
   return <>
     <div className="finding-top">
@@ -26,12 +47,12 @@ export function FindingSummary({ finding }: { finding: Pick<Finding, "evidence" 
       </Badge>
       <Badge tone={statusTone(FINDING_TONES, finding.status)}>{enumLabel(t.validation.statuses, finding.status, t.ui.unknownStatus)}</Badge>
     </div>
-    <p>{finding.explanation}</p>
+    <FindingExplanation finding={finding} />
     <dl>
       <div><dt>{t.validation.affected}</dt><dd>{finding.affected_fields.map((field) => enumLabel(t.fields, field, t.ui.unknownField)).join(", ") || t.validation.noFields}</dd></div>
       {!!finding.affected_lines.length && <div><dt>{t.validation.lines}</dt><dd>{finding.affected_lines.join(", ")}</dd></div>}
-      {finding.expected !== null && <div><dt>{t.validation.expected}</dt><dd>{formatDecimal(finding.expected)}</dd></div>}
-      {finding.actual !== null && <div><dt>{t.validation.actual}</dt><dd>{formatDecimal(finding.actual)}</dd></div>}
+      {finding.expected !== null && <div><dt>{t.validation.expected}</dt><dd>{number(finding.expected)}</dd></div>}
+      {finding.actual !== null && <div><dt>{t.validation.actual}</dt><dd>{number(finding.actual)}</dd></div>}
       <div><dt>{t.validation.provenance}</dt><dd><code>{finding.provenance ? `${enumLabel(t.enums.provenance, finding.provenance, t.ui.unknownMethod)} · ` : ""}{finding.rule_id}</code></dd></div>
     </dl>
     <div className="finding-sources">
@@ -41,12 +62,12 @@ export function FindingSummary({ finding }: { finding: Pick<Finding, "evidence" 
 }
 
 export function FindingHistory({ finding }: { finding: Finding }) {
-  const { t, formatLocale } = useI18n();
+  const { t } = useI18n();
   return <details className="finding-history">
     <summary>{t.validation.history} ({finding.events?.length ?? 0})</summary>
     {finding.events?.length ? <ol>{finding.events.map((event) => <li key={event.seq}>
       <span>{event.from_status ? `${enumLabel(t.validation.statuses, event.from_status, t.ui.unknownStatus)} → ` : ""}{enumLabel(t.validation.statuses, event.to_status, t.ui.unknownStatus)}</span>
-      <div className="small muted">{new Date(event.created_at).toLocaleString(formatLocale)} · {event.actor}</div>
+      <div className="small muted">{findingDate(event.created_at)} · {event.actor}</div>
       {event.comment && <p>{event.comment}</p>}
     </li>)}</ol> : <p className="small muted">{t.validation.noHistory}</p>}
   </details>;
@@ -87,7 +108,7 @@ function FindingReview({ id, projectId, close, onSaving }: { id: string; project
   const options = Object.hasOwn(findingTransitions, finding.status) ? findingTransitions[finding.status] : [];
   const target = options.includes(status) ? status : options[0];
   return <>
-    <p>{finding.explanation}</p>
+    <FindingExplanation finding={finding} />
     <p className="small muted"><Badge tone={statusTone(FINDING_TONES, finding.status)}>{enumLabel(t.validation.statuses, finding.status, t.ui.unknownStatus)}</Badge> · v{finding.version}</p>
     <form className="finding-review" aria-busy={mutation.isPending} onSubmit={(event) => {
       event.preventDefault();

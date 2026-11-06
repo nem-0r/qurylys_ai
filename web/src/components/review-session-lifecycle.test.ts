@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { apiErrorCopy } from "@/lib/api-error-copy";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -64,6 +65,23 @@ afterEach(async () => {
 });
 
 describe("review session action lifecycle", () => {
+  it("recovers only explicitly resumable sessions and prevents duplicate recovery", async () => {
+    read.mockResolvedValue({ ...initial, status: "stalled", pending: null, resumable: true });
+    const response = deferred<ReviewSession>();
+    const recover = vi.spyOn(api, "recoverReview").mockReturnValue(response.promise);
+    await show("project-a", "session-a");
+    const trigger = button("Восстановить сессию");
+    await act(async () => { trigger.click(); trigger.click(); });
+    expect(recover).toHaveBeenCalledExactlyOnceWith("session-a");
+    await act(async () => response.resolve(initial)); await flush();
+    expect(container.querySelector(".review-pending")).not.toBeNull();
+    expect(container.textContent).not.toContain("Восстановить сессию");
+  });
+  it("does not offer recovery without a recoverable checkpoint", async () => {
+    read.mockResolvedValue({ ...initial, status: "stalled", pending: null, resumable: false });
+    await show("project-a", "session-a");
+    expect(container.textContent).not.toContain("Восстановить сессию");
+  });
   it("sends only one start for rapid clicks before the pending render", async () => {
     const response = deferred<ReviewSession>(); start.mockReturnValue(response.promise);
     await show(); const trigger = button(dictionaries.ru.reviewSession.start);
@@ -122,11 +140,11 @@ describe("review session action lifecycle", () => {
   it("allows an explicit start retry after failure, with no stale error on the next project", async () => {
     start.mockRejectedValueOnce(new Error("Synthetic start failed"));
     await show(); await act(async () => button(dictionaries.ru.reviewSession.start).click()); await flush();
-    expect(container.textContent).toContain("Synthetic start failed");
+    expect(container.textContent).toContain(apiErrorCopy(undefined, "ru"));
     expect(button(dictionaries.ru.reviewSession.start).disabled).toBe(false);
     await act(async () => button(dictionaries.ru.reviewSession.start).click()); await flush();
-    expect(start).toHaveBeenCalledTimes(2); expect(container.textContent).not.toContain("Synthetic start failed");
-    await show("project-b"); expect(container.textContent).not.toContain("Synthetic start failed");
+    expect(start).toHaveBeenCalledTimes(2); expect(container.textContent).not.toContain(apiErrorCopy(undefined, "ru"));
+    await show("project-b"); expect(container.textContent).not.toContain(apiErrorCopy(undefined, "ru"));
     expect(button(dictionaries.ru.reviewSession.start).disabled).toBe(false);
   });
   it("sends one displayed decision despite two submit events", async () => {
@@ -180,7 +198,7 @@ describe("review session action lifecycle", () => {
     resume.mockRejectedValueOnce(new Error("Synthetic lost response"));
     await show("project-a", "session-a"); await act(async () => submit()); await flush();
     expect(container.querySelector(".review-pending")).toBeNull();
-    expect(container.textContent).toContain("Synthetic read failed");
+    expect(container.textContent).toContain(apiErrorCopy(undefined, "ru"));
     read.mockResolvedValue(completed);
     await act(async () => button(dictionaries.ru.reviewSession.refresh).click()); await flush();
     expect(client.getQueryData(["review-session", "project-a", "session-a"])).toEqual(completed);

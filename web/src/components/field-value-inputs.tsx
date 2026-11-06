@@ -26,7 +26,7 @@ export function FieldValueInputs({ type, value }: { type: string; value: string 
   // Unknown shapes remain editable verbatim so opening a dialog never discards data.
   if (type === "deadline" && (deadline || value === null)) {
     return <>
-      <label>{t.ui.deadlineKind}<select value={kind} onChange={(e) => setKind(e.target.value as "duration" | "date")}>
+      <label>{t.ui.deadlineKind}<select name="deadline-kind" value={kind} onChange={(e) => setKind(e.target.value as "duration" | "date")}>
           <option value="duration">{t.ui.duration}</option>
           <option value="date">{t.ui.completionDate}</option>
         </select>

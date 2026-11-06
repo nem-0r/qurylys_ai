@@ -1,11 +1,12 @@
 "use client";
 import { useI18n } from "./i18n-provider";
 import { conditionLabel, enumLabel } from "@/lib/enum-label";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ApiError, USE_MOCKS } from "@/lib/api/client";
 import { researchApi } from "@/lib/api/research";
-import type { ResearchAnalysis } from "@/lib/api/research-types";
+import { ANALYSIS_EXPORT_FILES, type AnalysisExportFile, type ResearchAnalysis } from "@/lib/api/research-types";
+import { ApiProblem } from "./api-problem";
 import { Empty, ErrorState, Loading } from "./feedback";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -15,6 +16,43 @@ export function analysisMissing(error: unknown) {
     error.problem.type?.split(/[/:]/).pop() === "analysis-not-found";
 }
 const cell = (value: string) => value === "" ? "—" : value;
+
+export function ResearchExports({ analysis }: { analysis: ResearchAnalysis }) {
+  const { locale } = useI18n();
+  const [pending, setPending] = useState<AnalysisExportFile | null>(null);
+  const downloading = useRef(false);
+  const [error, setError] = useState<Error | null>(null);
+  const copy = locale === "kk"
+    ? { title: "Нәтижелерді жүктеу", hint: "Сақталған талдау ғана жүктеледі; модель мен есептеу іске қосылмайды. CSV файлдарында аннотацияланған және модель қайтарған мәндер болуы мүмкін.", download: "Жүктеу", pending: "Жүктелуде…", missing: "Бұл талдау үшін жүктелетін файлдар тіркелмеген." }
+    : { title: "Скачать результаты", hint: "Загружается сохранённый анализ; модель и расчёты не запускаются. CSV могут содержать размеченные значения и значения из ответов модели.", download: "Скачать", pending: "Загрузка…", missing: "Для этого анализа нет зарегистрированных файлов для скачивания." };
+  const files = ANALYSIS_EXPORT_FILES.filter((filename) => analysis.exports?.includes(filename));
+  async function download(filename: AnalysisExportFile) {
+    if (downloading.current) return;
+    downloading.current = true;
+    setPending(filename); setError(null);
+    try {
+      const blob = await researchApi.downloadExport(analysis.run_id, filename, analysis.analysis_run_ids[0]);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `qurylys-${analysis.run_id.replace(/[^a-zA-Z0-9-]/g, "_")}-${filename}`;
+      document.body.append(link);
+      link.click(); link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure : new Error("Export download failed"));
+    } finally { downloading.current = false; setPending(null); }
+  }
+  return <section aria-label={copy.title}>
+    <h4>{copy.title}</h4><p className="small muted">{copy.hint}</p>
+    {!files.length ? <p>{copy.missing}</p> : <div className="research-controls">
+      {files.map((filename) => <Button key={filename} variant="outline" disabled={pending !== null} onClick={() => void download(filename)}>
+        {pending === filename ? copy.pending : copy.download} {filename}
+      </Button>)}
+    </div>}
+    <ApiProblem error={error} />
+  </section>;
+}
 
 /** Only persisted rows: no accuracy, inference, aggregation or rounding in the browser. */
 export function ResearchAnalysisResults({ analysis }: { analysis: ResearchAnalysis }) {
@@ -68,6 +106,7 @@ export function ResearchAnalysisResults({ analysis }: { analysis: ResearchAnalys
         {!contrasts.length && <p>{t.ui.noContrasts}</p>}
       </section>;
     })}
+    <ResearchExports analysis={analysis} />
     <details className="prediction-inspector"><summary>{t.ui.fullAnalysis}</summary><pre className="research-json">{JSON.stringify(analysis, null, 2)}</pre></details>
   </>;
 }

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { apiErrorCopy } from "@/lib/api-error-copy";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -80,13 +81,13 @@ describe("Analyzer full field history", () => {
     expect(container.querySelector('[role="status"]')!.textContent).toContain(dictionaries.ru.common.loading);
     await act(async () => pending.resolve({ items: [review(23)], next_cursor: "next" })); await flush();
     await click(dictionaries.ru.analyzer.olderReviews);
-    expect(items()).toHaveLength(1); expect(container.querySelector('[role="alert"]')!.textContent).toContain("History unavailable");
+    expect(items()).toHaveLength(1); expect(container.querySelector('[role="alert"]')!.textContent).toContain(apiErrorCopy(undefined, "ru"));
     page.mockResolvedValueOnce({ items: [review(22)], next_cursor: null }); await click(dictionaries.ru.common.retry);
     expect(page.mock.calls[2][2]).toBe("next"); expect(items()).toHaveLength(2);
   });
   it("retries the first failed page without silently showing an empty history", async () => {
     page.mockRejectedValueOnce(new Error("Offline")); await show(); await open();
-    expect(items()).toHaveLength(20); expect(container.querySelector('[role="alert"]')!.textContent).toContain("Offline");
+    expect(items()).toHaveLength(20); expect(container.querySelector('[role="alert"]')!.textContent).toContain(apiErrorCopy(undefined, "ru"));
     await click(dictionaries.ru.common.retry); expect(page).toHaveBeenCalledTimes(2); expect(items()).toHaveLength(2);
   });
   it("keeps loaded pages on locale change and collapse/reopen", async () => {

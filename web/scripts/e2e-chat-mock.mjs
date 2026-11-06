@@ -19,7 +19,7 @@ export function completion(body) {
     usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
   };
 }
-export function createChatMock() {
+export function createChatMock({ delayMs = 0 } = {}) {
   return createServer(async (request, response) => {
     if (request.method === "GET" && request.url === "/health") {
       response.writeHead(200, { "content-type": "application/json" }).end('{"fixture":"qurylys-e2e-scripted"}'); return;
@@ -35,6 +35,7 @@ export function createChatMock() {
         chunks.push(chunk);
       }
       const result = completion(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      if (delayMs > 0) await new Promise((resolve) => setTimeout(resolve, delayMs));
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
     } catch {
       response.writeHead(400, { "content-type": "application/json" }).end('{"error":{"message":"Unsupported scripted fixture request","type":"invalid_request_error"}}');
@@ -42,6 +43,8 @@ export function createChatMock() {
   });
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const server = createChatMock();
+  const delayMs = Number(process.env.QURYLYS_E2E_MODEL_DELAY_MS || "0");
+  if (!Number.isInteger(delayMs) || delayMs < 0 || delayMs > 5000) throw new Error("Fixture delay must be 0–5000 ms");
+  const server = createChatMock({ delayMs });
   server.listen(8019, "127.0.0.1", () => console.log("Scripted chat fixture: http://127.0.0.1:8019/v1 (no model; no prompt logging)"));
 }

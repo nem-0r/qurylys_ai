@@ -76,11 +76,18 @@ export function chatErrorKind(
     return "unavailable";
   return "other";
 }
-export function warningText(warning: string, ru: Dictionary = defaultRu): string {
+const extraWarningLabels: Record<string, { ru: string; kk: string }> = {
+  grounding_retry: { ru: "Ответ повторно запрошен для проверки по источникам", kk: "Дереккөздер бойынша тексеру үшін жауап қайта сұралды" },
+  no_tool_evidence: { ru: "Инструменты не вернули подтверждающих данных", kk: "Құралдар растайтын деректерді қайтармады" },
+  tool_name_as_citation: { ru: "Модель указала имя инструмента вместо ссылки на источник", kk: "Модель дереккөзге сілтеменің орнына құрал атауын көрсетті" },
+};
+export function warningText(warning: string, ru: Dictionary = defaultRu, locale?: "ru" | "kk"): string {
   const [code, ...rest] = warning.split(":");
   const detail = rest.join(":");
   const labels: Record<string, string> = ru.chatWarnings;
-  return `${enumLabel(labels, code, ru.ui.unknownWarning)}${detail ? `: ${detail}` : ""}`;
+  const language = locale ?? (ru.assistant.seconds === defaultRu.assistant.seconds ? "ru" : "kk");
+  const label = extraWarningLabels[code]?.[language] ?? enumLabel(labels, code, ru.ui.unknownWarning);
+  return `${label}${detail ? `: ${detail}` : ""}`;
 }
 /** Defense in depth for providers that include private reasoning tags in answer text. */
 export function publicAnswer(text: string): string {

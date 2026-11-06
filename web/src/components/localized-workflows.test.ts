@@ -8,6 +8,7 @@ import type { ResearchAnalysis } from "@/lib/api/research-types";
 import type { PendingReview, ReviewSession } from "@/lib/api/review-types";
 import { line, pages } from "@/lib/boq-test-fixture";
 import { ApiError, USE_MOCKS } from "@/lib/api/client";
+import { apiErrorCopy } from "@/lib/api-error-copy";
 import { LocalePreview } from "./i18n-provider";
 
 const project: Project = { id: "p", name: "Синтетический проект <script>", description: "Original project description", document_count: 0, created_at: "2026-01-01", allow_hosted_llm: false };
@@ -124,9 +125,9 @@ describe.each(["ru", "kk"] as const)("%s interface workflows", (locale) => {
     const html = render(locale, createElement(ReviewSessionSummary, { session }));
     expect(html).toContain(t.reviewSession.statuses.stalled); expect(html).toContain(t.reviewSession.stalled);
   });
-  it("translates request guidance and keeps original server problems", () => {
+  it("translates request guidance without leaking raw server problems", () => {
     const html = render(locale, createElement(ApiProblem, { error: new ApiError(413, { status: 413, title: "Original server problem" }) }));
-    expect(html).toContain(t.ui.fileTooLarge); expect(html).toContain("Original server problem");
+    expect(html).toContain(apiErrorCopy({ status: 413, title: "Original server problem" }, locale)); expect(html).not.toContain("Original server problem");
   });
   it("keeps pilot analysis non-confirmatory with unchanged exported numbers, conditions and JSON", () => {
     const analysis: ResearchAnalysis = { run_id: "r", analysis_run_ids: ["a"], label: "Original pilot label", is_pilot: true, scoring_version: "v1", analysis_plan_sha256: "hash", code_commit: null, created_at: "2026-11-04", variants: ["ALL"], condition_accuracy: [{ analysis_variant: "ALL", doc_type: "contract", condition: "KZ_VARIANT", field_name: "__macro__", n_docs: "2", accuracy: "0.123456789012", ci_low: "0", ci_high: "1" }], contrasts: [] };

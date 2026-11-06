@@ -2,25 +2,19 @@
 import { useI18n } from "./i18n-provider";
 import Link from "next/link";
 import { ApiError } from "@/lib/api/client";
+import { apiErrorCopy, apiValidationCopy } from "@/lib/api-error-copy";
 export function ApiProblem({ error }: { error: Error | null }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   if (!error) return null;
   const problem = error instanceof ApiError ? error.problem : undefined;
-  const hint =
-    problem?.status === 401
-      ? t.common.unauthorized
-      : problem?.status === 413
-      ? t.ui.fileTooLarge
-      : problem && [415, 422].includes(problem.status)
-        ? t.ui.checkRequest
-        : "";
+  const hint = problem?.status === 401 ? t.common.unauthorized : "";
   return (
     <div className="error" role="alert">
-      <p>{error.message}</p>
+      <p>{apiErrorCopy(problem, locale)}</p>
       {hint && <p>{hint}</p>}
       {problem?.errors?.map((e, i) => (
         <p key={i}>
-          {e.loc.join(" · ")}: {e.msg}
+          {apiValidationCopy(e, locale)}
         </p>
       ))}
       {problem?.status === 409 && problem.existing_id && (

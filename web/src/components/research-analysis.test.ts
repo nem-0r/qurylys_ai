@@ -1,3 +1,4 @@
+import { apiErrorCopy } from "@/lib/api-error-copy";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -68,7 +69,7 @@ describe("persisted research results", () => {
     const query = client.getQueryCache().find({ queryKey: ["research-analysis", "run"] })!;
     query.setState({ status: "error", error: new ApiError(409, { status: 409, title: "Analysis export missing or modified", type: "urn:qurylys:analysis-export-unavailable" }) });
     const panel = () => renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(ResearchAnalysisPanel, { runId: "run" })));
-    expect(panel()).toContain("Analysis export missing or modified"); expect(panel()).not.toContain("<table"); expect(panel()).not.toContain("Анализ ещё не выполнен");
+    expect(panel()).toContain(apiErrorCopy({ status: 409, title: "Analysis export missing or modified" }, "ru")); expect(panel()).not.toContain("<table"); expect(panel()).not.toContain("Анализ ещё не выполнен");
     query.setState({ status: "error", error: new ApiError(404, { status: 404, title: "No analysis", type: "urn:qurylys:analysis-not-found" }) });
     expect(panel()).toContain("Анализ ещё не выполнен"); expect(panel()).toContain("outcome=ok не являются показателями точности"); expect(panel()).not.toContain("<table");
   });

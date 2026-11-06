@@ -1,3 +1,4 @@
+import { apiErrorCopy } from "@/lib/api-error-copy";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -59,7 +60,7 @@ describe("Analyzer document links across projects", () => {
   });
   it("shows an unknown document error without falling back to a different document", () => {
     const html = render({ target: "error" });
-    expect(html).toContain("Synthetic document missing");
+    expect(html).toContain(apiErrorCopy({status:404,title:"Synthetic document missing"}, "ru"));
     expect(html).not.toContain("A.pdf");
     expect(html).not.toContain('<span>B.pdf</span>');
   });
@@ -70,7 +71,7 @@ describe("Analyzer document links across projects", () => {
   });
   it("shows a project-list error alongside the valid requested document", () => {
     const html = render({ ownList: "error" });
-    expect(html).toContain("Document list unavailable");
+    expect(html).toContain(apiErrorCopy(undefined, "ru"));
     expect(html).toContain('<span>B.pdf</span>');
     expect(html).not.toContain("A.pdf");
   });

@@ -12,6 +12,11 @@ it("refuses external stacks, credentials, the wrong backend port and unsafe fron
   }
   for (const QURYLYS_E2E_PORT of ["80", "8000", "8001", "65536", "3120;echo secret"]) expect(() => localStack({ QURYLYS_E2E_PORT })).toThrow();
 });
+it("allows only an explicit loopback isolated test API on 8002", () => {
+  expect(() => localStack({ QURYLYS_API_URL: "http://127.0.0.1:8002" })).toThrow();
+  expect(localStack({ QURYLYS_E2E_ALLOW_ISOLATED_API: "true", QURYLYS_API_URL: "http://127.0.0.1:8002" }).upstream).toBe("http://127.0.0.1:8002");
+  for (const QURYLYS_API_URL of ["http://example.com:8002", "http://localhost:8000", "http://localhost:8003", "http://localhost:8002/api", "http://secret@localhost:8002"]) expect(() => localStack({ QURYLYS_E2E_ALLOW_ISOLATED_API: "true", QURYLYS_API_URL })).toThrow();
+});
 it("serves a two-step OpenAI protocol fixture over local HTTP without stubbing backend tools", async () => {
   server = createChatMock();
   await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));

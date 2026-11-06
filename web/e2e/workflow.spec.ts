@@ -24,7 +24,7 @@ test("real stack: synthetic PDF → evidence → approval → validation → ass
   // Browser traffic must use the same-origin BFF and carry no backend credentials.
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (["8000", "8001"].includes(url.port)) failures.push(`Direct browser API request: ${url.origin}`);
+    if (["8000", "8001", "8002"].includes(url.port)) failures.push(`Direct browser API request: ${url.origin}`);
     if (request.headers().authorization) failures.push("Browser exposed an Authorization header");
   });
   await page.goto("/projects");
@@ -46,6 +46,7 @@ test("real stack: synthetic PDF → evidence → approval → validation → ass
   await page.getByLabel(t.projects.upload, { exact: true }).setInputFiles({
     name: "synthetic-e2e-contract.pdf", mimeType: "application/pdf", buffer: await readFile("public/demo-contract.pdf"),
   });
+  await page.locator('.upload-selection button').click();
   const receipt = await checkedJson<UploadResponse>(await uploaded);
   await info.attach("synthetic-receipt", { body: JSON.stringify({ project_id: project.id, ...receipt }), contentType: "application/json" });
   let job: Job | undefined;
@@ -56,7 +57,7 @@ test("real stack: synthetic PDF → evidence → approval → validation → ass
   }, { timeout: 60_000, intervals: [250, 500, 1000] }).not.toBe("live");
   expect(job?.status, JSON.stringify(job)).toBe("COMPLETED");
   await audit(page, info, "workspace-ru-light");
-  await page.getByRole("link", { name: "synthetic-e2e-contract.pdf", exact: false }).click();
+  await page.locator("a.project-name").filter({ hasText: "synthetic-e2e-contract.pdf" }).click();
   await expect(page).toHaveURL(`/analyzer?document=${receipt.document_id}`);
   const card = page.locator(".field-card").filter({ has: page.getByRole("heading", { name: t.fields.total_amount, exact: true }) });
   await expect(card.locator(".field-value")).not.toBeEmpty();
@@ -74,8 +75,24 @@ test("real stack: synthetic PDF → evidence → approval → validation → ass
   expect(fieldsResponse.ok()).toBe(true);
   const fields = (await fieldsResponse.json()).fields as ExtractedField[];
   expect(fields.find((field) => field.field_name === "total_amount")?.reviews.at(-1)?.action).toBe("approve");
+  const reprocessed = page.waitForResponse((r) => r.url().endsWith(`/documents/${receipt.document_id}/reprocess`) && r.request().method() === "POST");
+  await page.getByRole("button", { name: "Повторная обработка с LLM", exact: true }).click();
+  const reprocessResponse = await reprocessed;
+  expect(reprocessResponse.request().postDataJSON()).toEqual({ methods: ["rule", "llm"] });
+  const nextJob = await checkedJson<Job>(reprocessResponse);
+  let finishedReprocess: Job | undefined;
+  await expect.poll(async () => {
+    const response = await page.request.get(`/api/v1/jobs/${nextJob.id}`);
+    expect(response.ok()).toBe(true);
+    finishedReprocess = await response.json() as Job;
+    return ["PENDING", "QUEUED", "PROCESSING", "RETRYING"].includes(finishedReprocess.status) ? "live" : finishedReprocess.status;
+  }, { timeout: 120_000, intervals: [500, 1000, 2000] }).not.toBe("live");
+  expect(["COMPLETED", "PARTIALLY_COMPLETED"]).toContain(finishedReprocess?.status);
+  await info.attach("llm-reprocess-result", { body: JSON.stringify(finishedReprocess), contentType: "application/json" });
+  if (finishedReprocess?.status === "PARTIALLY_COMPLETED") await expect(page.getByText(t.jobs.PARTIALLY_COMPLETED, { exact: true })).toBeVisible();
+  await expect(card.getByRole("button", { name: t.analyzer.approved, exact: true })).toBeDisabled();
   await audit(page, info, "analyzer-ru-light");
-  // Client navigation retains the selected project; a full reload selects the first project.
+  // Navigation and reload retain the explicitly selected project.
   await page.locator('aside a[href="/validation"]').click();
   await expect(page.getByRole("heading", { level: 1, name: t.validation.title })).toBeVisible();
   const validation = page.waitForResponse((r) => r.url().includes(`/projects/${project.id}/`) && r.request().method() === "POST");
@@ -95,6 +112,20 @@ test("real stack: synthetic PDF → evidence → approval → validation → ass
   await page.locator(".chat-trace summary").click();
   await expect(page.locator(".tool-call").first()).toBeVisible();
   await audit(page, info, "assistant-ru-light");
+  if (process.env.QURYLYS_E2E_CANCEL_CHECK === "true") {
+    expect(answer.model).toBe("qurylys-e2e-scripted");
+    const sent = page.waitForRequest((r) => r.url().endsWith(`/projects/${project.id}/chat`) && r.method() === "POST");
+    await page.getByLabel(t.assistant.placeholder, { exact: true }).fill("Синтетическая проверка отмены ожидания");
+    await page.getByRole("button", { name: t.assistant.send, exact: true }).click(); await sent;
+    await page.getByRole("button", { name: "Отменить ожидание", exact: true }).click();
+    await expect(page.getByText("Ожидание отменено. Обработка на сервере и расходы могут продолжаться.", { exact: true })).toBeVisible();
+    await page.getByLabel(t.assistant.placeholder, { exact: true }).fill("Повторная синтетическая проверка. Используй list_findings.");
+    const nextReply = page.waitForResponse((r) => r.url().endsWith(`/projects/${project.id}/chat`) && r.request().method() === "POST");
+    await page.getByRole("button", { name: t.assistant.send, exact: true }).click();
+    await checkedJson<ChatAnswer>(await nextReply);
+    await expect(page.locator(".answer-text")).toHaveCount(2);
+    await expect(page.locator(".chat-pending")).toHaveCount(0);
+  }
   // Same loaded data, both languages/themes; no duplicated writes or model calls.
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; localStorage.setItem("qurylys-theme", "dark"); window.dispatchEvent(new Event("qurylys-theme")); });
   await page.getByLabel(t.settings.locale, { exact: true }).selectOption("kk");

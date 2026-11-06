@@ -1,6 +1,8 @@
 "use client";
 import { useI18n } from "./i18n-provider";
 import { enumLabel } from "@/lib/enum-label";
+import { apiErrorCopy } from "@/lib/api-error-copy";
+import { findingDate } from "@/lib/finding-copy";
 import { statusTone } from "@/lib/status";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
@@ -21,6 +23,17 @@ import { Button } from "./ui/button";
 
 const sessionHref = (project: string, id?: string) => `/reviews?${new URLSearchParams({ project, ...(id ? { session: id } : {}) })}`;
 
+function SessionWait() {
+  const { locale } = useI18n();
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const started = Date.now();
+    const timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <p role="status" className="small muted">{locale === "kk" ? "Сервер сессияны дайындауда. Модельдің жауабын күту қажет болуы мүмкін." : "Сервер готовит сессию. Ответ модели может занять некоторое время."} {seconds} {locale === "kk" ? "с" : "с"}</p>;
+}
+
 export function ReviewSuggestion({ suggestion }: { suggestion: ModelSuggestion }) {
   const { t } = useI18n();
   const text = t.reviewSession;
@@ -37,7 +50,7 @@ export function ReviewSuggestion({ suggestion }: { suggestion: ModelSuggestion }
 }
 
 export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
-  const { t, formatLocale } = useI18n();
+  const { t, locale } = useI18n();
   const text = t.reviewSession;
   const report = session.report;
   const publicReport = report ? { ...report, model_assisted_suggestions: report.model_assisted_suggestions.map((suggestion) => ({ ...suggestion, ...(suggestion.text !== undefined ? { text: publicAnswer(suggestion.text) } : {}) })) } : null;
@@ -51,7 +64,9 @@ export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
         <div><dt>{text.validation}</dt><dd>{session.progress.validation_status == null ? "—" : enumLabel(t.validation.runStatuses, session.progress.validation_status, t.ui.unknownStatus)}</dd></div>
       </dl>
     </div>
-    {session.status === "stalled" && <p role="alert" className="error">{text.stalled}</p>}
+    {session.status === "stalled" && <p role="alert" className="error">{session.resumable
+      ? (locale === "kk" ? "Сессия үзілді. Сақталған бақылау нүктесінен қалпына келтіруге болады." : "Сессия прервана. Её можно восстановить с сохранённой контрольной точки.")
+      : text.stalled}</p>}
     {report && <section className="review-report" aria-label={text.report}>
       <h3>{text.report}</h3>
       {(!report.complete || report.validation_status !== "completed" || report.truncated) ? <p role="alert" className="error">{text.incomplete}</p> : <p>{text.completedNote}</p>}
@@ -65,10 +80,10 @@ export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
       <summary>{text.history} ({session.history.length})</summary>
       {!session.history.length ? <p>{text.noHistory}</p> : <ol>{session.history.map((entry) => <li key={entry.seq}>
         <strong>{enumLabel(text.decisions, entry.decision, t.ui.unknownResult)} · {enumLabel(text.outcomes, entry.outcome, t.ui.unknownResult)}</strong>
-        <div className="small muted">{new Date(entry.decided_at).toLocaleString(formatLocale)} · {entry.actor} · <code>{entry.rule_id}</code></div>
+        <div className="small muted">{findingDate(entry.decided_at)} · {entry.actor} · <code>{entry.rule_id}</code></div>
         {entry.comment && <p>{entry.comment}</p>}
         {entry.corrected_value !== null && <p className="field-raw">{entry.corrected_value}</p>}
-        {entry.problem && <p className="error">{entry.problem.detail}</p>}
+        {entry.problem && <p className="error">{apiErrorCopy({ status: entry.problem.status, title: "", type: `urn:qurylys:${entry.problem.slug}` }, locale)}</p>}
       </li>)}</ol>}
     </details>
   </>;
@@ -126,7 +141,7 @@ export function ReviewDecisionForm({ pending, projectId, busy, submit }: { pendi
           <p className="small muted">{text.correctionNote}</p>
         </>}
         <label>{text.comment}<textarea name="comment" maxLength={2000} rows={3} /></label>
-        <ApiProblem error={error ?? null} />
+        {error && <p role="alert" className="error">{error.message}</p>}
         <Button type="submit" disabled={!options.length || (decision === "correct" && correctionBlocked)}>{busy ? text.saving : text.save}</Button>
       </fieldset>
     </form>
@@ -134,7 +149,7 @@ export function ReviewDecisionForm({ pending, projectId, busy, submit }: { pendi
 }
 
 function SessionController({ projectId, sessionId }: { projectId: string; sessionId: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const text = t.reviewSession;
   const router = useRouter();
   const client = useQueryClient();
@@ -180,9 +195,15 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
     onError: async () => { await Promise.allSettled([query.refetch(), invalidateProject()]); },
     onSettled: () => { sending.current = false; },
   });
+  const recover = useMutation({
+    mutationFn: () => api.recoverReview(sessionId), retry: false,
+    onSuccess: async (session) => { client.setQueryData(queryKey, session); await invalidateProject(); },
+    onError: async () => { await Promise.allSettled([query.refetch(), invalidateProject()]); },
+    onSettled: () => { sending.current = false; },
+  });
   const wrongProject = query.data && query.data.project_id !== projectId;
   const active = (query.data?.status === "awaiting_review" && !wrongProject) || start.data?.status === "awaiting_review";
-  const busy = start.isPending || resume.isPending || query.isFetching;
+  const busy = start.isPending || resume.isPending || recover.isPending || query.isFetching;
   const startBlocked = busy || !!active || (!!sessionId && (!query.data || query.isError));
   const linkedSessionId = sessionId || start.data?.session_id;
   return <section className="panel review-session" aria-label={text.title} aria-busy={busy}>
@@ -197,6 +218,7 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
       {linkedSessionId && <Link className="text-link" href={sessionHref(projectId, linkedSessionId)}>{text.permalink}</Link>}
       {sessionId && <Link className="text-link" href={sessionHref(projectId)}>{text.clear}</Link>}
     </div>
+    {(start.isPending || recover.isPending) && <SessionWait />}
     {!sessionId && <form className="review-restore" onSubmit={(event) => { event.preventDefault(); if (!sending.current && !busy && restore.trim()) router.push(sessionHref(projectId, restore.trim())); }}>
       <label>{text.sessionId}<input value={restore} onChange={(event) => setRestore(event.target.value)} required maxLength={120} /></label>
       <Button variant="outline" type="submit" disabled={busy || !restore.trim()}>{text.open}</Button>
@@ -206,6 +228,12 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
     {sessionId && (query.isPending ? <Loading /> : query.isError ? <ErrorState error={query.error} retry={query.refetch} /> : wrongProject ? <p role="alert" className="error">{text.wrongProject}</p> : query.data && <>
       <p className="small muted">{text.sessionId}: <code>{query.data.session_id}</code></p>
       <ReviewSessionSummary session={query.data} />
+      {query.data.status === "stalled" && query.data.resumable === true && <Button disabled={busy} onClick={() => {
+        if (sending.current || busy || wrongProject) return;
+        sending.current = true;
+        recover.mutate();
+      }}>{recover.isPending ? (locale === "kk" ? "Қалпына келтірілуде…" : "Восстановление…") : (locale === "kk" ? "Сессияны қалпына келтіру" : "Восстановить сессию")}</Button>}
+      <ApiProblem error={recover.error} />
       <ApiProblem error={resume.error} />
       {resume.error && <p role="alert">{text.reloadError}</p>}
       {query.data.pending && query.data.status === "awaiting_review" && <ReviewDecisionForm

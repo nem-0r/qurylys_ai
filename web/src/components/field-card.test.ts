@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { apiErrorCopy } from "@/lib/api-error-copy";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -52,6 +53,15 @@ afterEach(async () => {
 });
 
 describe("Analyzer field decision lifecycle", () => {
+  it.each(["approve", "correct", "reject"] as const)("places the latest %s decision in the card heading", async (action) => {
+    await show({ ...original, current_value: action === "reject" ? null : original.current_value, reviews: [{ ...receipt, action }] });
+    const t = dictionaries.ru;
+    const label = action === "approve" ? t.analyzer.approved : action === "correct" ? t.analyzer.corrected : t.ui.rejected;
+    expect(container.querySelector(".field-heading")?.textContent).toContain(label);
+    expect(container.querySelector(".field-heading")?.textContent).not.toContain(t.ui.unchecked);
+    expect(container.querySelector(".field-statuses")?.textContent).toContain("Автопроверка");
+    if (action === "reject") expect(container.querySelector(".field-value")?.textContent).toBe(t.ui.rejected);
+  });
   it.each(["ru", "kk"] as const)("disables a previously approved field in %s while keeping correction/rejection available", async (locale) => {
     await show({ ...original, reviews: [{ ...receipt, action: "approve" }] }, "doc-a", locale);
     expect(button(dictionaries[locale].analyzer.approved).disabled).toBe(true);
@@ -180,6 +190,40 @@ describe("Analyzer field decision lifecycle", () => {
     await show(); await edit(); await act(async () => submit()); await flush();
     expect(review).toHaveBeenCalledTimes(1);
     expect(input().value).toBe("9007199254740993.02");
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Connection lost");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(apiErrorCopy(undefined, "ru"));
   });
+});
+
+it.each(["ru", "kk"] as const)("refreshes findings and explains a saved correction with failed revalidation in %s", async (locale) => {
+  review.mockResolvedValueOnce({ ...receipt, action: "correct", revalidation: { status: "failed", run_id: "failed-run" } });
+  const invalidations = vi.spyOn(client, "invalidateQueries");
+  await show(original, "doc-a", locale);
+  await click(dictionaries[locale].analyzer.edit);
+  input().value = "101";
+  await act(async () => submit()); await flush();
+  expect(review).toHaveBeenCalledTimes(1);
+  expect(invalidations).toHaveBeenCalledWith({ queryKey: ["fields", "doc-a"] });
+  expect(invalidations).toHaveBeenCalledWith({ queryKey: ["findings"] });
+  expect(invalidations).toHaveBeenCalledWith({ queryKey: ["finding"] });
+  expect(document.querySelector("form")).toBeNull();
+  expect(container.textContent).toContain(locale === "ru" ? "Исправление сохранено" : "Түзету сақталды");
+  expect(container.textContent).toContain(locale === "ru" ? "отправлять исправление повторно не нужно" : "түзетуді қайта жіберудің қажеті жоқ");
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("keeps a successful correction successful when cache refresh fails", async () => {
+  review.mockResolvedValueOnce({ ...receipt, action: "correct", revalidation: { status: "completed", run_id: "fresh-run" } });
+  vi.spyOn(client, "invalidateQueries").mockRejectedValue(new Error("synthetic readback unavailable"));
+  await show(); await edit(); await act(async () => submit()); await flush();
+  expect(review).toHaveBeenCalledTimes(1);
+  expect(document.querySelector("form")).toBeNull();
+  expect(container.textContent).toContain("Исправление сохранено. Детерминированная проверка обновлена.");
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("does not claim complete checking for incomplete source inputs", async () => {
+  review.mockResolvedValueOnce({ ...receipt, action: "correct", revalidation: { status: "incomplete", run_id: "partial-run" } });
+  await show(); await edit(); await act(async () => submit()); await flush();
+  expect(container.textContent).toContain("часть исходных данных неполная");
+  expect(container.textContent).not.toContain("Детерминированная проверка обновлена");
 });

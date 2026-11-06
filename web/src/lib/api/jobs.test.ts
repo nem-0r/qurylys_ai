@@ -3,6 +3,15 @@ beforeEach(() => vi.resetModules());
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 
 describe("live cancellation transport", () => {
+  it("requests LLM fallback only when explicitly selected", async () => {
+    vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false");
+    const fetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ id: "job", status: "QUEUED" })));
+    vi.stubGlobal("fetch", fetch);
+    const { api } = await import("./client");
+    await api.reprocess("doc/a"); await api.reprocess("doc/a", ["rule", "llm"]);
+    expect(fetch.mock.calls.map((call) => JSON.parse(call[1].body).methods)).toEqual([["rule"], ["rule", "llm"]]);
+    expect(fetch.mock.calls[1][0]).toBe("/api/v1/documents/doc%2Fa/reprocess");
+  });
   it("POSTs to the encoded real job endpoint with server-side authentication", async () => {
     vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false");
     vi.stubEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001");

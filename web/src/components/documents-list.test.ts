@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { apiErrorCopy } from "@/lib/api-error-copy";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -150,11 +151,11 @@ describe("project documents aggregate", () => {
     documents.mockRejectedValue(new Error("synthetic-offline"));
     await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
     expect(host.textContent).toContain("Synthetic-0.pdf");
-    expect(host.textContent).toContain("synthetic-offline");
+    expect(host.textContent).toContain(apiErrorCopy(undefined, "ru"));
     const retry = [...host.querySelectorAll("button")].find((button) => button.textContent === dictionaries.ru.common.retry)!;
     documents.mockResolvedValue([record(0)]);
     await act(async () => { retry.click(); await vi.advanceTimersByTimeAsync(20); });
-    expect(host.textContent).not.toContain("synthetic-offline");
+    expect(host.textContent).not.toContain(apiErrorCopy(undefined, "ru"));
     expect(host.textContent).toContain(dictionaries.ru.jobs.COMPLETED);
   });
 

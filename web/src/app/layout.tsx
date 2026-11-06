@@ -11,7 +11,7 @@ const notoSans = localFont({
   weight: "100 900",
 });
 export const metadata: Metadata = {
-  title: { default: "Qurylys AI", template: "%s · Qurylys AI" },
+  title: { default: "Обзор · Qurylys AI", template: "%s · Qurylys AI" },
   description: "Construction document review workspace",
 };
 const themeScript = `try{document.documentElement.dataset.theme=localStorage.getItem('qurylys-theme')||'light'}catch{}`;

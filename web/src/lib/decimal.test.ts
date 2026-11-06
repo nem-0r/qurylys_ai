@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { formatDecimal, formatFieldValue } from "./decimal";
+import { formatAmount, formatDecimal, formatFieldValue } from "./decimal";
 describe("exact RU decimal formatting", () => {
+  it.each([
+    ["1153600.000000", "1\u00a0153\u00a0600,00"],
+    ["9007199254740993.00000100", "9\u00a0007\u00a0199\u00a0254\u00a0740\u00a0993,000001"],
+    ["12", "12,00"], ["1.2000", "1,20"], ["invalid", "invalid"],
+  ])("formats amount %s without rounding significant digits", (input, expected) => expect(formatAmount(input)).toBe(expected));
   it.each([
     ["1000000.00", "1\u00a0000\u00a0000,00"],
     ["-1234.0500", "-1\u00a0234,0500"],

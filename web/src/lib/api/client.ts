@@ -1,3 +1,4 @@
+import type { UploadOptions } from "./upload";
 import type {
   BoqLinesResponse,
   DocumentPage,
@@ -11,6 +12,8 @@ import type {
   Job,
   Project,
   ProjectCreate,
+  ProjectPatch,
+  ProjectArchiveFilter,
   CursorPage,
   FieldsResponse,
   Review,
@@ -84,7 +87,7 @@ async function collection<T>(path: string): Promise<T[]> {
   let cursor: string | null = null;
   do {
     const page: CursorPage<T> = await request(
-      `${path}?limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+      `${path}${path.includes("?") ? "&" : "?"}limit=50${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
     );
     items.push(...page.items);
     cursor = page.next_cursor;
@@ -95,7 +98,15 @@ const key = encodeURIComponent;
 const mocks = async () => (await import("./mocks")).mockApi;
 export const api = {
   projects: async (): Promise<Project[]> =>
-    USE_MOCKS ? (await mocks()).projects() : collection("/projects"),
+    USE_MOCKS ? (await (await mocks()).projects()).filter((p) => !p.archived_at) : collection("/projects"),
+  listProjects: async (archived: ProjectArchiveFilter): Promise<Project[]> =>
+    USE_MOCKS
+      ? (await (await mocks()).projects()).filter((p) => archived === "all" || (archived === "archived") === !!p.archived_at)
+      : collection(`/projects?archived=${archived}`),
+  updateProject: async (id: string, input: ProjectPatch): Promise<Project> =>
+    USE_MOCKS ? (await mocks()).updateProject(id, input) : request(`/projects/${key(id)}`, { method: "PATCH", body: JSON.stringify(input) }),
+  archiveProject: async (id: string, archived: boolean): Promise<Project> =>
+    USE_MOCKS ? (await mocks()).archiveProject(id, archived) : request(`/projects/${key(id)}/${archived ? "archive" : "restore"}`, { method: "POST" }),
   createProject: async (input: ProjectCreate): Promise<Project> =>
     USE_MOCKS
       ? (await mocks()).createProject(input)
@@ -111,8 +122,10 @@ export const api = {
     file: File,
     kind: DocumentRecord["doc_type"],
     idempotencyKey = crypto.randomUUID(),
+    options?: UploadOptions,
   ): Promise<UploadResponse> => {
     if (USE_MOCKS) return (await mocks()).upload(projectId, file, kind);
+    if (options) return (await import("./upload")).uploadPdf(projectId, file, kind, idempotencyKey, options);
     const body = new FormData();
     body.append("file", file);
     body.append("doc_type", kind);
@@ -146,12 +159,12 @@ export const api = {
     USE_MOCKS
       ? (await mocks()).cancelJob(id)
       : request(`/jobs/${key(id)}/cancel`, { method: "POST" }),
-  reprocess: async (id: string): Promise<Job> =>
+  reprocess: async (id: string, methods: ("rule" | "llm")[] = ["rule"]): Promise<Job> =>
     USE_MOCKS
       ? (await mocks()).reprocess(id)
       : request(`/documents/${key(id)}/reprocess`, {
           method: "POST",
-          body: JSON.stringify({ methods: ["rule"] }),
+          body: JSON.stringify({ methods }),
           headers: { "Idempotency-Key": crypto.randomUUID() },
         }),
   original: async (document: Pick<DocumentRecord, "id" | "file_url">, signal?: AbortSignal): Promise<Blob> => {
@@ -236,13 +249,21 @@ export const api = {
     USE_MOCKS
       ? (await import("./mocks/reviews")).reviewMock.resume(id, input)
       : request(`/reviews/${key(id)}/resume`, { method: "POST", body: JSON.stringify(input) }),
-  chat: async (id: string, input: ChatRequest): Promise<ChatAnswer> =>
+  recoverReview: async (id: string): Promise<ReviewSession> =>
     USE_MOCKS
-      ? (await mocks()).chat(id, input)
-      : request(`/projects/${key(id)}/chat`, {
-          method: "POST",
-          body: JSON.stringify(input),
-        }),
+      ? (await import("./mocks/reviews")).reviewMock.get(id)
+      : request(`/reviews/${key(id)}/recover`, { method: "POST" }),
+  chat: async (id: string, input: ChatRequest, signal?: AbortSignal): Promise<ChatAnswer> => {
+    signal?.throwIfAborted();
+    if (USE_MOCKS) {
+      const answer = await (await mocks()).chat(id, input);
+      signal?.throwIfAborted();
+      return answer;
+    }
+    return request(`/projects/${key(id)}/chat`, {
+      method: "POST", body: JSON.stringify(input), signal,
+    });
+  },
   experiments: async () =>
     (await import("./research")).researchApi.experiments(),
   experiment: async (id: string) =>

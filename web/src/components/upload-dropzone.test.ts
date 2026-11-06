@@ -30,15 +30,19 @@ let upload: MockInstance<typeof api.upload>;
 async function show(projectId = "project-a", locale: Locale = "ru") {
   await act(async () => root.render(createElement(LocalePreview, { locale }, createElement(QueryClientProvider, { client }, createElement(UploadDropzone, { projectId })))));
 }
-function drop(file: File) {
+async function select(file: File) {
   const event = new Event("drop", { bubbles: true, cancelable: true });
   Object.defineProperty(event, "dataTransfer", { value: { files: [file] } });
-  container.querySelector(".dropzone")!.dispatchEvent(event);
+  await act(async () => container.querySelector(".dropzone")!.dispatchEvent(event));
 }
-function chooseKind(kind: string) {
-  const select = container.querySelector("select")!;
-  select.value = kind;
-  select.dispatchEvent(new Event("change", { bubbles: true }));
+function send() { container.querySelector<HTMLButtonElement>(".upload-selection button")!.click(); }
+async function submit() { await act(async () => send()); await flush(); }
+async function chooseKind(kind: string) {
+  await act(async () => {
+    const select = container.querySelector("select")!;
+    select.value = kind;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
 }
 async function flush() { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); }); }
 beforeEach(() => {
@@ -54,136 +58,113 @@ afterEach(async () => {
 });
 
 describe("PDF upload action lifecycle", () => {
-  it("blocks the picker and type selector while reading the PDF header", async () => {
-    const header = deferred<string>();
-    await show();
-    await act(async () => drop(pdf(() => header.promise)));
-    await flush();
+  it("lets the user change document type after selection before sending", async () => {
+    const file = pdf(); await show(); await select(file);
+    expect(upload).not.toHaveBeenCalled();
+    expect(container.textContent).toContain(file.name);
+    await chooseKind("boq"); await submit();
+    expect(upload).toHaveBeenCalledExactlyOnceWith("project-a", file, "boq", expect.any(String), expect.objectContaining({ onProgress: expect.any(Function) }));
+    expect(container.textContent).toContain("Файл принят.");
+    expect(container.textContent).not.toContain("Ожидает обработки");
+  });
+  it("blocks all upload controls and duplicate clicks during asynchronous validation", async () => {
+    const header = deferred<string>(); await show(); await select(pdf(() => header.promise));
+    await act(async () => { send(); send(); }); await flush();
     expect(container.querySelector<HTMLButtonElement>(".dropzone")!.disabled).toBe(true);
     expect(container.querySelector<HTMLSelectElement>("select")!.disabled).toBe(true);
     expect(container.querySelector<HTMLInputElement>('input[type="file"]')!.disabled).toBe(true);
     expect(container.querySelector(".upload-panel")!.getAttribute("aria-busy")).toBe("true");
     expect(upload).not.toHaveBeenCalled();
     await act(async () => header.resolve("%PDF-")); await flush();
-  });
-  it("accepts only one drop before React renders or header reads complete", async () => {
-    const first = deferred<string>(), second = deferred<string>();
-    await show();
-    await act(async () => { drop(pdf(() => first.promise)); drop(pdf(() => second.promise)); });
-    await act(async () => { first.resolve("%PDF-"); second.resolve("%PDF-"); }); await flush();
     expect(upload).toHaveBeenCalledTimes(1);
   });
-  it("guards picker changes and drops until the network request settles", async () => {
+  it("does not accept another drop while a network request is pending", async () => {
     const response = deferred<UploadResponse>(); upload.mockReturnValueOnce(response.promise);
-    const first = pdf(), ignored = pdf();
-    await show();
-    const picker = container.querySelector<HTMLInputElement>('input[type="file"]')!;
-    Object.defineProperty(picker, "files", { value: [first] });
-    await act(async () => picker.dispatchEvent(new Event("change", { bubbles: true })));
-    await flush();
-    await act(async () => { drop(ignored); picker.dispatchEvent(new Event("change", { bubbles: true })); });
-    expect(upload).toHaveBeenCalledExactlyOnceWith("project-a", first, "contract");
-    expect(ignored.slice).not.toHaveBeenCalled();
-    expect(picker.value).toBe("");
+    const first = pdf(), ignored = pdf(); await show(); await select(first); await submit();
+    await select(ignored);
+    expect(upload).toHaveBeenCalledTimes(1); expect(ignored.slice).not.toHaveBeenCalled();
     await act(async () => response.resolve(receipt)); await flush();
-    expect(picker.disabled).toBe(false);
+    expect(container.querySelector<HTMLButtonElement>(".dropzone")!.disabled).toBe(false);
   });
-  it("captures the chosen type before asynchronous validation and locale changes", async () => {
-    const header = deferred<string>();
-    const file = pdf(() => header.promise);
-    await show();
-    await act(async () => chooseKind("boq"));
-    await act(async () => { drop(file); chooseKind("contract"); });
-    await show("project-a", "kk");
-    await act(async () => header.resolve("%PDF-")); await flush();
-    expect(upload).toHaveBeenCalledExactlyOnceWith("project-a", file, "boq");
-    expect(container.textContent).toContain(dictionaries.kk.projects.uploaded);
+  it("reuses one action key on explicit retry after a lost response", async () => {
+    upload.mockRejectedValueOnce(new Error("Connection lost"));
+    const file = pdf(); await show(); await select(file); await submit();
+    const key = upload.mock.calls[0][3]; expect(key).toMatch(/^[0-9a-f-]{36}$/);
+    expect(upload).toHaveBeenCalledTimes(1);
+    await submit();
+    expect(upload.mock.calls[1][3]).toBe(key);
+  });
+  it("uses a new key after selecting another file or changing the request type", async () => {
+    upload.mockRejectedValue(new Error("Connection lost"));
+    await show(); await select(pdf()); await submit(); const key1 = upload.mock.calls[0][3];
+    await chooseKind("boq"); await submit(); const key2 = upload.mock.calls[1][3];
+    await select(pdf()); await submit(); const key3 = upload.mock.calls[2][3];
+    expect(new Set([key1, key2, key3]).size).toBe(3);
+  });
+  it("keeps the action key and selected file across locale changes", async () => {
+    const file = pdf(); upload.mockRejectedValueOnce(new Error("Connection lost"));
+    await show(); await select(file); await submit(); const key = upload.mock.calls[0][3];
+    await show("project-a", "kk"); await submit(); expect(upload.mock.calls[1][3]).toBe(key);
+    expect(container.textContent).toContain("Файл қабылданды.");
+  });
+  it("shows real byte progress and distinguishes transfer completion from server response", async () => {
+    const response = deferred<UploadResponse>(); upload.mockReturnValueOnce(response.promise);
+    await show(); await select(pdf()); await submit();
+    const onProgress = upload.mock.calls[0][4]!.onProgress;
+    await act(async () => onProgress({ loaded: 50, total: 100, percent: 50 }));
+    expect(container.querySelector("progress")!.value).toBe(50);
+    expect(container.textContent).toContain("50%");
+    await act(async () => onProgress({ loaded: 100, total: 100, percent: 100 }));
+    expect(container.textContent).toContain("Ожидаем ответ сервера");
+    expect(container.querySelector("[data-job]")).toBeNull();
+    await act(async () => response.resolve(receipt)); await flush();
+    expect(container.querySelector("progress")).toBeNull();
   });
   it("discards an unsent file when navigating to another project", async () => {
-    const header = deferred<string>();
-    await show(); await act(async () => drop(pdf(() => header.promise)));
-    await show("project-b");
-    await act(async () => header.resolve("%PDF-")); await flush();
-    expect(upload).not.toHaveBeenCalled();
-    expect(container.querySelector("[data-job]")).toBeNull();
-    expect(container.textContent).not.toContain(dictionaries.ru.projects.uploaded);
+    const header = deferred<string>(); await show(); await select(pdf(() => header.promise)); await submit();
+    await show("project-b"); await act(async () => header.resolve("%PDF-")); await flush();
+    expect(upload).not.toHaveBeenCalled(); expect(container.querySelector("[data-job]")).toBeNull();
   });
-  it("clears a completed upload receipt and local type on project navigation", async () => {
-    await show(); await act(async () => chooseKind("boq"));
-    await act(async () => drop(pdf())); await flush();
+  it("clears selection, type and receipts on project navigation", async () => {
+    await show(); await chooseKind("boq"); await select(pdf()); await submit();
     expect(container.querySelector("[data-job]")).not.toBeNull();
-    await show("project-b");
-    expect(container.querySelector("[data-job]")).toBeNull();
+    await show("project-b"); expect(container.querySelector("[data-job]")).toBeNull();
     expect(container.querySelector("select")!.value).toBe("contract");
-    expect(container.textContent).not.toContain(dictionaries.ru.projects.uploaded);
-    await show();
-    expect(container.querySelector("[data-job]")).toBeNull();
+    expect(container.querySelector(".upload-selection")).toBeNull();
   });
-  it("finishes an already sent upload in its original project without leaking its receipt", async () => {
+  it("settles a sent upload in its original project without leaking its receipt", async () => {
     const response = deferred<UploadResponse>(); upload.mockReturnValueOnce(response.promise);
     const invalidations = vi.spyOn(client, "invalidateQueries");
-    await show(); await act(async () => drop(pdf())); await flush();
-    expect(upload).toHaveBeenCalledTimes(1);
-    await show("project-b");
+    await show(); await select(pdf()); await submit(); await show("project-b");
     await act(async () => response.resolve(receipt)); await flush();
     expect(invalidations).toHaveBeenCalledWith({ queryKey: ["documents", "project-a"] });
     expect(invalidations).not.toHaveBeenCalledWith({ queryKey: ["documents", "project-b"] });
     expect(container.querySelector("[data-job]")).toBeNull();
-    expect(container.textContent).not.toContain(dictionaries.ru.projects.uploaded);
   });
-  it.each(["ru", "kk"] as const)("reports a failed local file read in %s and permits another file", async (locale) => {
-    // A rejection was previously unhandled by the async DOM handler.
-    const header = deferred<string>();
-    await show("project-a", locale);
-    await act(async () => drop(pdf(() => header.promise)));
-    await act(async () => header.reject(new Error("File is no longer available"))); await flush();
+  it.each(["ru", "kk"] as const)("reports failed local reads in %s and allows replacement", async (locale) => {
+    await show("project-a", locale); await select(pdf(async () => { throw new Error("File unavailable"); })); await submit();
     expect(upload).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(dictionaries[locale].projects.uploadReadError);
-    expect(container.querySelector<HTMLButtonElement>(".dropzone")!.disabled).toBe(false);
-    await act(async () => drop(pdf())); await flush();
-    expect(upload).toHaveBeenCalledTimes(1);
-    expect(container.querySelector('[role="alert"]')).toBeNull();
+    await select(pdf()); await submit(); expect(upload).toHaveBeenCalledTimes(1);
   });
   it.each([
-    ["empty", "synthetic.pdf", 0, "%PDF-"],
-    ["oversize", "synthetic.pdf", 25 * 1024 * 1024 + 1, "%PDF-"],
-    ["extension", "synthetic.txt", 100, "%PDF-"],
-    ["signature", "synthetic.pdf", 100, "wrong"],
-  ])("rejects %s files before transport and permits retry", async (_case, name, size, signature) => {
-    await show();
-    await act(async () => drop(pdf(async () => signature, name, size))); await flush();
+    ["empty", "synthetic.pdf", 0, "%PDF-"], ["oversize", "synthetic.pdf", 25 * 1024 * 1024 + 1, "%PDF-"],
+    ["extension", "synthetic.txt", 100, "%PDF-"], ["signature", "synthetic.pdf", 100, "wrong"],
+  ])("rejects %s before transport and permits replacement", async (_case, name, size, signature) => {
+    await show(); await select(pdf(async () => signature, name, size)); await submit();
     expect(upload).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(dictionaries.ru.projects.uploadError);
-    await act(async () => drop(pdf())); await flush();
+    await select(pdf()); await submit(); expect(upload).toHaveBeenCalledTimes(1);
+  });
+  it("accepts exact size boundary and case-insensitive extension", async () => {
+    await show(); await select(pdf(async () => "%PDF-", "SYNTHETIC.PDF", 25 * 1024 * 1024)); await submit();
     expect(upload).toHaveBeenCalledTimes(1);
   });
-  it("accepts the exact size boundary and a case-insensitive PDF extension", async () => {
-    const file = pdf(async () => "%PDF-", "SYNTHETIC.PDF", 25 * 1024 * 1024);
-    await show(); await act(async () => drop(file)); await flush();
-    expect(upload).toHaveBeenCalledExactlyOnceWith("project-a", file, "contract");
-  });
-  it("translates an existing validation error when switching locale", async () => {
-    await show(); await act(async () => drop(pdf(async () => "wrong"))); await flush();
-    expect(container.textContent).toContain(dictionaries.ru.projects.uploadError);
-    await show("project-a", "kk");
-    expect(container.textContent).toContain(dictionaries.kk.projects.uploadError);
-    expect(container.textContent).not.toContain(dictionaries.ru.projects.uploadError);
-    expect(upload).not.toHaveBeenCalled();
-  });
-  it("preserves the duplicate-document link and allows an explicit new attempt", async () => {
-    upload.mockRejectedValueOnce(new ApiError(409, { title: "Duplicate", status: 409, existing_id: "existing/doc" }));
-    await show(); await act(async () => drop(pdf())); await flush();
-    expect(container.querySelector('[role="alert"] a')?.getAttribute("href")).toBe("/analyzer?document=existing%2Fdoc");
-    expect(container.textContent).not.toContain(dictionaries.ru.projects.uploaded);
-    await act(async () => drop(pdf())); await flush();
-    expect(upload).toHaveBeenCalledTimes(2);
-    expect(container.textContent).toContain(dictionaries.ru.projects.uploaded);
-  });
-  it("does not automatically replay a failed POST even when global mutation retries are enabled", async () => {
+  it("keeps a duplicate link and never automatically replays a failed POST", async () => {
     client.setDefaultOptions({ mutations: { retry: 1, retryDelay: 0 } });
-    upload.mockRejectedValue(new Error("Connection lost"));
-    await show(); await act(async () => drop(pdf())); await flush();
+    upload.mockRejectedValue(new ApiError(409, { title: "Duplicate", status: 409, existing_id: "existing/doc" }));
+    await show(); await select(pdf()); await submit();
     expect(upload).toHaveBeenCalledTimes(1);
-    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Connection lost");
+    expect(container.querySelector('[role="alert"] a')?.getAttribute("href")).toBe("/analyzer?document=existing%2Fdoc");
   });
 });

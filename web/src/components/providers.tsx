@@ -1,5 +1,6 @@
 "use client";
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useState, useSyncExternalStore } from "react";
+import { getProjectSelection, setProjectSelection, subscribeProjectSelection, serverProjectSelection } from "@/lib/project-store";
 import {
   QueryClient,
   QueryClientProvider,
@@ -18,19 +19,19 @@ interface Workspace {
 }
 const WorkspaceContext = createContext<Workspace | undefined>(undefined);
 function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const [selected, setSelected] = useState("");
+  const selected = useSyncExternalStore(subscribeProjectSelection, getProjectSelection, serverProjectSelection);
   const query = useQuery({ queryKey: ["projects"], queryFn: api.projects });
   const projects = query.data ?? [];
-  const projectId = projects.some((p) => p.id === selected)
+  const projectId = selected === null ? "" : projects.some((p) => p.id === selected)
     ? selected
     : (projects[0]?.id ?? "");
   return (
     <WorkspaceContext
       value={{
         projectId,
-        setProjectId: setSelected,
+        setProjectId: setProjectSelection,
         projects,
-        isPending: query.isPending,
+        isPending: query.isPending || selected === null,
         isError: query.isError,
         refetch: query.refetch,
       }}

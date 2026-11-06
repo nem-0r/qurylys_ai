@@ -218,3 +218,21 @@ describe("research mock wire parity", () => {
     ).rejects.toThrow("final run refused");
   });
 });
+
+
+it("downloads exact persisted artifact bytes with a pinned analysis via authenticated same-origin GET", async () => {
+  const source = "field,accuracy\ncontract_number,0.123456789012\n";
+  const fetch = vi.fn().mockResolvedValue(new Response(source, { headers: { "Content-Type": "text/csv" } }));
+  vi.stubGlobal("fetch", fetch);
+  const { researchApi } = await import("./research");
+  const blob = await researchApi.downloadExport("run/a", "condition_accuracy.csv", "analysis/b");
+  expect(await blob.text()).toBe(source);
+  expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/v1/research/runs/run%2Fa/exports/condition_accuracy.csv?analysis_id=analysis%2Fb", expect.objectContaining({ credentials: "same-origin" }));
+  expect(fetch.mock.calls[0][1].headers.has("Authorization")).toBe(false);
+});
+
+it("preserves corrupt-export problems instead of downloading a fabricated result", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ type: "urn:qurylys:analysis-export-unavailable", title: "Modified", status: 409 }, { status: 409 })));
+  const { researchApi } = await import("./research");
+  await expect(researchApi.downloadExport("run", "analysis.json")).rejects.toMatchObject({ status: 409 });
+});

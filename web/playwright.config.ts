@@ -26,6 +26,6 @@ export default defineConfig({
     url: stack.baseURL,
     reuseExistingServer: false,
     timeout: 180_000,
-    env: { NEXT_PUBLIC_USE_MOCKS: "false", QURYLYS_API_URL: stack.upstream },
+    env: { NEXT_PUBLIC_USE_MOCKS: "false", QURYLYS_API_URL: stack.upstream, QURYLYS_NEXT_DIST_DIR: ".next-e2e" },
   },
 });

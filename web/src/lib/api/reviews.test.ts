@@ -42,6 +42,17 @@ describe("session decisions", () => {
 });
 
 describe("review API transport", () => {
+  it("recovers a stalled checkpoint with one explicit POST and no browser token", async () => {
+    vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false");
+    const fetch = vi.fn().mockResolvedValue(Response.json({ session_id: "s", resumable: false, status: "awaiting_review" }));
+    vi.stubGlobal("fetch", fetch);
+    const { api } = await import("./client");
+    expect((await api.recoverReview("s/a")).status).toBe("awaiting_review");
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls[0][0]).toBe("/api/v1/reviews/s%2Fa/recover");
+    expect(fetch.mock.calls[0][1].method).toBe("POST");
+    expect(fetch.mock.calls[0][1].headers.get("Authorization")).toBeNull();
+  });
   it("starts, restores and resumes via authenticated real endpoints, preserving strings and versions", async () => {
     vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false");
     vi.stubEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001");

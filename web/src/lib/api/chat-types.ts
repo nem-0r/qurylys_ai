@@ -2,6 +2,7 @@
 export interface ChatRequest {
   message: string;
   conversation_id?: string | null;
+  request_id?: string;
 }
 export interface Citation {
   ref: string;
@@ -33,4 +34,15 @@ export interface ChatAnswer {
   model: string;
   usage: ChatUsage;
   warnings: string[];
+  /** Checks numeric grounding only, not factual correctness. Omitted by older APIs. */
+  verified?: boolean;
 }
+
+export interface ChatConversation { id: string; created_at: string }
+export interface ChatHistoryMessage {
+  id: string; request_id: string; kind: "user" | "assistant" | "error";
+  text: string | null; created_at: string;
+  payload: { answer?: ChatAnswer; elapsed_ms?: number; problem?: { status: number; slug: string; title: string; tool_trace?: ToolTraceEntry[]; model?: string } };
+}
+export interface ChatConversationsPage { items: ChatConversation[]; next_cursor: string | null }
+export interface ChatHistoryPage { conversation_id: string; items: ChatHistoryMessage[]; next_cursor: string | null }

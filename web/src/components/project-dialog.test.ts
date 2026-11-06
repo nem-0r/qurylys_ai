@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { apiErrorCopy } from "@/lib/api-error-copy";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -114,7 +115,7 @@ describe("Project creation lifecycle", () => {
     create.mockRejectedValueOnce(new ApiError(422, { status: 422, title: "Synthetic validation error" }));
     await open(); await act(async () => submit()); await flush(); await show(locale);
     expect(nameInput().value).toBe(receipt.name); expect(description().value).toBe(receipt.description);
-    expect(document.querySelector('[role="alert"]')?.textContent).toContain("Synthetic validation error");
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(apiErrorCopy({ status: 422, title: "Synthetic validation error" }, locale));
     expect(nameInput().matches(":disabled")).toBe(false);
     await click(dictionaries[locale].common.create); await flush();
     expect(create).toHaveBeenCalledTimes(2); expect(document.querySelector("form")).toBeNull();

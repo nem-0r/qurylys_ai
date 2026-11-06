@@ -9,7 +9,9 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { LockKeyhole } from "lucide-react";
-import { USE_MOCKS } from "@/lib/api/client";
+import { ApiError, USE_MOCKS } from "@/lib/api/client";
+import { apiErrorCopy } from "@/lib/api-error-copy";
+import { ApiProblem } from "./api-problem";
 import { researchApi } from "@/lib/api/research";
 import {
   CONDITIONS,
@@ -23,7 +25,6 @@ import {
 } from "@/lib/api/research-types";
 import {
   completionMatrix,
-  errorText,
   EXPERIMENT_BADGES,
   isLive,
   RUN_BADGES,
@@ -38,11 +39,7 @@ function Json({ value }: { value: unknown }) {
   return <pre className="research-json">{JSON.stringify(value, null, 2)}</pre>;
 }
 function Problem({ error }: { error: unknown }) {
-  return error ? (
-    <p className="error" role="alert">
-      {errorText(error)}
-    </p>
-  ) : null;
+  return error ? <ApiProblem error={error instanceof Error ? error : new Error("Research request failed")} /> : null;
 }
 function Facts({ values }: { values: Record<string, unknown> }) {
   const { t } = useI18n();
@@ -304,7 +301,7 @@ function FreezeForm({
   );
 }
 export function RunsPanel({ experiment }: { experiment: Experiment }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const runs = useQuery({
     queryKey: ["research-runs", experiment.id],
     queryFn: () => researchApi.runs(experiment.id),
@@ -461,7 +458,7 @@ export function RunsPanel({ experiment }: { experiment: Experiment }) {
                 mutation.mutate(confirmation, {
                   onError: (error) => {
                     if (confirmation === "final")
-                      setFinalRefusal(errorText(error));
+                      setFinalRefusal(apiErrorCopy(error instanceof ApiError ? error.problem : undefined, locale));
                   },
                 })
               }
@@ -483,7 +480,7 @@ export function RunDetail({
   configId: string;
   onChange: () => Promise<unknown>;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const query = useQuery({
     queryKey: ["research-progress", id],
     queryFn: () => researchApi.progress(id),
@@ -553,7 +550,10 @@ export function RunDetail({
         ))}
         <Button variant="ghost" onClick={() => query.refetch()}>{t.ui.refresh}</Button>
       </div>
-      {p.failure_reason && <p className="error">{p.failure_reason}</p>}
+      {p.failure_reason && <>
+        <p className="error">{p.failure_reason === "budget cap reached" ? (locale === "kk" ? "Шығындар шегіне жетті." : "Достигнут лимит расходов.") : (locale === "kk" ? "Прогон тоқтатылды. Қайта бастамас бұрын күйі мен баптауларын тексеріңіз." : "Прогон остановлен. Перед повтором проверьте его состояние и настройки.")}</p>
+        <details><summary>{locale === "kk" ? "Сервер диагностикасы (бастапқы мәтін)" : "Диагностика сервера (исходный текст)"}</summary><pre>{p.failure_reason}</pre></details>
+      </>}
       <ResearchStatusSummary progress={p} />
       <p>
         {t.ui.callTerminal}: {p.by_status.terminal} / {p.planned_calls} · {t.researchFacts["Cost USD"]}
@@ -604,7 +604,7 @@ export function RunDetail({
     </div>
   );
 }
-function CallsInspector({
+export function CallsInspector({
   id,
   repetitions,
   live,
@@ -623,7 +623,7 @@ function CallsInspector({
     queryFn: ({ pageParam }) =>
       researchApi.calls(id, {
         cursor: pageParam,
-        include_raw: true,
+        include_raw: false,
         limit: 50,
       }),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
@@ -650,6 +650,21 @@ function CallsInspector({
         c.status === outcome),
   );
   const selected = calls.find((c) => c.id === selectedId);
+  // The API exposes raw content on a calls page. Load that page only when the
+  // user opens an inspector; routine polling must not transfer model outputs.
+  const selectedPage = query.data?.pages.findIndex((page) => page.items.some((call) => call.id === selectedId)) ?? -1;
+  const detail = useQuery({
+    queryKey: ["research-call-details", id, selectedId, selected?.status, selected?.outcome, selected?.attempts, live],
+    enabled: !!selected && selectedPage >= 0,
+    queryFn: async () => {
+      const cursor = query.data?.pageParams[selectedPage];
+      const page = await researchApi.calls(id, { cursor: typeof cursor === "string" ? cursor : null, include_raw: true, limit: 50 });
+      const call = page.items.find((item) => item.id === selectedId);
+      if (!call) throw new Error("Selected research call is no longer on this page");
+      return call;
+    },
+    refetchInterval: selected && live ? 3000 : false,
+  });
   const reps =
     repetitions ??
     (matrixCalls.length
@@ -801,7 +816,7 @@ function CallsInspector({
           description={t.ui.callHelp}
         >
           {selected ? (
-            <CallDetails call={selected} />
+            detail.isPending ? <Loading /> : detail.isError ? <ErrorState error={detail.error} retry={detail.refetch} /> : <CallDetails call={detail.data} />
           ) : (
             <p>{t.ui.missingCall}</p>
           )}
@@ -811,7 +826,7 @@ function CallsInspector({
   );
 }
 export function CallDetails({ call }: { call: ResearchCall }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   return (
     <div className="research-call-drawer">
       <div className="badge-row"><CallBadge value={call.status} /><CallBadge value={call.outcome} /></div>
@@ -833,7 +848,7 @@ export function CallDetails({ call }: { call: ResearchCall }) {
           "Failure kind": call.failure_kind == null ? null : enumLabel(t.enums.failureKind, call.failure_kind, t.ui.unknownCategory),
           "Finish reason": call.finish_reason == null ? null : enumLabel(t.enums.finishReason, call.finish_reason, t.ui.unknownReason),
           Attempts: call.attempts,
-          Error: call.error,
+          Error: call.error ? t.common.error : null,
           "Rendered prompt SHA-256": call.rendered_prompt_sha256,
           "Latency ms": call.latency_ms,
           "Input tokens": call.input_tokens,
@@ -842,6 +857,7 @@ export function CallDetails({ call }: { call: ResearchCall }) {
         }}
       />
       <p className="dataset-note">{t.ui.ledgerHint}</p>
+      {call.error && <details><summary>{locale === "kk" ? "Сервер диагностикасы (бастапқы мәтін)" : "Диагностика сервера (исходный текст)"}</summary><pre>{call.error}</pre></details>}
       <h3>{t.ui.rawOutput}</h3>
       <pre className="research-json">
         {call.raw_text ?? t.ui.noRaw}

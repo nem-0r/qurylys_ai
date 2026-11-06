@@ -1,3 +1,4 @@
+import { apiErrorCopy } from "@/lib/api-error-copy";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -30,13 +31,13 @@ describe("processing job UI", () => {
   });
   it("refreshes a terminal conflict visibly, and retains API errors", () => {
     const html = render("COMPLETED", { error: new ApiError(409, { status: 409, title: "Job already finished" }) });
-    expect(html).toContain("Job already finished");
+    expect(html).toContain(apiErrorCopy({ status: 409, title: "Job already finished" }, "ru"));
     expect(html).toContain(ru.jobs.cancelConflict);
     expect(html).not.toContain(ru.jobs.cancel + "</button>");
   });
   it("offers an explicit polling retry during a requested cancellation", () => {
     const html = render("PROCESSING", { pollError: new Error("offline"), retry: () => {} }, true);
-    expect(html).toContain("offline");
+    expect(html).toContain(apiErrorCopy(undefined, "ru"));
     expect(html).toContain(ru.common.retry);
     expect(html).toContain(ru.jobs.cancelRequested);
   });
@@ -48,5 +49,53 @@ describe("processing job UI", () => {
     const html = render("PROCESSING", { error: new Error("offline") });
     expect(html).toContain(ru.jobs.cancelUncertain);
     expect(html).not.toContain(ru.jobs.cancelRequested);
+  });
+});
+
+import { LocalePreview } from "./i18n-provider";
+import { dictionaries } from "@/lib/locale-store";
+import { JobStages } from "./job-progress";
+
+describe.each(["ru", "kk"] as const)("%s recorded processing stages", (locale) => {
+  const t = dictionaries[locale];
+  const job: Job = {
+    id: "job", document_id: "doc", scope: "document", kind: "process", status: "PARTIALLY_COMPLETED",
+    cancel_requested: false, attempts: 2, error: null, stage_timings: { ocr: 0, text: 12 }, latest_attempt_no: 2,
+    stages: [
+      { stage: "text", status: "succeeded", duration_ms: 12, error_code: null },
+      { stage: "ocr", status: "failed", duration_ms: 0, error_code: "stage_failed" },
+      { stage: "llm", status: "skipped", duration_ms: null, error_code: null },
+    ], created_at: "2026-11-05T00:00:00Z", finished_at: "2026-11-05T00:01:00Z",
+  };
+  function stages(value: Job) {
+    return renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(JobStages, { job: value })));
+  }
+  it("identifies the partial job's failing OCR stage using recorded status, including a zero timing", () => {
+    const html = stages(job);
+    expect(html).toContain(t.jobStages.stageNames.ocr);
+    expect(html).toContain(t.jobStages.stageStatuses.failed);
+    expect(html).toContain(t.jobStages.stageStatuses.succeeded);
+    expect(html).toContain(t.jobStages.stageStatuses.skipped);
+    expect(html).toContain(`${t.jobStages.stageAttempt} 2`);
+    expect(html).toContain(t.jobStages.stageFailure);
+    expect(html).toContain("0 мс");
+    expect(html).toContain('open=""');
+  });
+  it("does not infer stage success from timings or a terminal overall status", () => {
+    const html = stages({ ...job, stages: undefined, status: "COMPLETED" });
+    expect(html).toContain(t.jobStages.stagesUnknown);
+    expect(html).not.toContain(t.jobStages.stageNames.ocr);
+    expect(html).not.toContain(t.jobStages.stageStatuses.succeeded);
+  });
+  it("does not invent a current stage while a fresh attempt is still running", () => {
+    const html = stages({ ...job, stages: [], latest_attempt_no: 3, status: "PROCESSING" });
+    expect(html).toContain(t.jobStages.stagesPending);
+    expect(html).not.toContain(t.jobStages.stageStatuses.failed);
+    expect(html).not.toContain(t.jobStages.stageStatuses.succeeded);
+  });
+  it("uses safe fallback labels for unrecognized stage/status values", () => {
+    const html = stages({ ...job, stages: [{ stage: "private-exception", status: "secret-native-error" as "failed", duration_ms: -1, error_code: null }] });
+    expect(html).toContain(t.jobStages.stageStatuses.unknown);
+    expect(html).not.toMatch(/private-exception|secret-native-error|-1 мс/);
   });
 });

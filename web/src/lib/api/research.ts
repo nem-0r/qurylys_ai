@@ -1,6 +1,7 @@
 import { apiFetch, USE_MOCKS } from "./client";
 import type { CursorPage } from "./types";
 import type {
+  AnalysisExportFile,
   CallsOptions,
   Experiment,
   ExperimentCreate,
@@ -81,6 +82,11 @@ export const researchApi = {
     USE_MOCKS
       ? (await mock()).analysis(id)
       : researchRequest(`/runs/${key(id)}/analysis`),
+  downloadExport: async (id: string, filename: AnalysisExportFile, analysisId?: string): Promise<Blob> => {
+    if (USE_MOCKS) throw new Error("Synthetic analysis has no persisted export files");
+    const response = await apiFetch(`/research/runs/${key(id)}/exports/${key(filename)}${analysisId ? `?analysis_id=${key(analysisId)}` : ""}`);
+    return response.blob();
+  },
   progress: async (id: string): Promise<RunProgress> =>
     USE_MOCKS
       ? (await mock()).progress(id)

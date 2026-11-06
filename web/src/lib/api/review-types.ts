@@ -67,6 +67,7 @@ export interface SessionReport {
   notes: string[];
 }
 export interface ReviewSession {
+  resumable?: boolean;
   session_id: string;
   project_id: string;
   status: "awaiting_review" | "completed" | "stalled";

@@ -209,7 +209,7 @@ describe("semantic status communication", () => {
     const extracted: ExtractedField = { ...field, id: "f", field_name: "total_amount", value_type: "decimal", raw_value: "100", normalized_value: "100", candidate_value: null, review_seq: 1, method: "rule", rule_id: "demo", uncalibrated_confidence: null, validation_status: "unchecked", current_value: null, reviews: [{ id: "r", field_id: "f", seq: 1, action: "reject", corrected_value: null, resulting_value: null, reason_code: "wrong_value", comment: null, reviewer: "local", created_at: "2026-11-04T00:00:00Z" }] };
     await show(createElement(FieldCard, { field: extracted, documentId: "d", active: false, onSource: () => {} }));
     const pills = host.querySelector(".field-statuses");
-    expect(pills?.textContent).toContain(dictionaries.ru.ui.rejected);
+    expect(host.querySelector(".field-heading")?.textContent).toContain(dictionaries.ru.ui.rejected);
     expect(pills?.textContent).not.toContain(dictionaries.ru.ui.notFound);
     expect(pills?.textContent).not.toContain(dictionaries.ru.ui.reviewPending);
     await show(createElement(FieldCard, { field: { ...extracted, normalized_value: null, raw_value: null, evidence: [], evidence_status: "not_applicable", review_seq: 0, reviews: [] }, documentId: "d", active: false, onSource: () => {} }));
