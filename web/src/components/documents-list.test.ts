@@ -126,20 +126,21 @@ describe("project documents aggregate", () => {
     expect(host.textContent).not.toContain(dictionaries.ru.ui.pageMode);
   });
 
-  it("shares the list snapshot with the upload receipt without a second polling request", async () => {
+  it("shares the list snapshot with the receipt and fetches job details once per status", async () => {
     vi.useFakeTimers();
     const document = record(0, "PROCESSING");
     client.setQueryData(["documents", "project"], [document]);
     const job = { ...document.latest_job, document_id: document.id, cancel_requested: false } as Job;
     vi.spyOn(api, "documents").mockResolvedValue([document]);
-    const jobs = vi.spyOn(api, "job");
+    const jobs = vi.spyOn(api, "job").mockResolvedValue(job);
     await act(async () => root.render(createElement(QueryClientProvider, { client }, createElement("div", null, createElement(DocumentsList, { projectId: "project" }), createElement(JobProgress, { initial: job, projectId: "project" })))));
     await act(async () => { await vi.advanceTimersByTimeAsync(6100); });
     expect(api.documents).toHaveBeenCalledTimes(3);
-    expect(jobs).not.toHaveBeenCalled();
+    expect(jobs).toHaveBeenCalledExactlyOnceWith(job.id);
     vi.mocked(api.documents).mockResolvedValue([record(0, "CANCELLED")]);
     await act(async () => client.setQueryData(["documents", "project"], [record(0, "CANCELLED")]));
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(jobs).toHaveBeenCalledTimes(2);
     expect(host.textContent).not.toContain(dictionaries.ru.jobs.PROCESSING);
     expect(host.textContent).toContain(dictionaries.ru.jobs.CANCELLED);
   });

@@ -32,3 +32,6 @@ celerybeat-schedule*
 .orchestrator/codex_reports/*.patch
 .orchestrator/codex_reports/*baseline*.json
 .orchestrator/codex_reports/backend_proposal/
+
+# personal documents never committed
+*.docx

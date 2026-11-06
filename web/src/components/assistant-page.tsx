@@ -85,7 +85,7 @@ export function Conversation({ projectId }: { projectId: string }) {
   if (conversations.isError) return <ErrorState error={conversations.error} retry={conversations.refetch} />;
   return <>
     <div className="research-controls">
-      <label>{copy.history}<select aria-label={copy.history} value={conversationId} onChange={(event) => choose(event.target.value, true)}>
+      <label>{copy.history}<select id="assistant-history" name="assistant-history" aria-label={copy.history} value={conversationId} onChange={(event) => choose(event.target.value, true)}>
         {!choices.some((row) => row.id === conversationId) && <option value={conversationId}>{existing ? conversationId : copy.fresh}</option>}
         {choices.map((row) => <option key={row.id} value={row.id}>{row.created_at.slice(0, 16).replace("T", " ")} · {row.id.slice(0, 12)}</option>)}
       </select></label>
@@ -243,6 +243,7 @@ function ConversationThread({ projectId, conversationId, messages, onActivity }:
             </label>
             <textarea
               id="message"
+              name="message"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {

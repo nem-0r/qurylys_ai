@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowUpRight, FileText } from "lucide-react";
 import { api } from "@/lib/api/client";
+import { useProjectJob } from "@/lib/api/polling";
 import type { DocumentRecord } from "@/lib/api/types";
 import { enumLabel } from "@/lib/enum-label";
 import { useProjectDocuments } from "@/lib/project-documents";
@@ -48,13 +49,13 @@ function DocumentRow({ document, index, measure, onJob, detailsId, selected }: {
     </div></td>
   </tr>;
 }
-/** Full job details are fetched only after an explicit action; the table uses the aggregate. */
+/** The row panel shares persisted job details with the upload receipt. */
 function JobDetails({ document, close, id }: { document: DocumentRecord; close: () => void; id: string }) {
   const { t } = useI18n();
   const panel = useRef<HTMLElement>(null);
   useEffect(() => { panel.current?.focus(); }, []);
   const latest = document.latest_job!;
-  const query = useQuery({ queryKey: ["project-job-details", latest.id, latest.status], queryFn: () => api.job(latest.id) });
+  const query = useProjectJob(latest);
   return <section id={id} ref={panel} tabIndex={-1} className="document-job-details" aria-label={`${t.ui.jobDetails}: ${document.filename_original}`}>
     <div className="panel-toolbar"><h3>{document.filename_original}</h3><Button type="button" variant="ghost" size="sm" onClick={close}>{t.common.close}</Button></div>
     {query.isPending ? <Loading /> : query.isError ? <ErrorState error={query.error} retry={query.refetch} /> : <JobControls job={query.data} />}

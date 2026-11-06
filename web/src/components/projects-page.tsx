@@ -34,12 +34,13 @@ export function ProjectsPage() {
           <h2>
             {t.projects.title} <span className="count">{filtered.length.toLocaleString(formatLocale)}</span>
           </h2>
-          <label>{copy.filter}<select value={archiveFilter} onChange={(event) => setArchiveFilter(event.target.value as ProjectArchiveFilter)}>
+          <label>{copy.filter}<select id="project-archive-filter" name="project-archive-filter" value={archiveFilter} onChange={(event) => setArchiveFilter(event.target.value as ProjectArchiveFilter)}>
             <option value="active">{copy.active}</option><option value="archived">{copy.archived}</option><option value="all">{copy.all}</option>
           </select></label>
           <div className="search-input">
             <Search size={16} />
             <input
+              id="project-search"
               name="project-search"
               aria-label={t.common.search}
               placeholder={t.common.search}
@@ -56,7 +57,7 @@ export function ProjectsPage() {
           <Empty title={search.trim() ? (locale === "kk" ? "Жобалар табылмады. Іздеу шартын өзгертіңіз." : "Проекты не найдены. Измените поисковый запрос.") : t.projects.empty} />
         ) : (
           <div className="table-scroll">
-            <table>
+            <table className="projects-table" aria-label={t.projects.title}>
               <thead>
                 <tr>
                   <th>{t.common.name}</th>
@@ -84,18 +85,18 @@ export function ProjectsPage() {
                         </span>
                       </Link>
                     </td>
-                    <td>
+                    <td data-label={t.common.documents}>
                       <Badge>
                         {project.document_count.toLocaleString(formatLocale)}
                       </Badge>
                     </td>
-                    <td className="tabular-nums muted">
+                    <td data-label={t.projects.created} className="tabular-nums muted">
                       {new Date(project.created_at).toLocaleDateString(
                         formatLocale,
                         { timeZone: "UTC" },
                       )}
                     </td>
-                    <td>
+                    <td className="project-actions">
                       <ProjectDialog project={project} /> <ProjectArchiveDialog project={project} />
                       <Link
                         className="table-link"

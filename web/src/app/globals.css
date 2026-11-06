@@ -2205,3 +2205,28 @@ a.citation-chip {
   margin: 0;
   min-inline-size: 0;
 }
+
+/* Project names keep a usable column; mobile rows become labelled cards. */
+.projects-table td:first-child { min-width: 240px; }
+.projects-table .project-name > span:last-child { flex: 1; }
+.projects-table .project-name small { max-width: 100%; }
+.project-actions { white-space: normal; }
+@media (max-width: 640px) {
+  .projects-table, .projects-table tbody { display: block; }
+  .projects-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .projects-table tr { display: grid; grid-template-columns: minmax(0, 1fr); padding: 16px; border-top: 1px solid var(--border); gap: 12px; }
+  .projects-table td, .projects-table td:first-child { display: block; min-width: 0; padding: 0; border: 0; white-space: normal; }
+  .projects-table td[data-label] { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .projects-table td[data-label]::before { content: attr(data-label); color: var(--muted); }
+  .projects-table .project-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .projects-table .project-name { width: 100%; align-items: flex-start; }
+  .projects-table .project-name strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  .projects-table .project-name small { max-width: 100%; }
+  .review-session { padding: 16px; }
+  .review-restore label { min-width: 0; width: 100%; }
+  .review-restore input { min-width: 0; width: 100%; }
+  .review-progress > div { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+}
+.review-starting { margin-top: 16px; overflow-wrap: anywhere; }
+.review-starting p + p { margin-top: 8px; }
+.review-starting progress { display: block; max-width: 100%; margin-top: 12px; }

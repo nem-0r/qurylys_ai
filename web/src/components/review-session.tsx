@@ -147,11 +147,11 @@ export function ReviewDecisionForm({ pending, projectId, busy, submit }: { pendi
       } catch (error) { setError(error instanceof Error ? error : new Error(String(error))); }
     }}>
       <fieldset disabled={busy}>
-        <label>{text.decision}<select value={decision ?? ""} onChange={(event) => { setDecision(event.target.value as ReviewDecision); setError(undefined); }}>
+        <label>{text.decision}<select id="review-decision" name="review-decision" value={decision ?? ""} onChange={(event) => { setDecision(event.target.value as ReviewDecision); setError(undefined); }}>
           {options.map((option) => <option key={option} value={option}>{text.decisions[option]}</option>)}
         </select></label>
         {decision === "correct" && <>
-          <label>{text.field}<select value={fieldId} onChange={(event) => { setFieldId(event.target.value); setError(undefined); }}>
+          <label>{text.field}<select id="review-field" name="review-field" value={fieldId} onChange={(event) => { setFieldId(event.target.value); setError(undefined); }}>
             {pending.finding.field_ids.map((id) => {
               const candidate = fields.data?.find((f) => f.id === id);
               return <option key={id} value={id}>{candidate ? (enumLabel(t.fields, candidate.field_name, t.ui.unknownField)) : id}</option>;
@@ -249,7 +249,7 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
     </div>
     {(start.isPending || recover.isPending) && <SessionWait />}
     {!sessionId && <form className="review-restore" onSubmit={(event) => { event.preventDefault(); if (!sending.current && !busy && restore.trim()) router.push(sessionHref(projectId, restore.trim())); }}>
-      <label>{text.sessionId}<input value={restore} onChange={(event) => setRestore(event.target.value)} required maxLength={120} /></label>
+      <label>{text.sessionId}<input id="review-session-id" name="review-session-id" autoComplete="off" value={restore} onChange={(event) => setRestore(event.target.value)} required maxLength={120} /></label>
       <Button variant="outline" type="submit" disabled={busy || !restore.trim()}>{text.open}</Button>
     </form>}
     <ApiProblem error={start.error} />
@@ -289,7 +289,7 @@ export function ReviewSessionsPage() {
   const selectProject = workspace.setProjectId;
   useEffect(() => { if (project) selectProject(project.id); }, [project, selectProject]);
   return <>
-    <PageHeading title={text.title} description={text.description} action={workspace.projects.length ? <label className="inline-label">{t.common.project}<select value={projectId} onChange={(event) => { workspace.setProjectId(event.target.value); router.push(sessionHref(event.target.value)); }}>{workspace.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label> : undefined} />
+    <PageHeading title={text.title} description={text.description} action={workspace.projects.length ? <label className="inline-label">{t.common.project}<select id="review-project" name="review-project" value={projectId} onChange={(event) => { workspace.setProjectId(event.target.value); router.push(sessionHref(event.target.value)); }}>{workspace.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label> : undefined} />
     <p><Link className="text-link" href="/validation">{t.validation.title}</Link>{project ? ` · ${project.name}` : ""}</p>
     {workspace.isPending ? <Loading /> : workspace.isError ? <ErrorState retry={workspace.refetch} /> : !project ? <Empty title={t.common.noProject} /> : <SessionController key={`${projectId}:${sessionId}`} projectId={projectId} sessionId={sessionId} />}
   </>;

@@ -21,7 +21,7 @@ export default defineConfig({
     screenshot: "only-on-failure",
     trace: "retain-on-failure",
   },
-  webServer: {
+  webServer: process.env.QURYLYS_E2E_EXISTING_SERVER === "true" ? undefined : {
     command: `npm run build && npm run start -- --hostname 127.0.0.1 --port ${stack.port}`,
     url: stack.baseURL,
     reuseExistingServer: false,

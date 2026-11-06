@@ -22,7 +22,7 @@ export function UploadDropzone({ projectId }: { projectId: string }) {
 }
 function ProjectUpload({ projectId }: { projectId: string }) {
   const { t, locale } = useI18n();
-  const copy = locale === "kk" ? { selected: "Таңдалған файл", send: "Жүктеу", retry: "Жүктеуді қайталау", accepted: "Файл қабылданды.", uploading: "Файл жүктелуде", waiting: "Файл жіберілді. Сервер жауабын күтудеміз." } : { selected: "Выбранный файл", send: "Загрузить", retry: "Повторить загрузку", accepted: "Файл принят.", uploading: "Передача файла", waiting: "Файл передан. Ожидаем ответ сервера." };
+  const copy = locale === "kk" ? { selected: "Таңдалған файл", send: "Жүктеу", retry: "Жүктеуді қайталау", uploading: "Файл жүктелуде", waiting: "Файл жіберілді. Сервер жауабын күтудеміз." } : { selected: "Выбранный файл", send: "Загрузить", retry: "Повторить загрузку", uploading: "Передача файла", waiting: "Файл передан. Ожидаем ответ сервера." };
   const [selection, setSelection] = useState<{ file: File; key: string } | null>(null);
   const [progress, setProgress] = useState<UploadProgress | null>(null);
   const [kind, setKind] = useState<DocumentRecord["doc_type"]>("contract");
@@ -120,8 +120,8 @@ function ProjectUpload({ projectId }: { projectId: string }) {
       </button>
       <input
         ref={input}
-        className="sr-only"
-        tabIndex={-1}
+        id="document-file"
+        hidden
         type="file"
         name="document-file"
         disabled={mutation.isPending}
@@ -149,11 +149,6 @@ function ProjectUpload({ projectId }: { projectId: string }) {
       )}
       <ApiProblem error={validationError ? null : mutation.error} />
       {mutation.data && <JobProgress initial={mutation.data.job} projectId={projectId} />}
-      {mutation.isSuccess && (
-        <p className="success" role="status">
-          {copy.accepted}
-        </p>
-      )}
       {USE_MOCKS && <p className="muted small">{t.projects.processingNote}</p>}
     </section>
   );

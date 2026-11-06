@@ -80,9 +80,9 @@ export function ResearchAnalysisResults({ analysis }: { analysis: ResearchAnalys
       {Object.entries({ "Run ID": analysis.run_id, "Analysis IDs": analysis.analysis_run_ids.join(", "), "Scoring version": analysis.scoring_version, "Analysis plan SHA-256": analysis.analysis_plan_sha256, "Code commit": analysis.code_commit, [t.ui.created]: analysis.created_at }).map(([label, value]) => <div key={label}><dt>{t.researchFacts[label as keyof typeof t.researchFacts] ?? label}</dt><dd><code>{value ?? "—"}</code></dd></div>)}
     </dl>
     <div className="research-controls">
-      <label>{t.ui.analysisVariant}<select value={variant} onChange={(event) => setVariant(event.target.value)}>{variants.map((value) => <option key={value} value={value}>{enumLabel(t.enums.analysisVariant, value, t.ui.unknownVariant)}</option>)}</select></label>
-      <label>{t.ui.analysisField}<select value={field} onChange={(event) => setField(event.target.value)}>{fields.map((value) => <option key={value} value={value}>{fieldLabel(value)}</option>)}</select></label>
-      <label>{t.ui.contrastFamily}<select value={family} onChange={(event) => setFamily(event.target.value)}>
+      <label>{t.ui.analysisVariant}<select id="analysis-variant" name="analysis-variant" value={variant} onChange={(event) => setVariant(event.target.value)}>{variants.map((value) => <option key={value} value={value}>{enumLabel(t.enums.analysisVariant, value, t.ui.unknownVariant)}</option>)}</select></label>
+      <label>{t.ui.analysisField}<select id="analysis-field" name="analysis-field" value={field} onChange={(event) => setField(event.target.value)}>{fields.map((value) => <option key={value} value={value}>{fieldLabel(value)}</option>)}</select></label>
+      <label>{t.ui.contrastFamily}<select id="analysis-family" name="analysis-family" value={family} onChange={(event) => setFamily(event.target.value)}>
         <option value="primary">{t.ui.primary}</option><option value="secondary">{t.ui.secondary}</option><option value="exploratory">{t.ui.exploratory}</option><option value="">{t.ui.allFamilies}</option>
       </select></label>
     </div>

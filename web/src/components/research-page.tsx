@@ -161,6 +161,7 @@ function ExperimentForm({
           }}
         >
           <label>{t.ui.configJson}<textarea
+              id="experiment-config" name="experiment-config"
               rows={18}
               required
               value={input}
@@ -353,6 +354,7 @@ export function RunsPanel({ experiment }: { experiment: Experiment }) {
       <p className="dataset-note">{t.ui.runsHelp}</p>
       <div className="research-controls">
         <label>{t.ui.datasetIfNeeded}<input
+            id="research-dataset" name="research-dataset"
             value={dataset}
             onChange={(e) => {
               setDataset(e.target.value);
@@ -711,6 +713,7 @@ export function CallsInspector({
         <label>
           {t.ui.condition}
           <select
+            id="research-condition" name="research-condition"
             value={condition}
             onChange={(e) => setCondition(e.target.value)}
           >
@@ -722,7 +725,7 @@ export function CallsInspector({
         </label>
         <label>
           {t.ui.outcome} / {t.ui.status}
-          <select value={outcome} onChange={(e) => setOutcome(e.target.value)}>
+          <select id="research-outcome" name="research-outcome" value={outcome} onChange={(e) => setOutcome(e.target.value)}>
             <option value="">{t.ui.allOutcomes}</option>
             {[
               "pending",

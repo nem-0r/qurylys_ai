@@ -122,7 +122,7 @@ const answerCopy = {
   kk: { title: "Көмекшінің жауабы", elapsed: "Жауап беру уақыты", checked: "Сандарды тексеру сәтті өтті", unchecked: "Жауап ауыстырылды: сандар құралдармен расталмады", unknown: "Сандарды тексеру нәтижесі берілмеген", scope: "Тек құралдар нәтижелеріндегі сандар тексеріледі. Бұл бүкіл жауаптың дұрыстығын растамайды." },
 };
 export function AnswerPanel({ answer, elapsedMs }: { answer: ChatAnswer; elapsedMs?: number }) {
-  const { t, locale, formatLocale } = useI18n();
+  const { t, locale } = useI18n();
   const copy = answerCopy[locale];
   return (
     <div className="answer-panel">
@@ -156,7 +156,7 @@ export function AnswerPanel({ answer, elapsedMs }: { answer: ChatAnswer; elapsed
       <ToolTimeline trace={answer.tool_trace} />
       <dl className="chat-usage">
         {elapsedMs !== undefined && Number.isFinite(elapsedMs) && elapsedMs >= 0 && (
-          <div><dt>{copy.elapsed}</dt><dd>{new Intl.NumberFormat(formatLocale, { maximumFractionDigits: 1 }).format(elapsedMs / 1000)} {t.assistant.seconds}</dd></div>
+          <div><dt>{copy.elapsed}</dt><dd>{/* Both UI languages use a decimal comma, independent of host ICU data. */ new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 }).format(elapsedMs / 1000)} {t.assistant.seconds}</dd></div>
         )}
         <div>
           <dt>{t.assistant.modelId}</dt>

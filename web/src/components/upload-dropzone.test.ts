@@ -64,7 +64,7 @@ describe("PDF upload action lifecycle", () => {
     expect(container.textContent).toContain(file.name);
     await chooseKind("boq"); await submit();
     expect(upload).toHaveBeenCalledExactlyOnceWith("project-a", file, "boq", expect.any(String), expect.objectContaining({ onProgress: expect.any(Function) }));
-    expect(container.textContent).toContain("Файл принят.");
+    expect(container.textContent).not.toContain("Файл принят.");
     expect(container.textContent).not.toContain("Ожидает обработки");
   });
   it("blocks all upload controls and duplicate clicks during asynchronous validation", async () => {
@@ -105,7 +105,7 @@ describe("PDF upload action lifecycle", () => {
     const file = pdf(); upload.mockRejectedValueOnce(new Error("Connection lost"));
     await show(); await select(file); await submit(); const key = upload.mock.calls[0][3];
     await show("project-a", "kk"); await submit(); expect(upload.mock.calls[1][3]).toBe(key);
-    expect(container.textContent).toContain("Файл қабылданды.");
+    expect(container.textContent).not.toContain("Файл қабылданды.");
   });
   it("shows real byte progress and distinguishes transfer completion from server response", async () => {
     const response = deferred<UploadResponse>(); upload.mockReturnValueOnce(response.promise);
