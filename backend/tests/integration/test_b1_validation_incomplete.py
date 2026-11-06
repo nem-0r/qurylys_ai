@@ -110,3 +110,32 @@ def test_complete_data_still_auto_resolves_after_incomplete_gap_is_repaired(
     assert not run["counts"].get("incomplete_inputs")
     (again,) = by_rule(findings(client, project_id), ARITH)
     assert "not_rechecked" not in again["details"]
+
+
+class NoLinesRunner:
+    """Complete run (no stage errors) whose table yields no rows: the old finding is gone."""
+
+    def run(self, pdf_path: Path, methods: object = None) -> PipelineOutput:
+        out = PymupdfPipelineRunner().run(pdf_path)
+        return replace(out, boq_lines=(), stage_errors={})
+
+
+def test_partial_other_document_does_not_freeze_findings_of_a_complete_document(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    """Carry-forward is scoped per document: B being partial must not keep A's stale finding."""
+    a_id = _setup(client, project_id, session_factory, storage)
+    (old,) = by_rule(findings(client, project_id), ARITH)
+    b_id, _ = process_boq(client, project_id, session_factory, storage, "boq_ru_grid")
+    _reprocess(client, b_id, session_factory, storage, LostTablesRunner())  # B incomplete
+    _reprocess(client, a_id, session_factory, storage, NoLinesRunner())  # A complete, no rows
+
+    run = validate(client, project_id)
+
+    (inc,) = run["counts"]["incomplete_inputs"]
+    assert inc["document_id"] == b_id
+    assert by_rule(findings(client, project_id), ARITH) == []
+    assert client.get(f"/api/v1/findings/{old['id']}").json()["status"] == "resolved_by_correction"

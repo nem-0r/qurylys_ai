@@ -454,7 +454,11 @@ def _persist(
     prev_run_id: uuid.UUID | None,
     result: EvalResult,
     unverifiable_groups: frozenset[str] = frozenset(),
+    incomplete_documents: frozenset[uuid.UUID] | None = None,
 ) -> list[ValidationFinding]:
+    """`incomplete_documents` scopes carry-forward: a finding of a document whose input was
+    complete IS re-checked, so it must not be carried just because another document of the
+    project was partial. None = legacy behaviour (carry every finding of the group)."""
     prev: dict[str, ValidationFinding] = {}
     if prev_run_id is not None:
         prev = {
@@ -524,7 +528,12 @@ def _persist(
             continue
         if _group_of(old.rule_id) in failed:
             continue  # that group did not run to completion: no conclusion about it
-        if _group_of(old.rule_id) in unverifiable_groups:
+        if _group_of(old.rule_id) in unverifiable_groups and (
+            incomplete_documents is None
+            or old.document_id is None
+            or old.document_id in incomplete_documents
+            or _group_of(old.rule_id) == "compare"
+        ):
             # the input of that group is incomplete (partial reprocess): "not reproduced" does
             # not mean "corrected" - keep the finding, flagged as not re-checked
             created.append(_carry_forward(session, run, old))
@@ -620,7 +629,12 @@ def run_validation(
                 if _input_manifest(_load_batch(reader, project_id)) != manifest:
                     raise StaleValidationInputs("inputs changed during validation; run again")
             findings = _persist(
-                session, run, prev_run_id, result, frozenset(batch.incomplete_groups)
+                session,
+                run,
+                prev_run_id,
+                result,
+                frozenset(batch.incomplete_groups),
+                frozenset(uuid.UUID(i["document_id"]) for i in batch.incomplete),
             )
             break
         except StaleValidationInputs as exc:
