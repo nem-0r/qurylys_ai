@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from qurylys.core.table_coverage import COVERAGE_KEY
 from qurylys.db.audit import record_job_finished
 from qurylys.db.ids import new_id
 from qurylys.db.models import (
@@ -336,6 +337,9 @@ def _persist_results(
     )
     attempt.stage_timings = dict(output.stage_timings)
     attempt.error = dict(output.stage_errors) or None
+    if attempt.error and output.tables_coverage and "tables" in output.stage_errors:
+        # structured companion of the human tables message (not a stage; readers skip the key)
+        attempt.error = {**attempt.error, COVERAGE_KEY: output.tables_coverage}
     attempt.finished_at = datetime.now(UTC)
     return run.id
 

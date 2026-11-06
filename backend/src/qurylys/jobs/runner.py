@@ -87,6 +87,8 @@ class PipelineOutput:
     # LLM fallback audit record (provider, model, params, prompt version, bounded raw response);
     # persisted as extraction_run.provider/model_id/.../raw_output. None when no call was made.
     llm_audit: dict[str, Any] | None = None
+    # Pages NOT read for tables (see document_processing.tables.coverage); None = not known.
+    tables_coverage: dict[str, Any] | None = None
 
 
 class PipelineRunner(Protocol):

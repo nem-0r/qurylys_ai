@@ -116,6 +116,8 @@ class TablesResult:
     pages_total: int = 0
     page_cap: int = 0
     pages_skipped: int = 0  # pages beyond the cap, never scanned
+    # Every page whose tables were NOT read: beyond the cap, past the time budget, or failed.
+    unread_pages: list[int] = field(default_factory=list)
 
 
 # --------------------------------------------------------------------------- geometry
@@ -843,15 +845,18 @@ def extract_tables(
                 f"were scanned for tables ({result.pages_skipped} skipped; limit {cap}, "
                 f"configurable via {TABLE_PAGES_ENV})"
             )
+        result.unread_pages.extend(range(cap + 1, doc.page_count + 1))
         for n in range(1, min(doc.page_count, cap) + 1):
             if time.monotonic() > deadline:
                 result.errors.append(f"page {n}: limit_exceeded: table time budget exhausted")
+                result.unread_pages.extend(range(n, min(doc.page_count, cap) + 1))
                 break
             try:
                 page = doc.load_page(n - 1)
                 tables = extract_page_tables(page, n, carry)
             except Exception as exc:  # per-page isolation; recorded, not swallowed
                 result.errors.append(f"page {n}: {type(exc).__name__}: {exc}")
+                result.unread_pages.append(n)
                 continue
             result.pages_scanned += 1
             carry = tables[-1].carry if tables else None  # a table continues only on the next page

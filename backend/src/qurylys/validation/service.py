@@ -19,7 +19,7 @@ import uuid
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, NamedTuple, Protocol, cast
@@ -29,10 +29,17 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, joinedload
 
 from qurylys.core.errors import ApiProblem
+from qurylys.core.table_coverage import (
+    COVERAGE_KEY,
+    legacy_unread_pages,
+    to_ranges,
+    unread_pages,
+)
 from qurylys.db.ids import new_id
 from qurylys.db.models import (
     BoqLine,
     Document,
+    DocumentPage,
     ExtractedField,
     ExtractionRun,
     FieldEvidence,
@@ -108,6 +115,8 @@ class _Batch:
     lines: dict[uuid.UUID, list[BoqLine]]  # run id -> lines (page loaded)
     incomplete: list[dict[str, Any]]
     incomplete_groups: set[str]
+    # BoQ document -> pages not read for tables; None value = reason unknown (carry everything)
+    unread_pages: dict[uuid.UUID, frozenset[int] | None] = field(default_factory=dict)
 
 
 def _input_manifest(batch: _Batch) -> dict[str, Any]:
@@ -196,6 +205,7 @@ def _load_batch(session: Session, project_id: uuid.UUID) -> _Batch:
 
     incomplete: list[dict[str, Any]] = []
     groups: set[str] = set()
+    unread: dict[uuid.UUID, frozenset[int] | None] = {}
     kinds = {d.id: d.doc_type for d in docs if d.doc_type in ("boq", "contract")}
     by_run = {run: doc for doc, run in run_of.items() if doc in kinds}
     if by_run:
@@ -208,16 +218,33 @@ def _load_batch(session: Session, project_id: uuid.UUID) -> _Batch:
             kind = kinds[doc_id]
             # A failed LLM fallback can lose values that an earlier run supplied.
             # Their disappearance is missing evidence, not a successful correction.
-            stages = sorted(set(errors or {}))
+            stages = sorted(set(errors or {}) - {COVERAGE_KEY})
             if kind == "boq":
                 stages = [st for st in stages if st == "tables"]
             if not stages:
                 continue
             groups.update(_INCOMPLETE_GROUPS[kind])
-            incomplete.append(
-                {"document_id": str(doc_id), "extraction_run_id": str(run_id), "stages": stages}
-            )
-    return _Batch(docs, run_of, fields, latest, evidence, lines, incomplete, groups)
+            entry: dict[str, Any] = {
+                "document_id": str(doc_id),
+                "extraction_run_id": str(run_id),
+                "stages": stages,
+            }
+            if kind == "boq":
+                pages = _unread_pages_of(errors or {})
+                unread[doc_id] = pages
+                if pages is not None:
+                    entry["unread_pages"] = to_ranges(pages)
+            incomplete.append(entry)
+    return _Batch(docs, run_of, fields, latest, evidence, lines, incomplete, groups, unread)
+
+
+def _unread_pages_of(errors: Mapping[str, Any]) -> frozenset[int] | None:
+    """Pages not read for tables: the structured field first, the known message formats as a
+    fallback for runs persisted before it existed, else None (unknown)."""
+    if COVERAGE_KEY in errors:
+        return unread_pages(errors[COVERAGE_KEY])
+    message = errors.get("tables")
+    return legacy_unread_pages(message) if isinstance(message, str) else None
 
 
 def _contract_of(b: _Batch, doc: Document, *, supplementary: bool = False) -> ContractDoc:
@@ -403,6 +430,22 @@ def _group_of(rule_id: str) -> str:
     return _GROUP_OF_RULE.get(rule_id.split(".", 1)[0], "")
 
 
+# Findings produced from a single line (or a duplicate group) whose truth does not depend on the
+# rest of the BoQ being complete. Totals, subtotals, VAT, sums, no_lines and compare.* depend on
+# completeness and always keep the conservative carry-forward.
+_PAGE_LOCAL_RULES = frozenset(
+    {
+        "boq.line_arithmetic",
+        "boq.line_arithmetic_thousand",
+        "boq.missing_value",
+        "boq.unparseable_number",
+        "boq.number_ambiguous",
+        "boq.nonpositive",
+        "boq.unknown_unit",
+        "boq.duplicate_code",
+    }
+)
+
 _CHUNK = 5000  # ids per IN (...) list / per bulk statement group
 
 
@@ -475,6 +518,48 @@ def _carried_row(run: ValidationRun, old: ValidationFinding) -> dict[str, Any]:
     }
 
 
+def _rule_name(rule_id: str) -> str:
+    """'boq.line_arithmetic.v1' -> 'boq.line_arithmetic' (rule ids carry a version suffix)."""
+    head, _, tail = rule_id.rpartition(".")
+    return head if head and tail[:1] == "v" and tail[1:].isdigit() else rule_id
+
+
+def _on_read_pages_only(
+    session: Session,
+    prev: Mapping[str, ValidationFinding],
+    seen: set[str],
+    failed: set[str],
+    unverifiable_groups: frozenset[str],
+    unread_pages: Mapping[uuid.UUID, frozenset[int] | None] | None,
+) -> set[uuid.UUID]:
+    """Old per-line BoQ findings that would be carried only because their document is partial
+    but whose lines ALL lie on pages that were read: they can be re-checked normally."""
+    if not unread_pages or "boq" not in unverifiable_groups or "boq" in failed:
+        return set()
+    candidates: dict[uuid.UUID, frozenset[int]] = {}
+    for key, old in prev.items():
+        if key in seen or old.status not in ("open", "confirmed"):
+            continue
+        if _rule_name(old.rule_id) not in _PAGE_LOCAL_RULES or old.document_id is None:
+            continue
+        pages = unread_pages.get(old.document_id)
+        if pages is not None:
+            candidates[old.id] = pages
+    if not candidates:
+        return set()
+    line_pages: dict[uuid.UUID, set[int]] = {}
+    for chunk in _chunks(list(candidates)):
+        for fid, page_no in session.execute(
+            select(FindingBoqLine.finding_id, DocumentPage.page_no)
+            .join(BoqLine, BoqLine.id == FindingBoqLine.boq_line_id)
+            .join(DocumentPage, DocumentPage.id == BoqLine.document_page_id)
+            .where(FindingBoqLine.finding_id.in_(chunk))
+        ):
+            line_pages.setdefault(fid, set()).add(page_no)
+    # no resolvable line (nothing linked) = cannot localise = carry
+    return {fid for fid, pg in line_pages.items() if pg.isdisjoint(candidates[fid])}
+
+
 def _persist(
     session: Session,
     run: ValidationRun,
@@ -482,10 +567,15 @@ def _persist(
     result: EvalResult,
     unverifiable_groups: frozenset[str] = frozenset(),
     incomplete_documents: frozenset[uuid.UUID] | None = None,
+    unread_pages: Mapping[uuid.UUID, frozenset[int] | None] | None = None,
 ) -> list[_Created]:
     """`incomplete_documents` scopes carry-forward: a finding of a document whose input was
     complete IS re-checked, so it must not be carried just because another document of the
     project was partial. None = legacy behaviour (carry every finding of the group).
+
+    `unread_pages` makes it page-aware for BoQ documents: a per-line finding of a document with a
+    known unread-page set is carried only if one of its lines lies on an unread page; all other
+    findings (document-level, compare, unknown reason) keep the conservative carry-forward.
 
     All writes are bulk (ids are generated client-side): a constant number of statements per
     ~5000 rows instead of several per finding, so the project lock is held briefly."""
@@ -567,16 +657,21 @@ def _persist(
     failed = set(result.failed_groups)
     to_resolve: list[ValidationFinding] = []
     carried: list[tuple[uuid.UUID, uuid.UUID]] = []  # (old finding id, new finding id)
+    recheck = _on_read_pages_only(session, prev, seen, failed, unverifiable_groups, unread_pages)
     for key, old in prev.items():
         if key in seen or old.status not in ("open", "confirmed"):
             continue
         if _group_of(old.rule_id) in failed:
             continue  # that group did not run to completion: no conclusion about it
-        if _group_of(old.rule_id) in unverifiable_groups and (
-            incomplete_documents is None
-            or old.document_id is None
-            or old.document_id in incomplete_documents
-            or _group_of(old.rule_id) == "compare"
+        if (
+            _group_of(old.rule_id) in unverifiable_groups
+            and (
+                incomplete_documents is None
+                or old.document_id is None
+                or old.document_id in incomplete_documents
+                or _group_of(old.rule_id) == "compare"
+            )
+            and old.id not in recheck
         ):
             # the input of that group is incomplete (partial reprocess): "not reproduced" does
             # not mean "corrected" - keep the finding, flagged as not re-checked
@@ -741,6 +836,7 @@ def run_validation(
                 result,
                 frozenset(batch.incomplete_groups),
                 frozenset(uuid.UUID(i["document_id"]) for i in batch.incomplete),
+                batch.unread_pages,
             )
             break
         except StaleValidationInputs as exc:

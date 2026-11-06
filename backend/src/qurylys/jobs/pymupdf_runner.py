@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
+from qurylys.core.table_coverage import build_coverage
 from qurylys.document_processing import pipeline
 from qurylys.document_processing.tables import extract_tables
 from qurylys.document_processing.tables.vocab import header_role, is_header_roles
@@ -171,6 +172,7 @@ def extract_boq(
     t0 = time.perf_counter()
     errors = dict(output.stage_errors)
     lines: tuple[BoqLineRecord, ...] = ()
+    coverage: dict[str, Any] | None = None
     try:
         found = extract_tables(pdf_path)
         lines = tuple(build_boq_lines(found.tables))
@@ -188,12 +190,22 @@ def extract_boq(
             )
         if notes:
             errors["tables"] = "; ".join(notes)
+            unread = set(found.unread_pages)
+            if scanned and any(n.startswith("unsupported: scanned") for n in notes):
+                unread.update(scanned)
+            coverage = build_coverage(unread)
     except Exception as exc:  # isolation: reported, not swallowed
         errors["tables"] = f"{type(exc).__name__}: {exc}"
     timings = dict(output.stage_timings)
     if lines or "tables" in errors:  # a document without any table records no tables stage
         timings["tables"] = round((time.perf_counter() - t0) * 1000)
-    return replace(output, boq_lines=lines, stage_timings=timings, stage_errors=errors)
+    return replace(
+        output,
+        boq_lines=lines,
+        stage_timings=timings,
+        stage_errors=errors,
+        tables_coverage=coverage,
+    )
 
 
 def _page_texts(result: pipeline.PipelineResult) -> list[PageText]:
