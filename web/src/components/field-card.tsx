@@ -76,7 +76,9 @@ function FieldCardContent({
   const label =
     enumLabel(t.fields, field.field_name, t.ui.unknownField);
   const value = (v: string | null) => {
-    const display = displayFieldValue(v, field.value_type, locale);
+    const display = field.field_name === "doc_subtype" && v !== null
+      ? { text: enumLabel(t.analyzer.docSubtypes, v, t.ui.unknownType), raw: false, title: undefined }
+      : displayFieldValue(v, field.value_type, locale);
     return (
       <span className={display.raw ? "field-raw" : undefined} title={display.title}>
         {display.text}

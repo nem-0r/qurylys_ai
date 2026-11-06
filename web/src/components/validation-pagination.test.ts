@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api, ApiError } from "@/lib/api/client";
+import type { Finding, FindingsPage, ValidationRun } from "@/lib/api/types";
+import { dictionaries, type Locale } from "@/lib/locale-store";
+import { LocalePreview } from "./i18n-provider";
+import { ValidationPage } from "./validation-page";
+vi.mock("./providers", () => ({ useWorkspace: () => ({ projectId: "p", isPending: false, isError: false }) }));
+const run: ValidationRun = { id: "run", project_id: "p", status: "completed", rules_version: "synthetic", counts: null, error: null, created_at: "2026-01-01T00:00:00Z", finished_at: "2026-01-01T00:00:00Z" };
+function finding(i: number): Finding {
+  return { id: `f-${i}`, project_id: "p", validation_run_id: run.id, document_id: null, category: i % 2 ? "missing" : "future_category", severity: "warning", rule_id: "synthetic", subject_key: String(i), provenance: "rule", explanation: `Synthetic reason ${i}.`, expected: null, actual: null, details: {}, affected_fields: [], affected_lines: [], affected_field_ids: [], affected_boq_line_ids: [], evidence: [], status: "open", version: 1, previous_finding_id: null, created_at: run.created_at, updated_at: run.created_at, events: [] };
+}
+function page(offset = 0, count = 121): FindingsPage {
+  return { run, items: Array.from({ length: Math.min(50, count - offset) }, (_, i) => finding(offset + i)), next_cursor: offset + 50 < count ? String(offset + 50) : null, counts: { total: count, by_category: { missing: Math.floor(count / 2), future_category: Math.ceil(count / 2) }, by_severity: { warning: count }, by_status: { open: count } } };
+}
+let root: Root, host: HTMLDivElement, client: QueryClient, locale: Locale;
+async function flush() { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); }); }
+async function show(findingId?: string) {
+  await act(async () => root.render(createElement(LocalePreview, { locale }, createElement(QueryClientProvider, { client }, createElement(ValidationPage, { findingId }))))); await flush();
+}
+function buttons(label: string) { return [...host.querySelectorAll<HTMLButtonElement>("button")].filter((button) => button.textContent === label); }
+async function click(label: string, twice = false) {
+  const button = buttons(label)[0]; expect(button).toBeDefined();
+  await act(async () => { button.click(); if (twice) button.click(); }); await flush();
+}
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); locale = "ru";
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } });
+  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  vi.spyOn(api, "findingsPage").mockImplementation(async (_id, options) => page(Number(options?.cursor ?? 0)));
+  vi.spyOn(api, "findings").mockRejectedValue(new Error("Do not fetch all findings"));
+  vi.spyOn(api, "finding").mockResolvedValue(finding(120));
+});
+afterEach(async () => { await act(async () => root.unmount()); client.clear(); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+describe.each(["ru", "kk"] as const)("%s bounded validation", (language) => {
+  it("loads one page for 16865 findings independently of the complete field cache", async () => {
+    locale = language; client.setQueryData(["findings", "p"], { ...page(), items: [finding(99999)] });
+    vi.mocked(api.findingsPage).mockResolvedValue(page(0, 16865)); await show();
+    expect(api.findingsPage).toHaveBeenCalledExactlyOnceWith("p"); expect(api.findings).not.toHaveBeenCalled();
+    expect(host.querySelectorAll(".finding")).toHaveLength(50); expect(host.textContent).not.toContain("Synthetic reason 99999.");
+    expect(host.textContent).toContain(dictionaries[locale].validation.pageCategories); expect(host.textContent).toContain("1–50");
+    expect(buttons(dictionaries[locale].ui.previousPage).every((button) => button.disabled)).toBe(true);
+    expect(client.getQueryData<FindingsPage>(["findings", "p"])?.items[0].id).toBe("f-99999");
+  });
+  it("traverses every item with pinned cursors, bounded cards, rapid-click fencing and focus", async () => {
+    locale = language; await show(); const seen: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const cards = [...host.querySelectorAll(".finding")]; expect(cards.length).toBeLessThanOrEqual(50);
+      seen.push(...cards.map((card) => card.textContent!.match(/Synthetic reason \d+\./)![0]));
+      if (i < 2) await click(dictionaries[locale].ui.nextPage, true);
+    }
+    expect(new Set(seen).size).toBe(121); expect(seen).toHaveLength(121); expect(host.textContent).toContain("101–121");
+    expect(buttons(dictionaries[locale].ui.nextPage).every((button) => button.disabled)).toBe(true);
+    expect(api.findingsPage).toHaveBeenCalledTimes(3);
+    expect(api.findingsPage).toHaveBeenNthCalledWith(2, "p", { cursor: "50", run_id: "run" });
+    expect(api.findingsPage).toHaveBeenNthCalledWith(3, "p", { cursor: "100", run_id: "run" });
+    expect(document.activeElement).toBe(host.querySelector('[role="region"]'));
+    await click(dictionaries[locale].ui.previousPage); expect(host.textContent).toContain("51–100");
+    await click(dictionaries[locale].ui.previousPage); expect(host.textContent).toContain("1–50");
+  });
+});
+it("resets to the first page after a new run", async () => {
+  await show(); await click(dictionaries.ru.ui.nextPage);
+  vi.mocked(api.findingsPage).mockResolvedValue({ ...page(0, 1), run: { ...run, id: "new-run" } });
+  await act(async () => { await client.invalidateQueries({ queryKey: ["findings", "p"] }); }); await flush();
+  expect(host.textContent).toContain("new-run"); expect(host.querySelectorAll(".finding")).toHaveLength(1);
+  expect(buttons(dictionaries.ru.ui.nextPage)).toHaveLength(0);
+});
+it("locks loading navigation and retries the same cursor after a failed read", async () => {
+  await show(); let reject!: (error: Error) => void;
+  vi.mocked(api.findingsPage).mockReturnValueOnce(new Promise((_resolve, no) => { reject = no; }));
+  await click(dictionaries.ru.ui.nextPage); expect(host.querySelectorAll(".finding")).toHaveLength(0);
+  expect(buttons(dictionaries.ru.ui.nextPage).every((button) => button.disabled)).toBe(true);
+  await act(async () => reject(new Error("Synthetic offline"))); await flush(); expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  await click(dictionaries.ru.common.retry); expect(api.findingsPage).toHaveBeenLastCalledWith("p", { cursor: "50", run_id: "run" });
+  expect(host.querySelectorAll(".finding")).toHaveLength(50);
+});
+it("rejects another run instead of displaying its rows", async () => {
+  await show(); vi.mocked(api.findingsPage).mockResolvedValue({ ...page(50), run: { ...run, id: "foreign-run" } });
+  await click(dictionaries.ru.ui.nextPage); expect(host.querySelector('[role="alert"]')).not.toBeNull(); expect(host.querySelectorAll(".finding")).toHaveLength(0);
+});
+it("stops cyclic cursors and permits going back", async () => {
+  await show(); vi.mocked(api.findingsPage).mockResolvedValue({ ...page(50), next_cursor: "50" }); await click(dictionaries.ru.ui.nextPage);
+  expect(host.textContent).toContain(dictionaries.ru.validation.paginationError);
+  expect(buttons(dictionaries.ru.ui.nextPage).every((button) => button.disabled)).toBe(true);
+  await click(dictionaries.ru.ui.previousPage); expect(host.textContent).toContain("1–50");
+});
+it("resolves a deep link beyond page one with two GETs", async () => {
+  await show("f-120"); expect(api.finding).toHaveBeenCalledExactlyOnceWith("f-120"); expect(api.findingsPage).toHaveBeenCalledExactlyOnceWith("p");
+  expect(host.querySelectorAll(".finding")).toHaveLength(1); expect(host.textContent).toContain("Synthetic reason 120.");
+});
+it.each(["project", "run", "missing"])("hides linked findings with %s mismatch", async (kind) => {
+  if (kind === "missing") vi.mocked(api.finding).mockRejectedValue(new ApiError(404, { status: 404, title: "Missing" }));
+  else vi.mocked(api.finding).mockResolvedValue({ ...finding(120), ...(kind === "project" ? { project_id: "foreign" } : { validation_run_id: "historical-run" }) });
+  await show("f-120"); expect(host.querySelectorAll(".finding")).toHaveLength(0); expect(host.textContent).toContain("Замечание не найдено");
+  expect(host.textContent).not.toContain(dictionaries.ru.validation.noFindings);
+});

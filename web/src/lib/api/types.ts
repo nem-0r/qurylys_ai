@@ -32,7 +32,7 @@ export interface JobStage {
   stage: string;
   status: "succeeded" | "failed" | "skipped";
   duration_ms: number | null;
-  error_code: "stage_failed" | null;
+  error_code: string | null;
 }
 export interface Job {
   id: string;

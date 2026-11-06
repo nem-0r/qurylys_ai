@@ -2,14 +2,20 @@ import { apiErrorCopy } from "@/lib/api-error-copy";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { line, pages } from "@/lib/boq-test-fixture";
 import { ApiError } from "@/lib/api/client";
 import { AnalyzerDocument } from "./analyzer-page";
+import { PdfViewer } from "./pdf-viewer";
+import type { CitationLocation } from "@/lib/chat";
 
-function render({ kind = "boq", state = "success", jobStatus = "COMPLETED", cancelRequested = false, jobsError = false }: {
+vi.mock("./use-document-source", () => ({ useDocumentSource: () => ({ source: { url: "/synthetic.pdf" }, retry: vi.fn() }) }));
+vi.mock("./pdf-viewer", () => ({ PdfViewer: vi.fn(() => null) }));
+
+function render({ kind = "boq", state = "success", jobStatus = "COMPLETED", cancelRequested = false, jobsError = false, linkedRow = false, lineId, source = {}, pageMetadata = pages, pagesError = false }: {
   kind?: string; state?: "success" | "error" | "pending";
-  jobStatus?: import("@/lib/api/types").JobStatus; cancelRequested?: boolean; jobsError?: boolean;
+  jobStatus?: import("@/lib/api/types").JobStatus; cancelRequested?: boolean; jobsError?: boolean; linkedRow?: boolean; lineId?: string;
+  source?: CitationLocation; pageMetadata?: import("@/lib/api/types").DocumentPage[]; pagesError?: boolean;
 } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const id = "doc";
@@ -18,24 +24,60 @@ function render({ kind = "boq", state = "success", jobStatus = "COMPLETED", canc
   if (jobsError) client.getQueryCache().find({ queryKey: ["jobs", id] })!.setState({ status: "error", error: new Error("jobs unavailable") });
   client.setQueryData(["job", job.id], job);
   client.setQueryData(["document", id], { id, doc_type: kind, filename_original: "synthetic-boq.pdf" });
-  client.setQueryData(["pages", id, job.id, job.status], pages);
+  client.setQueryData(["pages", id, job.id, job.status], pageMetadata);
+  if (pagesError) client.getQueryCache().find({ queryKey: ["pages", id, job.id, job.status] })!.setState({ status: "error", error: new ApiError(503, { status: 503, title: "Metadata unavailable" }) });
   client.setQueryData(["fields", id, job.id, job.status], []);
   const key = ["boq-lines", id, job.id, job.status];
   if (state !== "pending") {
-    client.setQueryData(key, { extraction_run_id: "run", lines: [line] });
+    client.setQueryData(key, { extraction_run_id: "run", lines: linkedRow ? Array.from({ length: 205 }, (_, i) => ({ ...line, id: `row-${i}`, row_index: i, description: `Synthetic row ${i}` })) : [line] });
     if (state === "error") client.getQueryCache().find({ queryKey: key })!.setState({ status: "error", error: new ApiError(503, { status: 503, title: "BoQ temporarily unavailable" }) });
   }
-  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(AnalyzerDocument, { id, fieldId: null, source: {} })));
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(AnalyzerDocument, { id, fieldId: null, lineId, source })));
   client.clear();
   return html;
 }
 describe("Analyzer BoQ integration", () => {
+  it.each([
+    { page: 2 },
+    { page: 2, bbox: [0, 0, 99999, 99999] as const },
+  ])("preserves explicit page-only navigation without borrowing linked row evidence: %j", (source) => {
+    render({ linkedRow: true, lineId: "row-204", source });
+    const props = vi.mocked(PdfViewer).mock.calls.at(-1)![0];
+    expect(props.sourcePage).toBe(2);
+    expect(props.evidence).toBeUndefined();
+  });
+  it("keeps the explicit page while citation dimensions are unavailable", () => {
+    render({ linkedRow: true, lineId: "row-204", source: { page: 2, bbox: [10, 10, 20, 20] }, pageMetadata: [] });
+    expect(vi.mocked(PdfViewer).mock.calls.at(-1)![0]).toMatchObject({ sourcePage: 2, evidence: undefined });
+  });
+  it("uses validated explicit geometry and falls back to the row only without an explicit page", () => {
+    render({ linkedRow: true, lineId: "row-204", source: { page: 2, bbox: [10, 10, 20, 20] } });
+    expect(vi.mocked(PdfViewer).mock.calls.at(-1)![0].evidence).toMatchObject({ page: 2, bbox: [10, 10, 20, 20] });
+    render({ linkedRow: true, lineId: "row-204" });
+    expect(vi.mocked(PdfViewer).mock.calls.at(-1)![0].evidence).toMatchObject({ page: line.page_no, bbox: line.row_bbox });
+  });
+  it.each([{ pageMetadata: [] }, { pageMetadata: pages }])("exposes page-metadata errors while preserving source intent and available rows: %j", ({ pageMetadata }) => {
+    const html = render({ pagesError: true, pageMetadata, linkedRow: true, lineId: "row-204", source: { page: 2, bbox: [10, 10, 20, 20] } });
+    expect(html).toContain("Не удалось загрузить сведения о страницах");
+    expect(html).toContain("Повторить");
+    expect(html).toContain("Synthetic row 204");
+    expect(vi.mocked(PdfViewer).mock.calls.at(-1)![0].sourcePage).toBe(2);
+  });
   it("shows rows from the cached live DTO in the document panel, without an empty contract-fields message", () => {
     const html = render();
     expect(html).toContain('aria-label="Строки сметы"');
     expect(html).toContain("Құрылыс");
     expect(html).toContain("Извлечение: <code>run</code>");
     expect(html).not.toContain("Извлечённых полей пока нет");
+  });
+  it("opens a linked row beyond the first 100 cards and tolerates a stale row link", () => {
+    const html = render({ linkedRow: true, lineId: "row-204" });
+    expect(html).toContain("Synthetic row 204");
+    expect(html).not.toContain("Synthetic row 0<");
+    expect(html).toContain("boq-line field-active");
+    const stale = render({ linkedRow: true, lineId: "previous-run-row" });
+    expect(stale).toContain("Synthetic row 0");
+    expect(stale).not.toContain("boq-line field-active");
   });
   it("also shows actual table rows when the uploaded document kind was not BoQ", () => {
     expect(render({ kind: "unknown" })).toContain("Құрылыс");

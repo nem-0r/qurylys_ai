@@ -15,9 +15,11 @@ export function boqCellLabel(role: string, ru: Dictionary = defaultRu): string {
 export function boqFlagLabel(flag: string, ru: Dictionary = defaultRu): string {
   const known = enumLabel(ru.boq.flagLabels, flag, "");
   if (known) return known;
-  const [kind, role] = flag.split(":");
-  if (role && (kind === "unparseable" || kind === "ambiguous")) {
-    return `${ru.boq[kind]}: ${boqCellLabel(role, ru)}`;
+  const [kind, role, extra] = flag.split(":");
+  const reason = enumLabel(ru.boq.flagLabels, kind, "") ||
+    enumLabel({ unparseable: ru.boq.unparseable, ambiguous: ru.boq.ambiguous }, kind, "");
+  if (role && !extra && reason) {
+    return `${reason}: ${boqCellLabel(role, ru)}`;
   }
   return ru.ui.unknownReason;
 }

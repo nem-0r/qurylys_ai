@@ -78,7 +78,7 @@ describe("Analyzer field decision lifecycle", () => {
     ] } as FindingsPage);
     await show({ ...original, validation_status: "warning", reviews: [{ ...receipt, action: "correct" }] }, "doc-a", locale, "project/a");
     await flush();
-    expect(findings).toHaveBeenCalledWith("project/a");
+    expect(findings).toHaveBeenCalledWith("project/a", expect.any(AbortSignal));
     const reasons = container.querySelector(".field-validation-reasons")!;
     expect(reasons.querySelectorAll("li")).toHaveLength(2);
     expect(reasons.textContent).toContain(findingRuleLabel(finding.rule_id, locale));
@@ -271,4 +271,20 @@ it("does not claim complete checking for incomplete source inputs", async () => 
   await show(); await edit(); await act(async () => submit()); await flush();
   expect(container.textContent).toContain("часть исходных данных неполная");
   expect(container.textContent).not.toContain("Детерминированная проверка обновлена");
+});
+
+
+describe.each(["ru", "kk"] as const)("%s optional document subtype", (locale) => {
+  it("labels a supplementary agreement from the current reviewed value without changing source values", async () => {
+    const t = dictionaries[locale];
+    await show({ ...original, field_name: "doc_subtype", value_type: "string", current_value: "supplementary_agreement", normalized_value: "contract" }, "doc-a", locale);
+    expect(container.querySelector("h3")?.textContent).toBe(t.fields.doc_subtype);
+    expect(container.querySelector(".field-value")?.textContent).toBe(t.analyzer.docSubtypes.supplementary_agreement);
+    expect(container.textContent).not.toContain("supplementary_agreement");
+    await show({ ...original, field_name: "doc_subtype", value_type: "string", current_value: null }, "doc-a", locale);
+    expect(container.querySelector(".field-value")?.textContent).toBe(t.ui.notFound);
+    await show({ ...original, field_name: "doc_subtype", value_type: "string", current_value: "future_private_type" }, "doc-a", locale);
+    expect(container.querySelector(".field-value")?.textContent).toBe(t.ui.unknownType);
+    expect(container.textContent).not.toContain("future_private_type");
+  });
 });

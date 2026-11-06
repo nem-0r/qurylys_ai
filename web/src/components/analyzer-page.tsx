@@ -23,15 +23,18 @@ import { useDocumentSource } from "./use-document-source";
 import { useWorkspace } from "./providers";
 import { FieldCard } from "./field-card";
 import { BoqLines } from "./boq-lines";
+import { boqSources } from "@/lib/boq";
 import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
 import { Button } from "./ui/button";
 export function AnalyzerDocument({
   id,
   fieldId,
+  lineId,
   source,
 }: {
   id: string;
   fieldId: string | null;
+  lineId?: string | null;
   source: CitationLocation;
 }) {
   const { t, formatLocale, locale } = useI18n();
@@ -80,10 +83,15 @@ export function AnalyzerDocument({
     pageWidth: e.page_width,
     pageHeight: e.page_height,
   });
+  const linkedLine = boq.data?.lines.find((line) => line.id === lineId);
+  const linkedSource = linkedLine ? boqSources(linkedLine, pages.data, t)[0] : undefined;
   const initialEvidence = initial && locatedFieldEvidence(initial);
+  // A page-only citation is an intentional source, including while dimensions
+  // load or its bbox is invalid. Never substitute geometry from another source:
+  // PdfViewer gives evidence.page priority over sourcePage.
   const evidence = currentSelection ? currentSelection.evidence :
-    citationEvidence(source, pages.data) ??
-    (initialEvidence ? toPdf(initialEvidence) : undefined);
+    source.page !== undefined ? citationEvidence(source, pages.data) :
+    linkedSource?.evidence ?? (initialEvidence ? toPdf(initialEvidence) : undefined);
   if (document.isPending) return <Loading />;
   if (document.isError)
     return <ErrorState retry={document.refetch} error={document.error} />;
@@ -131,6 +139,10 @@ export function AnalyzerDocument({
       {job.data?.status === "CANCELLED" && (!!fields.data?.length || !!boq.data?.lines.length) && <p className="notice" role="status">
         {locale === "kk" ? "Қайта өңдеу тоқтатылды. Төменде алдыңғы өңдеудің сақталған нәтижелері көрсетілген." : "Повторная обработка отменена. Ниже показаны сохранённые результаты предыдущей обработки."}
       </p>}
+      {pages.isError && <div>
+        <p className="notice">{t.analyzer.pagesError}</p>
+        <ErrorState retry={pages.refetch} error={pages.error} />
+      </div>}
       <div className="analyzer-split">
         {original.source?.error ? (
           <ErrorState error={original.source.error} retry={original.retry} />
@@ -138,7 +150,7 @@ export function AnalyzerDocument({
           <ComponentBoundary key={original.source.url}><PdfViewer
             fileUrl={original.source.url}
             evidence={evidence}
-            sourcePage={currentSelection?.page ?? source.page}
+            sourcePage={currentSelection?.page ?? source.page ?? linkedSource?.page}
             selectionKey={currentSelection?.revision}
             pages={pages.data}
           /></ComponentBoundary>
@@ -147,7 +159,7 @@ export function AnalyzerDocument({
           {showBoq && <>
             <div className="fields-title"><h2>{t.boq.title}</h2><span className="count">{boq.data?.lines.length.toLocaleString(formatLocale) ?? "—"}</span></div>
             {boq.isPending ? <Loading /> : boq.isError ? <ErrorState retry={boq.refetch} error={boq.error} /> :
-              <BoqLines data={boq.data} pages={pages.data} activeId={currentSelection?.id} onSource={(lineId, location) => setSelected((previous) => ({ id: lineId, evidence: location.evidence, page: location.page, snapshot, revision: (previous?.revision ?? 0) + 1 }))} />}
+              <BoqLines data={boq.data} pages={pages.data} activeId={currentSelection?.id ?? linkedLine?.id} onSource={(lineId, location) => setSelected((previous) => ({ id: lineId, evidence: location.evidence, page: location.page, snapshot, revision: (previous?.revision ?? 0) + 1 }))} />}
           </>}
           {!showBoq && boq.isError && <ErrorState retry={boq.refetch} error={boq.error} />}
           {(!showBoq || fields.isError || !!fields.data?.length) && <>
@@ -274,9 +286,10 @@ export function AnalyzerPage() {
         <>
           {documents.isError && <ErrorState retry={documents.refetch} error={documents.error} />}
           <AnalyzerDocument
-            key={`${selected}-${params.get("page")}-${params.get("bbox")}-${params.get("field")}`}
+            key={`${selected}-${params.get("page")}-${params.get("bbox")}-${params.get("field")}-${params.get("line")}`}
             id={selected}
             fieldId={params.get("field")}
+            lineId={params.get("line")}
             source={citationLocation(params)}
           />
         </>

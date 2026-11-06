@@ -846,3 +846,24 @@ and calls no models. Color contrast is excluded from jsdom axe; run
 `npm run check:contrast` separately. Synthetic 205-row virtualization DOM previews
 are stored under `.smoke/documents-table/` with the evidence flag. These artifacts
 verify DOM behavior, not browser layout, pixels, native scrolling or focus.
+
+### Public-document coverage messages (local, read-only)
+
+The analyzer/upload/job panels translate exact safe stage codes `table_page_cap` and
+`scanned_table_unsupported`. A partial job without a recognized code shows an explicit
+unspecified-coverage message. The current API may sanitize every stage error to `stage_failed`;
+concrete reasons require backend allowlisting, not parsing native error text or inferring from timings.
+BoQ `numeric_out_of_range` and `multi_value_cell` flags are localized, including field-qualified
+variants next to the affected numeric value. Raw cell text and source links remain available.
+An optional `doc_subtype` field displays `supplementary_agreement` / `contract` in RU/KK using
+its current reviewed value; missing/null/unknown values do not imply a supplementary agreement.
+
+To verify an existing partial job through the running BFF without creating or reprocessing documents:
+
+```sh
+WEB_SMOKE_URL=http://127.0.0.1:3100 WEB_COVERAGE_JOB_ID=<existing-partial-job-id> \
+  npx vitest run --config vitest.coverage-smoke.config.mts
+```
+
+This checks GET transport and server-rendered RU/KK components. It does not verify browser layout,
+PDF pixels, extraction correctness or the availability of newer backend reason codes.

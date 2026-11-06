@@ -10,7 +10,7 @@ import { ErrorState, Loading } from "./feedback";
 export function FieldValidationFindings({ projectId, field }: { projectId: string; field: ExtractedField }) {
   const { locale } = useI18n();
   // Share a complete latest snapshot among field cards. The validation list has a separate page cache.
-  const query = useQuery({ queryKey: ["findings", projectId], queryFn: () => api.findings(projectId) });
+  const query = useQuery({ queryKey: ["findings", projectId], queryFn: ({ signal }) => api.findings(projectId, signal) });
   const title = locale === "kk" ? "Тексеру себептері" : "Причины проверки";
   const findings = query.data?.items.filter((finding) => finding.affected_field_ids.includes(field.id)) ?? [];
   return <section className={`field-validation-reasons field-validation-${field.validation_status}`} aria-label={title}>

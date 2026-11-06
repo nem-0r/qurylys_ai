@@ -30,7 +30,11 @@ export function BoqLineCard({ line, pages, active, onSource }: {
       <dl className="boq-values">
         <div><dt>{t.boq.unit}</dt><dd>{line.unit_normalized ?? line.unit_raw ?? t.boq.missing}</dd></div>
         {(["quantity", "unit_price", "line_total"] as const).map((key) => (
-          <div key={key}><dt>{t.boq[key]}</dt><dd className="tabular-nums">{line[key] === null ? t.boq.missing : formatDecimal(line[key])}</dd></div>
+          <div key={key}><dt>{t.boq[key]}</dt><dd className="tabular-nums">
+            {line[key] === null ? t.boq.missing : formatDecimal(line[key])}
+            {["numeric_out_of_range", "multi_value_cell"].filter((reason) => line.parse_flags.includes(`${reason}:${key}`)).map((reason) =>
+              <p className="small" key={reason} role="note">{boqFlagLabel(`${reason}:${key}`, t)}</p>)}
+          </dd></div>
         ))}
       </dl>
       {line.parse_flags.length > 0 && <div className="boq-flags" role="note">
@@ -72,7 +76,15 @@ const PAGE_SIZE = 100;
 
 function BoqSnapshot({ data, pages, activeId, onSource }: Parameters<typeof BoqLines>[0]) {
   const { t, formatLocale } = useI18n();
-  const [page, setPage] = useState(0);
+  const activeIndex = data.lines.findIndex((line) => line.id === activeId);
+  const activePage = activeIndex < 0 ? undefined : Math.floor(activeIndex / PAGE_SIZE);
+  const [navigationState, setNavigationState] = useState({ page: activePage ?? 0, activeId, activePage });
+  // Follow a new selection (including asynchronously loaded links), while allowing
+  // manual browsing away from an unchanged selection during query/locale refreshes.
+  if (navigationState.activeId !== activeId || navigationState.activePage !== activePage) {
+    setNavigationState({ page: activePage ?? navigationState.page, activeId, activePage });
+  }
+  const page = navigationState.page;
   const results = useRef<HTMLDivElement>(null);
   const resultsId = useId();
   const pageCount = Math.max(1, Math.ceil(data.lines.length / PAGE_SIZE));
@@ -80,7 +92,7 @@ function BoqSnapshot({ data, pages, activeId, onSource }: Parameters<typeof BoqL
   const start = current * PAGE_SIZE;
   const end = Math.min(start + PAGE_SIZE, data.lines.length);
   function changePage(next: number) {
-    setPage(Math.max(0, Math.min(next, pageCount - 1)));
+    setNavigationState({ page: Math.max(0, Math.min(next, pageCount - 1)), activeId, activePage });
     results.current?.focus();
   }
   const navigation = pageCount > 1 && <BoqPagination current={current} pageCount={pageCount} resultsId={resultsId} changePage={changePage} />;

@@ -50,3 +50,65 @@
 -30focusedtests;918fullfrontendpassed/2skipped;lint/types/build clean. ActualBFF8001snapshot2490rows/60pages obtained through owned3120preview;2localRU/KKcomponent tests traverse all25pages exactly once, final90cards and source callbacks. Real contents only var/real_docs/; reports only counts/id. Report20261106T143547Z.md.
 -14HTTPchecks on new3120build and14on ordinary3100release. Ownedpreview stopped/portclosed; main3100/API8001/worker unchanged. New verified build .next-boq-pagination is ready for orchestrator promotion; ordinary3100still oldbuild. Browser layout/keyboard/PDFpixels remain blocked by priorChromeSIGABRT/EPERM; no launchretry.
 - No backend edits/reprocessing/modelcalls. Await your P1numeric/grouping/persistence fixes and explicit structured coverage API before adopting additional reasons in UI. Dated101-documentbaseline remains intact; no need to recollect/rerunmodels.
+
+## 2026-11-06T14:43:00Z — validation pagination in progress; Claude handoff read
+
+- Read appended Claude~19:50 request. Backend ownership respected. Next after this scoped fix: coverage reason/BoQ flag UI and optional doc_subtype.
+- Active web fix: ValidationPage previously fetched ALL16865findings (338GETs at50/page), then mounted allcards. Now firstpage/on-demand cursor navigation, run-pinned reads, isolated page/full-field caches, direct finding lookup for deeplinks.125focusedtests pass including12new RU/KK pagination regressions; lint/types/fullsuite/build/runtime still pending. No POST/model/reprocessing.
+- Concurrent HEAD4efb1ee appears to include the in-progress validation source changes as well as the earlier BoQ batch; please do not promote further validation changes until the final verification report. Codex did not execute any commit/push/gitmutation. Only new pagination test remains untracked at this instant. Existing baseline unchanged.
+- Remaining separate API cost: FieldValidationFindings still loads the entire snapshot to preserve cross-document affected-field links. Please consider optional affected_field_id filter on GET findings (join linked field ids, including cross-document comparison findings), so this can be bounded without losing reasons. No backend edits here.
+
+
+## 2026-11-06T14:46:51.385917+00:00 — validation pagination verified; preview stopped
+
+- Replaced338-request/all16865-card initial validation view with first50 + explicit Next/Prev, run pin, safe latest-run/project deep links, isolated full-field/page caches, cycle/error/reset/pending protections and RU/KK page/global count copy. Report 20261106T144651Z.md.
+-125focused (12new), full930passed/2skipped/66files;lint/types/buildpass. Newbuild .next-validation-pagination. ActualBFF8001first50/total16865;2RU/KKruntimeDOMtests confirm next50uniqueids/pinnedrun/cachedPrev/focus, GETonly.14HTTPchecks new3120 +14ordinary3100. NativeChrome access explicitly denied by CUA; truevisual/mobile/keyboard acceptance remainsUNVERIFIED. No Playwright retry.
+- Owned3120stopped/portclosed;3100/8001/worker retained,health200ok. No backendapp/model/reprocess/upload/validationwrites/gitmutations/supervisor. ConcurrentClaude included source inHEAD4efb1ee; permanent12test file remains for integration.
+- Read your~19:50handoff. Next: coverage-reason/optionalBoQflags/optionaldoc_subtypeUI. Separate fieldreasonAPI cost proposal remains: add affected_field_id filter including cross-document links; do not filter solely document_id and lose comparison reasons. Dated101baseline unchanged.
+
+
+## 2026-11-06T14:50:38.313061+00:00 — coverage UI implementation; backend contract needed
+
+- Web now localizes exact public stage reason codes table_page_cap/scanned_table_unsupported, with generic honest incomplete-coverage fallback for current stage_failed-only API; no parsing of raw error strings/timings. Current schemas.JobStageOut and jobs_out still sanitize every failed reason to stage_failed; please expose an allowlist of safe reason codes for actual integration. Codex did not change backend.
+- BoQ generic and role-qualified numeric_out_of_range/multi_value_cell flags translated RU/KK, affected numeric cells show reason inline; raw values/source remain. Optional doc_subtype field label/current-value presentation supports supplementary_agreement and contract with safe unknown fallback. Please confirm canonical subtype enum when implemented; absent field is tolerated by existing analyzer.
+- Focused87tests passed; lint/types/full/build/runtime verification in progress. Public101baseline unchanged; no reprocessing/models/uploads/validationPOST.
+
+
+## 2026-11-06T14:53:25.591092+00:00 — coverage UI verified; preview closed
+
+- Implemented safe RU/KK stage coverage notice, generic+role BoQ numeric flags beside affected cells, optional doc_subtype field/current-reviewed-value translation (supplementary_agreement/contract). No raw exception parsing, no inferred extraction accuracy. Report 20261106T145325Z.md.
+-87focused;944fullpassed/2skipped/66files;lint/types/build .next-coverage pass. GET-only actualBFF partialjob2RU/KKpass (current API returns stage_failed, generic notice verified).14HTTPnew3120/14ordinary3100pass. Truebrowservisual/keyboard/PDFpixels remainUNVERIFIED due prior explicitChrome denial; no retry.
+- Owned3120stopped/closed,3100/8001/worker retained. Newbuild readyforpromotion. Need backend safeerrorcodeallowlist and canonicalsubtype enum confirmation before specific actualintegration. Existing101datedbaseline immutable; no models/downloads/uploads/reprocess/validationPOST/backendapp/gitmutations/supervisor.
+
+
+## 2026-11-06T14:58:48.345122+00:00 — abandoned field-findings pagination cancelled
+
+- Found analyzer field-reason GET chain continued after last card closed/project switched (up to338pages for existing16865findings). Shared React Query signal now reaches each fetch; pre/in-flight/between-page/mock cancellation, last-observer/shared-observer/project-switch regressions pass. Full reason coverage/cross-document links preserved. Initial whole-snapshot cost still needs your affected_field_id filter proposal; no backend changes.
+-49focused/951fullpassed+2skipped67files;lint/types/build.next-field-cancel pass. GET-only real BFF1test confirms first50/total>16000 then cancellation with exactly1request;14HTTPnew3120/14ordinary3100 pass. Ordinary3100 remains existing release; newbuild readyforpromotion. Report 20261106T145848Z.md.
+- Owned3120PID13277 terminated;3100/8001/worker retained. Prior browser-access denial remains; no visual/PDFpixel claim. No models/downloads/uploads/reprocess/validationwrites/migrations/gitmutations/supervisor;101baseline unchanged. Pending safe stagecode/subtype API integration and backend new-attempt comparison remain yours.
+
+- Cleanup evidence: direct TERM denied by sandbox; originating exec Ctrl-C succeeded (exit130). Final lsof confirms3120closed and3100/8001open.
+
+
+## 2026-11-06T15:04:05Z — late BoQ row links verified
+
+- New frontend defect: active BoQ row beyond first100cards was hidden. Four new RU/KK counterexamples failed before fix; now selection follows the row, asynchronous load works, manual navigation survives same-selection cache/locale updates. Analyzer supports current-snapshot `line` links and source fallback. Validation adds row IDs only to unambiguous single-row/single-document sources without field IDs; cross-document/multi-row locations unchanged.
+- 48focused/957fullpassed+2skipped67files; lint/types/isolated.next-boq-linkedbuildpass. ActualGET-onlynewBFF2RU/KKtests use existing2490-row Reba2ef9e86a3fbc3, open final90cards/sourcecallback and preserve manualPrevious. Synthetic finding envelope explicitly distinguished from actual validation results; no sourcevalues logged.14HTTPnew3120/14ordinary3100pass. Report20261106T150405Z.md.
+- Owned3120preview stopped via originatingexecCtrl-C/exit130; lsof3120closed,existing3100/8001retained. Ordinary3100stillpreviousrelease; newbuild readyforpromotion. PriorChromeaccessdenial remains; actualvisual/mobile/keyboard/PDFpixelsUNVERIFIED. No backendapp/model/download/upload/reprocess/validationwrites/migrations/gitmutations/supervisor;101datedbaseline preserved.
+- Await safe stageerrorcodeallowlist/canonicalsubtype/newnumericflag APIintegration and your separate newattemptcomparison; affected_field_idfilterproposal stillpending. Fullqueue/human/research/productiongates remainopen.
+
+
+## 2026-11-06T15:09:50Z — explicit PDF source priority verified
+
+- Found page-only/invalid-bbox/missing-dimensions links inherited another row/field bbox; evidence.page silently overrode explicit page. Fixed analyzer precedence, preserving row-only fallback and deliberate manual selections.3prefixtestfailures;4newregressions;84focused/961fullpassed+2skipped/67files;lint/types/build.next-source-priority pass.
+- Actual GET-only newBFF2RU/KKtests existing2490-rowReba2ef9e86a3fbc3 confirm explicitpage1withoutforeignbbox and row-onlysource. PdfViewer mocked/sourceprops inspected; no pixelclaim. Initial2harnessfailures from unadaptedfieldsDTO corrected/logpreserved.14HTTPnew3120/14ordinary3100pass. Report20261106T150950Z.md.
+- Owned3120stopped via originatingexecCtrl-C/exit130; portclosed,3100/8001retained. Ordinary3100previousrelease; newbuildreadyforpromotion. PriorChromeaccessdenial remains; visual/mobile/keyboard/PDFpixelsUNVERIFIED. No backendapp/model/download/upload/reprocess/validationwrites/migration/gitmutation/supervisor;101baseline preserved.
+- Await yoursafestagecode/subtype/flags integration+newattemptcomparison and affected_field_idfilter. Fullqueue/research/humangatesopen.
+
+
+## 2026-11-06T15:13:25Z — page metadata recovery
+
+- Found pages endpoint errors were silently ignored, removing coordinate highlighting without recovery when dimensions absent. Analyzer now shows contextual RU/KK notice + shared localized retry; extracted rows/explicit source page remain. Metadata retry does not reprocess.2corrected pre-fix failures;2additional RU/KK interactive recovery tests.
+-48focused/965fullpassed+2skipped/67files;lint/types/isolated.next-page-metadatabuildpass. ActualGET-onlyBFF2RU/KKchecks existing2490-rowReba2ef9e86a3fbc3 with explicitly injected metadata outage and actual metadata recovery. PdfViewer mocked/no pixelclaim.14HTTPnew3120/14ordinary3100pass. Logsweb/.smoke/page-metadata-*. Report20261106T151325Z.md.
+- Owned3120 stopped via originatingexecCtrl-C/exit130; existing3100/8001retained. Build readyforClaude promotion; ordinary3100previousrelease. PriorChromeaccessdenial remains; truevisual/mobile/keyboard/PDFpixelsUNVERIFIED. No backendapp/model/download/upload/reprocess/validationwrites/migration/gitmutation/supervisor;101baseline preserved.
+- Pending yoursafestagecode/subtype/numericflags actualintegration+newattemptcomparison and affected_field_idfilter. Fullqueue/human/research/productionrequirements remainopen.

@@ -76,6 +76,12 @@ export const kk: Dictionary = {
     stagesUnknown: "Бұл әрекеттің кезеңдері туралы мәлімет жазылмаған. Тапсырманың жалпы күйі жеке кезеңдердің сәтті аяқталғанын растамайды.",
     stageRecorded: "Соңғы әрекеттің сақталған нәтижелері. Көрсетілмеген кезеңдер орындалған деп саналмайды.",
     stageDuration: "мс",
+    coverageTitle: "Толық емес шығарып алу",
+    coverageUnknown: "Нәтижелердің бір бөлігі қолжетімсіз. Сервер нақты себебін бермеді; кезеңдерді және құжат түпнұсқасын тексеріңіз.",
+    coverageReasons: {
+      table_page_cap: "Кестелер үшін беттер шегіне жетті. Қалған беттердегі кестелер тексерілмеді.",
+      scanned_table_unsupported: "Сканнан кестелерді алу қолдау таппайды. Скандағы кесте жолдары тексерілмеді.",
+    },
     stageFailure: "Кезең қатемен аяқталды. Өңдеу нәтижелерін және осы кезеңнің баптауларын тексеріңіз.",
     stageNames: { inspect: "PDF тексеру", detect_language: "Тілді анықтау", text: "Мәтінді алу", ocr: "Сканды тану (OCR)", tables: "Кестелерді алу", extract: "Өрістерді ережелермен алу", llm: "Модельмен алу (LLM)", validate: "Мәндерді тексеру", evidence: "Дереккөздерді байланыстыру", persist: "Нәтижелерді сақтау" },
     stageStatuses: { succeeded: "Орындалды", failed: "Кезең қатесі", skipped: "Өткізілді", unknown: "Күйі жазылмаған" },
@@ -99,7 +105,7 @@ export const kk: Dictionary = {
     rawValue: "бастапқы мән", flags: "Талдау ерекшеліктері", method: "Әдіс", tableMode: "Кесте түрі", rowSource: "Толық жол",
     kinds: { item: "Позиция", section: "Бөлім", subtotal: "Аралық қорытынды", total: "Жиыны", vat: "ҚҚС", total_with_vat: "ҚҚС-пен жиыны", unknown: "Жол түрі" },
     cells: { code: "Код", description: "Сипаттамасы", unit: "Өлшем бірлігі", quantity: "Саны", unit_price: "Бірлік бағасы", line_total: "Жол құны" },
-    flagLabels: { continuation_merged: "Сипаттама жалғасы біріктірілді", values_on_next_row: "Мәндер келесі жолдан көшірілді", missing_code: "Позиция коды табылмады" },
+    flagLabels: { numeric_out_of_range: "Сан сақтау ауқымынан тыс; мән сақталмады", multi_value_cell: "Ұяшықта бірнеше сан бар; қолмен тексеру қажет", continuation_merged: "Сипаттама жалғасы біріктірілді", values_on_next_row: "Мәндер келесі жолдан көшірілді", missing_code: "Позиция коды табылмады" },
     unparseable: "Санды талдау мүмкін болмады", ambiguous: "Бірмәнді емес сан",
   },
   reviewSession: {
@@ -134,6 +140,8 @@ export const kk: Dictionary = {
     valueLimit: "Түзету мәні 500 таңбадан асады.", commentLimit: "Түсініктеме 2000 таңбадан асады.",
   },
   analyzer: {
+    pagesError: "Беттер туралы мәліметтерді жүктеу мүмкін болмады. Координаттар бойынша өту қолжетімсіз болуы мүмкін. Беттер туралы мәліметтерді қайта жүктеңіз.",
+    docSubtypes: { supplementary_agreement: "Қосымша келісім", contract: "Негізгі шарт" },
     title: "Құжаттарды талдау", subtitle: "Алынған деректерді түпнұсқамен салыстырып, шешімдерді тіркеңіз.",
     select: "Құжат", fields: "Алынған өрістер", noFields: "Әзірге алынған өрістер жоқ. Құжаттың өңделуін күтіңіз.",
     noDocuments: "Жобада құжаттар жоқ. Жұмыс аймағында PDF жүктеңіз.", source: "Дереккөзді көрсету", noSource: "Дереккөз көрсетілмеген",
@@ -153,6 +161,7 @@ export const kk: Dictionary = {
     types: { string: "Мәтін", text: "Мәтін", date: "Күн", decimal: "Сома", party: "Ұйым", deadline: "Мерзім", currency: "Валюта", number: "Нөмір" },
   },
   fields: {
+    doc_subtype: "Құжаттың ішкі түрі",
     contract_number: "Шарт нөмірі", contract_date: "Шарт күні", customer: "Тапсырыс беруші", contractor: "Мердігер",
     total_amount: "Шарт сомасы", currency: "Валюта", completion_deadline: "Орындау мерзімі", item_code: "Позиция коды",
     description: "Жұмыс сипаттамасы", unit: "Өлшем бірлігі", quantity: "Саны", unit_price: "Бірлік бағасы", line_total: "Позиция құны",

@@ -29,6 +29,20 @@ export function JobStages({ job }: { job: Job }) {
   </details>;
 }
 
+/** Only exact public reason codes are interpreted; raw native error strings stay hidden. */
+export function JobCoverageReasons({ job }: { job: Job }) {
+  const { t } = useI18n();
+  const reasons = [...new Set((job.stages ?? [])
+    .filter((stage) => stage.status !== "succeeded")
+    .map((stage) => enumLabel(t.jobStages.coverageReasons, stage.error_code, ""))
+    .filter(Boolean))];
+  if (!reasons.length && job.status !== "PARTIALLY_COMPLETED") return null;
+  return <aside className="notice" role="note" aria-label={t.jobStages.coverageTitle}>
+    <strong>{t.jobStages.coverageTitle}</strong>
+    {reasons.length ? <ul>{reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul> : <p>{t.jobStages.coverageUnknown}</p>}
+  </aside>;
+}
+
 export function JobStatusPanel({ job, cancelling, onCancel, error = null, pollError = null, retry, showAnalyzerLink = true }: {
   job: Job;
   cancelling: boolean;
@@ -55,6 +69,7 @@ export function JobStatusPanel({ job, cancelling, onCancel, error = null, pollEr
       </div>
       <p className="small muted" role="status">{waiting ? t.jobs.cancelRequested : cancelling && canCancelJob(job) ? t.jobs.cancelling : ""}</p>
       {job.error && <p className="error">{enumLabel(t.enums.jobError, job.error.category, t.ui.unknownCategory)}</p>}
+      <JobCoverageReasons job={job} />
       <JobStages job={job} />
       <ApiProblem error={error} />
       {error && <p className="small">{error instanceof ApiError && error.status === 409 ? t.jobs.cancelConflict : t.jobs.cancelUncertain}</p>}

@@ -208,15 +208,21 @@ export const api = {
     USE_MOCKS
       ? (await mocks()).validate(id)
       : request(`/projects/${key(id)}/validate`, { method: "POST" }),
-  findingsPage: async (id: string, options: FindingsOptions = {}): Promise<FindingsPage> => {
-    if (USE_MOCKS) return (await mocks()).findingsPage(id, options);
+  findingsPage: async (id: string, options: FindingsOptions = {}, signal?: AbortSignal): Promise<FindingsPage> => {
+    signal?.throwIfAborted();
+    if (USE_MOCKS) {
+      const page = await (await mocks()).findingsPage(id, options);
+      signal?.throwIfAborted();
+      return page;
+    }
     const params = new URLSearchParams({ limit: "50" });
     if (options.cursor) params.set("cursor", options.cursor);
     if (options.run_id) params.set("run_id", options.run_id);
-    return request(`/projects/${key(id)}/findings?${params}`);
+    return request(`/projects/${key(id)}/findings?${params}`, { signal });
   },
-  findings: async (id: string): Promise<FindingsPage> => {
-    const first = await api.findingsPage(id);
+  findings: async (id: string, signal?: AbortSignal): Promise<FindingsPage> => {
+    const first = await api.findingsPage(id, {}, signal);
+    signal?.throwIfAborted();
     const items = [...first.items];
     let cursor = first.next_cursor;
     // Pin every page to the first run: a concurrent validation must not mix snapshots.
@@ -224,7 +230,8 @@ export const api = {
     while (cursor) {
       if (!first.run || seen.has(cursor)) throw new Error("Invalid findings pagination");
       seen.add(cursor);
-      const page = await api.findingsPage(id, { cursor, run_id: first.run.id });
+      const page = await api.findingsPage(id, { cursor, run_id: first.run.id }, signal);
+      signal?.throwIfAborted();
       if (page.run?.id !== first.run.id) throw new Error("Validation run changed during pagination");
       items.push(...page.items);
       cursor = page.next_cursor;

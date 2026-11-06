@@ -54,7 +54,7 @@ describe("processing job UI", () => {
 
 import { LocalePreview } from "./i18n-provider";
 import { dictionaries } from "@/lib/locale-store";
-import { JobStages } from "./job-progress";
+import { JobStages, JobCoverageReasons } from "./job-progress";
 
 describe.each(["ru", "kk"] as const)("%s recorded processing stages", (locale) => {
   const t = dictionaries[locale];
@@ -97,5 +97,37 @@ describe.each(["ru", "kk"] as const)("%s recorded processing stages", (locale) =
     const html = stages({ ...job, stages: [{ stage: "private-exception", status: "secret-native-error" as "failed", duration_ms: -1, error_code: null }] });
     expect(html).toContain(t.jobStages.stageStatuses.unknown);
     expect(html).not.toMatch(/private-exception|secret-native-error|-1 мс/);
+  });
+});
+
+
+describe.each(["ru", "kk"] as const)("%s coverage reasons", (locale) => {
+  const t = dictionaries[locale];
+  function coverage(status: Job["status"], stages?: Job["stages"]) {
+    return renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(JobCoverageReasons, { job: { status, stages } as Job })));
+  }
+  it("shows deduplicated exact recorded reasons, including skipped stages", () => {
+    const html = coverage("PARTIALLY_COMPLETED", [
+      { stage: "tables", status: "failed", error_code: "table_page_cap", duration_ms: 0 },
+      { stage: "tables", status: "failed", error_code: "table_page_cap", duration_ms: 0 },
+      { stage: "tables", status: "skipped", error_code: "scanned_table_unsupported", duration_ms: null },
+    ]);
+    expect(html.split(t.jobStages.coverageReasons.table_page_cap)).toHaveLength(2);
+    expect(html).toContain(t.jobStages.coverageReasons.scanned_table_unsupported);
+    expect(html).not.toContain("table_page_cap");
+    expect(html).not.toContain(t.jobStages.coverageUnknown);
+  });
+  it.each([undefined, [], [{ stage: "tables", status: "failed", error_code: "stage_failed", duration_ms: null }]] as const)("does not guess reasons from old API responses %j", (stages) => {
+    expect(coverage("PARTIALLY_COMPLETED", stages ? [...stages] : undefined)).toContain(t.jobStages.coverageUnknown);
+  });
+  it("never exposes raw native/provider errors or infers missing coverage from a succeeded stage", () => {
+    const html = coverage("PARTIALLY_COMPLETED", [
+      { stage: "tables", status: "failed", error_code: "private exception table_page_cap secret", duration_ms: 10 },
+      { stage: "tables", status: "succeeded", error_code: "table_page_cap", duration_ms: 10 },
+    ]);
+    expect(html).toContain(t.jobStages.coverageUnknown);
+    expect(html).not.toContain("secret");
+    expect(html).not.toContain(t.jobStages.coverageReasons.table_page_cap);
+    expect(coverage("COMPLETED")).toBe("");
   });
 });

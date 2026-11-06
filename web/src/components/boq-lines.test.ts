@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -37,5 +38,28 @@ describe("BoQ snapshot presentation", () => {
     expect(pending).toContain("ещё не выполнено");
     expect(empty).toContain("строки сметы не найдены");
     expect(empty).not.toContain("ещё не выполнено");
+  });
+});
+
+
+import { LocalePreview } from "./i18n-provider";
+import { dictionaries } from "@/lib/locale-store";
+
+describe.each(["ru", "kk"] as const)("%s numeric cell coverage", (locale) => {
+  it("localizes unavailable numeric reasons next to the affected cell and preserves raw evidence", () => {
+    const t = dictionaries[locale];
+    const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(BoqLineCard, {
+      line: { ...line, quantity: null, unit_price: null, quantity_raw: "123456789012345678901234567890", parse_flags: ["numeric_out_of_range", "numeric_out_of_range:quantity", "multi_value_cell", "multi_value_cell:unit_price", "future_flag"] },
+      pages, onSource: () => {},
+    })));
+    const host = new DOMParser().parseFromString(html, "text/html");
+    const cells = host.querySelectorAll(".boq-values dd");
+    expect(cells[1].textContent).toContain(t.boq.flagLabels.numeric_out_of_range);
+    expect(cells[2].textContent).toContain(t.boq.flagLabels.multi_value_cell);
+    expect(cells[3].textContent).not.toContain(t.boq.flagLabels.multi_value_cell);
+    expect(html).toContain("123456789012345678901234567890");
+    expect(html).toContain(t.ui.unknownReason);
+    expect(html).not.toContain("numeric_out_of_range");
+    expect(html).not.toContain("future_flag");
   });
 });

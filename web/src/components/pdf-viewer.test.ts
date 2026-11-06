@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AnalyzerDocument } from "./analyzer-page";
 import { line, pages } from "@/lib/boq-test-fixture";
 import type { ExtractedField } from "@/lib/api/types";
+import { api } from "@/lib/api/client";
 
 const pdf = vi.hoisted(() => ({ getDocument: vi.fn(), getPage: vi.fn(), render: vi.fn(), destroy: vi.fn(), cancel: vi.fn() }));
 vi.mock("pdfjs-dist", () => ({ GlobalWorkerOptions: {}, getDocument: pdf.getDocument }));
@@ -181,6 +182,37 @@ describe("PDF navigation with live Analyzer rerenders", () => {
 });
 
 describe("Analyzer source selection wiring", () => {
+  it.each(["ru", "kk"] as const)("recovers page metadata on explicit retry in %s without reprocessing", async (locale) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity, refetchOnMount: false } } });
+    client.setQueryData(["document", "doc"], { id: "doc", doc_type: "boq", filename_original: "synthetic.pdf" });
+    client.setQueryData(["jobs", "doc"], []);
+    client.setQueryData(["fields", "doc", undefined, undefined], []);
+    const key = ["pages", "doc", undefined, undefined];
+    client.setQueryData(key, []);
+    client.getQueryCache().find({ queryKey: key })!.setState({ status: "error", error: new Error("Synthetic metadata outage") });
+    client.setQueryData(["boq-lines", "doc", undefined, undefined], { extraction_run_id: "run", lines: [line] });
+    const retry = vi.spyOn(api, "pages").mockResolvedValue(pages);
+    const reprocess = vi.spyOn(api, "reprocess");
+    try {
+      await act(async () => root.render(createElement(QueryClientProvider, { client }, createElement(LocalePreview, { locale }, createElement(AnalyzerDocument, { id: "doc", fieldId: null, source: { page: 2, bbox: [10, 10, 20, 20] } })))));
+      expect(container.textContent).toContain(dictionaries[locale].analyzer.pagesError);
+      expect(pageNumber()).toBe(`${dictionaries[locale].pdf.page} 2`);
+      expect(container.querySelector(".pdf-highlight")).toBeNull();
+      expect(retry).not.toHaveBeenCalled();
+      const button = Array.from(container.querySelectorAll("button")).find((item) => item.textContent === dictionaries[locale].common.retry);
+      expect(button).toBeTruthy();
+      await act(async () => { button!.click(); await new Promise((resolve) => setTimeout(resolve, 20)); });
+      expect(retry).toHaveBeenCalledExactlyOnceWith("doc");
+      expect(container.textContent).not.toContain(dictionaries[locale].analyzer.pagesError);
+      expect(container.querySelector(".pdf-highlight")).toBeTruthy();
+      expect(pageNumber()).toBe(`${dictionaries[locale].pdf.page} 2`);
+      expect(reprocess).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      client.clear();
+      root = createRoot(container);
+    }
+  });
   it.each(["contract", "boq"])("can deliberately reselect the same %s source after manual paging", async (kind) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     const field: ExtractedField = {

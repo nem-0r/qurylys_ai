@@ -33,6 +33,35 @@ describe("validation live transport", () => {
     expect(next.searchParams.get("cursor")).toBe("a+/=");
     expect(next.searchParams.get("run_id")).toBe("run-a");
   });
+  it("does not start a request with an already aborted signal", async () => {
+    const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
+    const { api } = await live(); const controller = new AbortController(); controller.abort();
+    await expect(api.findings("p", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it("aborts an in-flight later page and never requests the remaining pages", async () => {
+    const controller = new AbortController();
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json(page([], "next")))
+      .mockImplementationOnce((_url, init: RequestInit) => new Promise((_resolve, reject) => {
+        init.signal!.addEventListener("abort", () => reject(init.signal!.reason), { once: true });
+      }));
+    vi.stubGlobal("fetch", fetch); const { api } = await live();
+    const pending = api.findings("p", controller.signal);
+    const rejected = expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    controller.abort(); await rejected;
+    expect(fetch.mock.calls.every((call) => call[1].signal === controller.signal)).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+  it("stops between pages even when a transport ignores cancellation", async () => {
+    const controller = new AbortController();
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => {
+      controller.abort(); return Promise.resolve(Response.json(page([], "next")));
+    }));
+    const { api } = await live();
+    await expect(api.findings("p", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
   it("rejects a repeated cursor instead of looping forever", async () => {
     const fetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json(page([], "same"))));
     vi.stubGlobal("fetch", fetch);
@@ -79,6 +108,12 @@ describe("validation demo lifecycle", () => {
     vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "true");
     return (await import("./client")).api;
   }
+  it("honors cancellation in mock mode", async () => {
+    const api = await mock(); const controller = new AbortController(); controller.abort();
+    await expect(api.findings("demo-project", controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    const active = new AbortController(); const pending = api.findings("demo-project", active.signal);
+    active.abort(); await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  });
   it("records only actual review actions, rejects stale writes, and preserves snapshots", async () => {
     const api = await mock();
     const original = await api.finding("finding-demo");

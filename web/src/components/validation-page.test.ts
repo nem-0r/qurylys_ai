@@ -58,6 +58,19 @@ describe("validation presentation", () => {
     expect(findingSources({ ...finding, evidence: [] })[0].href).toBe("/analyzer?document=contract&field=actual-uuid");
     expect(findingSources({ ...finding, evidence: [], document_id: null })).toEqual([]);
   });
+  it("links an unambiguous BoQ row without assigning row IDs to cross-document sources", () => {
+    const rowFinding = { ...finding, affected_field_ids: [], document_id: "boq", evidence: [finding.evidence[1]] };
+    const params = new URL(findingSources(rowFinding)[0].href, "http://localhost").searchParams;
+    expect(params.get("line")).toBe("row-uuid");
+    expect(params.get("page")).toBe("3");
+    expect(params.get("bbox")).toBe("20,30,100,50");
+    expect(findingSources({ ...rowFinding, evidence: [] })[0].href).toBe("/analyzer?document=boq&line=row-uuid");
+    for (const ambiguous of [
+      { ...rowFinding, affected_boq_line_ids: ["one", "two"] },
+      { ...rowFinding, evidence: finding.evidence },
+      { ...rowFinding, affected_field_ids: ["field"] },
+    ]) expect(findingSources(ambiguous).every((source) => !new URL(source.href, "http://localhost").searchParams.has("line"))).toBe(true);
+  });
   it("does not put malformed coordinates in evidence links", () => {
     const sources = findingSources({ ...finding, evidence: [{ ...finding.evidence[0], bbox: [0, 0, NaN, 4] }] });
     expect(sources[0].href).toContain("page=2");

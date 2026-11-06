@@ -20,8 +20,8 @@ beforeEach(() => {
   onSource.mockReset();
 });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
-async function show(data: BoqLinesResponse, locale: Locale = "ru") {
-  await act(async () => root.render(createElement(LocalePreview, { locale }, createElement(BoqLines, { data, pages, activeId: "row-2500", onSource }))));
+async function show(data: BoqLinesResponse, locale: Locale = "ru", activeId?: string) {
+  await act(async () => root.render(createElement(LocalePreview, { locale }, createElement(BoqLines, { data, pages, activeId, onSource }))));
 }
 async function click(label: string, last = false) {
   const buttons = [...host.querySelectorAll("button")].filter((b) => b.textContent === label);
@@ -42,6 +42,7 @@ describe.each(["ru", "kk"] as const)("%s large BoQ navigation", (locale) => {
     expect(host.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe(t.boq.navigation);
     expect(host.textContent).not.toContain("Synthetic row 100");
     await jump("26");
+    await show(snapshot(2501), locale, "row-2500");
     expect(host.querySelectorAll(".boq-line")).toHaveLength(1);
     expect(host.textContent).toContain("Synthetic row 2500");
     expect(host.textContent).toContain(t.boq.kinds.total);
@@ -52,6 +53,28 @@ describe.each(["ru", "kk"] as const)("%s large BoQ navigation", (locale) => {
     await act(async () => source.click());
     expect(onSource).toHaveBeenCalledWith("row-2500", expect.objectContaining({ page: 2, evidence: expect.objectContaining({ pageWidth: 800, pageHeight: 600 }) }));
     expect([...host.querySelectorAll("button")].filter((b) => b.textContent === t.ui.nextPage).every((b) => b.disabled)).toBe(true);
+  });
+  it("opens the page containing a linked row and follows a different linked row", async () => {
+    const data = snapshot(2501);
+    await show(data, locale, "row-2500");
+    expect(host.querySelectorAll(".boq-line")).toHaveLength(1);
+    expect(host.querySelector(".field-active .boq-description")?.textContent).toBe("Synthetic row 2500");
+    await show(data, locale, "row-150");
+    expect(host.querySelector(".field-active .boq-description")?.textContent).toBe("Synthetic row 150");
+    // Users can browse away; a cache refresh or locale change must not trap them.
+    await click(t.ui.previousPage);
+    await show({ ...data, lines: [...data.lines] }, locale === "ru" ? "kk" : "ru", "row-150");
+    expect(host.querySelector(".boq-description")?.textContent).toBe("Synthetic row 0");
+  });
+  it("resolves a linked row after data arrives and tolerates unknown or removed IDs", async () => {
+    await show(snapshot(0), locale, "row-200");
+    await show(snapshot(205), locale, "row-200");
+    expect(host.querySelector(".field-active .boq-description")?.textContent).toBe("Synthetic row 200");
+    await show(snapshot(205), locale, "missing-row");
+    expect(host.querySelector(".boq-description")?.textContent).toBe("Synthetic row 200");
+    expect(host.querySelector(".field-active")).toBeNull();
+    await show(snapshot(101), locale, "missing-row");
+    expect(host.querySelector(".boq-description")?.textContent).toBe("Synthetic row 100");
   });
   it("traverses every row exactly once through either navigation control, with usable boundaries", async () => {
     await show(snapshot(205), locale);
