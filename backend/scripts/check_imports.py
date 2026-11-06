@@ -174,6 +174,20 @@ EXCEPTIONS: list[tuple[str, str, str]] = [
         "move isolation.py to core (follow-up)",
     ),
     (
+        "qurylys.jobs.tasks",
+        "qurylys.api.v1.reviews",
+        "the review-start Celery task (lazy import) needs the process-level review runtime "
+        "(checkpointer + budget-guarded chat provider) that the API module wires with research "
+        "ledger glue agents may not import. Fix: move runtime wiring to a neutral module "
+        "(follow-up)",
+    ),
+    (
+        "qurylys.jobs.tasks",
+        "qurylys.agents.review_graph",
+        "the review-start Celery task (lazy import) runs the graph to its first interrupt "
+        "(same follow-up)",
+    ),
+    (
         "qurylys.api.v1.reviews",
         "langgraph",
         "resume endpoint builds langgraph.types.Command. Fix: wrap in agents.review_graph "

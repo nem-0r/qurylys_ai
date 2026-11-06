@@ -92,6 +92,35 @@ _DOC_NOT_FOUND = (
 )
 
 
+REVIEW_NOTE = (
+    "ANSWER with current_value (the reviewed value). original_extracted_value and any "
+    "text_span show what the document/extractor originally had. If was_corrected_by_reviewer "
+    "is true, say the value was corrected by a reviewer and mention the original."
+)
+
+
+def _value_block(f: FieldView) -> dict[str, Any]:
+    """Reviewed value as the primary value + original extraction + review metadata."""
+    block: dict[str, Any] = {
+        "current_value": f.current_value,
+        "original_extracted_value": f.extracted_value
+        if f.extracted_value is not None
+        else f.raw_value,
+        "original_text": f.raw_value,
+        "review_status": f.review_status,
+        "was_corrected_by_reviewer": f.corrected_by_reviewer,
+    }
+    if f.review_status == "reject":
+        block["note"] = "A reviewer REJECTED the extracted value: it is not reliable; say so."
+    elif f.corrected_by_reviewer:
+        block["note"] = (
+            "A reviewer corrected this value. Report current_value as the value and mention "
+            "the correction and the original_extracted_value; text_span below is the original "
+            "document text."
+        )
+    return block
+
+
 def _err(code: str, message: str, status: Status = "error") -> ToolResult:
     return ToolResult(status=status, message=message, data={"error_code": code})
 
@@ -207,8 +236,11 @@ class ToolRuntime:
                 "get_extracted_fields",
                 "PRIMARY tool for document facts by document_id: contract date, amount, parties, "
                 "number, deadline (дата, сумма, стороны, срок; шарт күні, сома, құн, мерзім). "
-                "Returns each field's current value, review status and evidence refs. "
-                "Call it before answering any question about values in a document.",
+                "Returns each field's current_value (the REVIEWED value after human corrections - "
+                "report this one), original_extracted_value, review_status, "
+                "was_corrected_by_reviewer and evidence refs. If a reviewer corrected a value, "
+                "answer with current_value and say it was corrected by a reviewer (mention the "
+                "original). Call it before answering any question about values in a document.",
                 DocumentIdArgs,
                 self._get_extracted_fields,
             ),
@@ -217,7 +249,11 @@ class ToolRuntime:
                 "Where a value comes from: page, bbox, text span for ONE extracted field "
                 "(field_name as returned by get_extracted_fields, e.g. contract_date, "
                 "total_amount; где указано, на какой странице; дереккөз, қай бетте). "
-                "Needs document_id and field_name.",
+                "Needs document_id and field_name. Also returns the field's current_value "
+                "(reviewed - report this), original_extracted_value and review status: the "
+                "text_span is the ORIGINAL document text and may differ from a reviewer-corrected "
+                "current_value; when was_corrected_by_reviewer is true say it was corrected "
+                "by a reviewer.",
                 EvidenceArgs,
                 self._retrieve_source_evidence,
             ),
@@ -416,8 +452,7 @@ class ToolRuntime:
     def _field_item(self, doc_id: str, f: FieldView, cites: list[Citation]) -> dict[str, Any]:
         item: dict[str, Any] = {
             "field_name": f.field_name,
-            "current_value": f.current_value,
-            "review_status": f.review_status,
+            **_value_block(f),
             "evidence_status": f.evidence_status,
             "evidence": [
                 {"page_no": e.page_no, "bbox": e.bbox, "text_span": _trunc(e.text_span, 200)}
@@ -448,7 +483,9 @@ class ToolRuntime:
         cites: list[Citation] = []
         items = [self._field_item(args.document_id, f, cites) for f in fields]
         return ToolResult(
-            status="ok", data={"document_id": args.document_id, "items": items}, citations=cites
+            status="ok",
+            data={"document_id": args.document_id, "note": REVIEW_NOTE, "items": items},
+            citations=cites,
         )
 
     def _retrieve_source_evidence(self, args: EvidenceArgs) -> ToolResult:
@@ -484,9 +521,16 @@ class ToolRuntime:
                     "bbox": e.bbox,
                     "text_span": _trunc(e.text_span, 300),
                     "source": e.source,
+                    "text_is_original_document_text": True,
                 }
             )
-        return ToolResult(status="ok", data={"items": items}, citations=cites)
+        block = _value_block(match[0])
+        block.setdefault("note", REVIEW_NOTE)
+        return ToolResult(
+            status="ok",
+            data={"field_name": args.field_name, **block, "items": items},
+            citations=cites,
+        )
 
     def _calculate_boq_line(self, args: BoqLineArgs) -> ToolResult:
         try:

@@ -32,6 +32,11 @@ Routing (choose the tool BEFORE answering; the question language does not change
 стороны, срок; шарт күні, сома/құн, орындау мерзімі, тараптар) and a document id is given \
 -> get_extracted_fields(document_id). Never answer document facts from memory. \
 If NO document id is given, do not guess one: use search_documents(query) instead.
+- REVIEWED values win: tool results carry current_value (after human review) and \
+original_extracted_value. State current_value as the value. If was_corrected_by_reviewer is true, \
+say the value was corrected by a reviewer (e.g. "исправлено проверяющим, изначально X") and never \
+present the original or a text_span/search snippet as the current value. A rejected field is \
+not reliable: say so.
 - "Where / which page is this value taken from", source, bbox (где указано, на какой странице; \
 дереккөз, қай бетте) -> retrieve_source_evidence(document_id, field_name) with the field name \
 from get_extracted_fields (e.g. contract_date, total_amount).

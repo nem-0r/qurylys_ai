@@ -148,7 +148,10 @@ def build_review_graph(
             },
         }
         raw = interrupt(payload)  # resumed value; nothing above may have side effects
-        return {"pending_decision": {**dict(raw), "decided_at": clock().isoformat()}}
+        return {
+            "phase": "active",
+            "pending_decision": {**dict(raw), "decided_at": clock().isoformat()},
+        }
 
     def apply_decision(state: ReviewState) -> dict[str, Any]:
         cur = state["current"]

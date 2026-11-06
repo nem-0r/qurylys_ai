@@ -59,8 +59,10 @@ class EvidenceView(BaseModel):
 class FieldView(BaseModel):
     field_name: str
     value_type: str
-    current_value: str | None
-    raw_value: str | None
+    current_value: str | None  # the REVIEWED value (after human corrections) - the answer
+    raw_value: str | None  # original text as printed in the document
+    extracted_value: str | None = None  # original normalized extraction (before any review)
+    corrected_by_reviewer: bool = False
     review_status: str  # unreviewed | approve | correct | reject
     method: str
     evidence_status: str
@@ -229,6 +231,12 @@ class SqlAgentData:
                     value_type=f.value_type,
                     current_value=review_service.present(f.value_type, current),
                     raw_value=f.raw_value,
+                    extracted_value=review_service.present(f.value_type, f.normalized_value),
+                    corrected_by_reviewer=bool(
+                        latest is not None
+                        and latest.action == "correct"
+                        and current != f.normalized_value
+                    ),
                     review_status=latest.action if latest else "unreviewed",
                     method=f.method,
                     evidence_status=f.evidence_status,

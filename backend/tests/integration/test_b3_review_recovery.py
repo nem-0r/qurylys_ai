@@ -69,7 +69,7 @@ def test_stalled_session_is_recoverable_and_decision_applied_once(
     rec = rc.post(f"/api/v1/reviews/{sid}/recover")
     assert rec.status_code == 200, rec.text
     body = rec.json()
-    assert body["status"] == "awaiting_review" and body["resumable"] is False
+    assert body["status"] == "pending_decision" and body["resumable"] is False
     assert [d["outcome"] for d in body["history"]] == ["applied"]  # not 'rejected'
     assert body["pending"]["finding"]["id"] != first["id"]
 

@@ -14,6 +14,7 @@ from langgraph.types import Command
 
 from qurylys.agents.guard import GuardedChat
 from qurylys.agents.review_graph import build_memory_runtime, build_review_graph
+from qurylys.agents.review_graph.start import run_start
 from qurylys.agents.testing import ScriptedChatModel, ai
 from qurylys.api.errors import install_error_handlers
 from qurylys.api.v1 import reviews
@@ -304,6 +305,9 @@ def api(monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, FakeBackend]:
     install_error_handlers(app)
     app.include_router(reviews.router, prefix="/api/v1")
     app.dependency_overrides[reviews.get_review_runtime] = lambda: rt
+    app.dependency_overrides[reviews.get_start_dispatcher] = lambda: (
+        lambda sid: run_start(rt, str(sid)) and None
+    )
     app.dependency_overrides[get_db] = lambda: None
     monkeypatch.setattr(reviews, "get_project_or_404", lambda db, pid: None)
     return TestClient(app), be
@@ -317,10 +321,10 @@ def resume(client: TestClient, sid: str, fid: str, **kw: Any) -> Any:
 def test_api_flow_and_problem_json(api: tuple[TestClient, FakeBackend]) -> None:
     client, _ = api
     r = client.post(f"/api/v1/projects/{PROJECT}/reviews")
-    assert r.status_code == 201
+    assert r.status_code == 202
     s = r.json()
     sid, fid = s["session_id"], s["pending"]["finding"]["id"]
-    assert s["status"] == "awaiting_review" and r.headers["Location"].endswith(sid)
+    assert s["status"] == "pending_decision" and r.headers["Location"].endswith(sid)
     assert client.get(f"/api/v1/reviews/{sid}").json()["pending"]["finding"]["id"] == fid
 
     wrong = resume(client, sid, str(uuid.uuid4()))
@@ -333,7 +337,7 @@ def test_api_flow_and_problem_json(api: tuple[TestClient, FakeBackend]) -> None:
     stale = resume(client, sid, fid, expected_version=9)
     assert stale.status_code == 409 and stale.json()["type"].endswith("finding-conflict")
     ok = resume(client, sid, fid, reviewer="ann", comment="c")
-    assert ok.status_code == 200 and ok.json()["status"] == "awaiting_review"
+    assert ok.status_code == 200 and ok.json()["status"] == "pending_decision"
     assert [d["outcome"] for d in ok.json()["history"]] == ["rejected", "applied"]
     fid2 = ok.json()["pending"]["finding"]["id"]
     assert resume(client, sid, fid).status_code == 409  # the old item is no longer pending
@@ -356,3 +360,103 @@ def test_status_only_decisions_refresh_report_without_revalidating(decision: str
         "confirmed" if decision == "confirm" else "dismissed": 2
     }
     assert out["report"]["remaining_open"] == []
+
+
+# ------------------------------------------------------------------ async start (BP-08 / N-02)
+
+
+class SlowBackend(FakeBackend):
+    def __init__(self, *a: Any, delay: float = 1.5, fail: bool = False, **k: Any) -> None:
+        super().__init__(*a, **k)
+        self.delay, self.fail = delay, fail
+
+    def run_checks(self, project_id: str) -> dict[str, Any]:
+        import time
+
+        time.sleep(self.delay)
+        if self.fail:
+            raise RuntimeError("boom")
+        return super().run_checks(project_id)
+
+
+def async_api(
+    monkeypatch: pytest.MonkeyPatch, be: FakeBackend
+) -> tuple[TestClient, Any, list[uuid.UUID]]:
+    rt = build_memory_runtime(be, MemorySaver())
+    queued: list[uuid.UUID] = []
+    app = FastAPI()
+    install_error_handlers(app)
+    app.include_router(reviews.router, prefix="/api/v1")
+    app.dependency_overrides[reviews.get_review_runtime] = lambda: rt
+    app.dependency_overrides[reviews.get_start_dispatcher] = lambda: queued.append
+    app.dependency_overrides[get_db] = lambda: None
+    monkeypatch.setattr(reviews, "get_project_or_404", lambda db, pid: None)
+    return TestClient(app), rt, queued
+
+
+def test_start_returns_fast_then_poll_sees_pending(monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    client, rt, queued = async_api(monkeypatch, SlowBackend([finding("a")], delay=1.5))
+    t0 = time.monotonic()
+    r = client.post(f"/api/v1/projects/{PROJECT}/reviews")
+    assert time.monotonic() - t0 < 1.0  # the slow graph has not run in the request
+    assert r.status_code == 202
+    body = r.json()
+    sid = body["session_id"]
+    assert body["status"] == "starting" and body["pending"] is None and body["resumable"] is False
+    assert body["progress"]["stage"] == "load_project_data"
+    assert queued == [uuid.UUID(sid)]
+    assert client.get(f"/api/v1/reviews/{sid}").json()["status"] == "starting"
+    # resume is refused while starting
+    assert client.post(
+        f"/api/v1/reviews/{sid}/resume",
+        json={"decision": "confirm", "finding_id": str(uuid.uuid4()), "expected_version": 1},
+    ).status_code == 409  # fmt: skip
+
+    assert run_start(rt, sid) == "done"  # what the Celery task does
+    got = client.get(f"/api/v1/reviews/{sid}").json()
+    assert got["status"] == "pending_decision" and got["pending"]["finding"]["subject_key"] == "a"
+    assert got["progress"]["stage"] == "human_review"
+    assert run_start(rt, sid) == "noop"  # redelivery is harmless
+
+
+def test_start_is_idempotent_with_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, _, queued = async_api(monkeypatch, FakeBackend([finding("a")]))
+    url = f"/api/v1/projects/{PROJECT}/reviews"
+    a = client.post(url, headers={"Idempotency-Key": "k1"}).json()
+    b = client.post(url, headers={"Idempotency-Key": "k1"}).json()
+    c = client.post(url, headers={"Idempotency-Key": "k2"}).json()
+    assert a["session_id"] == b["session_id"] != c["session_id"]
+    assert len(queued) == 2  # the replay did not enqueue again
+
+
+def test_start_failure_is_reported_and_recoverable(monkeypatch: pytest.MonkeyPatch) -> None:
+    be = SlowBackend([finding("a")], delay=0, fail=True)
+    client, rt, _ = async_api(monkeypatch, be)
+    sid = client.post(f"/api/v1/projects/{PROJECT}/reviews").json()["session_id"]
+    assert run_start(rt, sid) == "failed"
+    got = client.get(f"/api/v1/reviews/{sid}").json()
+    assert got["status"] == "failed" and "boom" in got["error"] and got["resumable"] is True
+    assert got["progress"]["stage"] == "run_deterministic_checks"  # did not skip the failed node
+
+    be.fail = False
+    rec = client.post(f"/api/v1/reviews/{sid}/recover")
+    assert rec.status_code == 200 and rec.json()["status"] == "pending_decision"
+    assert rec.json()["error"] is None
+
+
+def test_enqueue_failure_marks_session_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, _rt, _ = async_api(monkeypatch, FakeBackend([finding("a")]))
+
+    def broken() -> Any:
+        def dispatch(_sid: uuid.UUID) -> None:
+            raise ConnectionError("broker down")
+
+        return dispatch
+
+    client.app.dependency_overrides[reviews.get_start_dispatcher] = broken  # type: ignore[attr-defined]
+    r = client.post(f"/api/v1/projects/{PROJECT}/reviews")
+    assert r.status_code == 202 and r.json()["status"] == "failed"
+    sid = r.json()["session_id"]
+    assert client.post(f"/api/v1/reviews/{sid}/recover").json()["status"] == "pending_decision"

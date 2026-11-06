@@ -180,3 +180,19 @@ def purge_idempotency_records_task() -> int:
 def heartbeat_task() -> bool:
     """Beat-scheduled on the control queue: proves beat -> broker -> control worker is alive."""
     return heartbeat.write_beat_heartbeat()
+
+
+@celery_app.task(name="qurylys.review_start", acks_late=True)  # type: ignore[untyped-decorator]
+def review_start_task(session_id: str) -> str:
+    """Run a seeded review session to its first interrupt (validation + optional model step).
+
+    Own task on the `research` (LLM-bound) queue: the API returns at once. Idempotent, so a
+    redelivery after a worker loss continues from the last checkpoint.
+    """
+    from qurylys.agents.review_graph.start import run_start
+    from qurylys.api.v1.reviews import get_review_runtime
+
+    bind_context(review_session_id=session_id)
+    result = run_start(get_review_runtime(), session_id)
+    log.info("review.start_finished", session_id=session_id, result=result)
+    return result

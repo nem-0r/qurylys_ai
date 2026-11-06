@@ -22,3 +22,6 @@ class ReviewState(TypedDict, total=False):
     iteration: int
     truncated: bool  # decision cap reached: the report says so, nothing is hidden
     report: dict[str, Any] | None
+    # "starting" from the seeded session until the first human decision; "active" afterwards
+    phase: Literal["starting", "active"]
+    start_error: str | None  # only used by the sibling "<session>:start-error" thread

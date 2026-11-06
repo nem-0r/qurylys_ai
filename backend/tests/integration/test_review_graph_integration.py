@@ -20,6 +20,7 @@ from test_boq_pipeline import process_boq
 from test_findings_api import homoglyph_output, process_contract
 
 from qurylys.agents.review_graph import ReviewRuntime, SqlReviewBackend, build_postgres_runtime
+from qurylys.agents.review_graph.start import run_start
 from qurylys.api.errors import install_error_handlers
 from qurylys.api.v1 import reviews
 from qurylys.db.models import (
@@ -63,6 +64,10 @@ def review_client(rt: ReviewRuntime, sf: sessionmaker[Session]) -> TestClient:
     install_error_handlers(app)
     app.include_router(reviews.router, prefix="/api/v1")
     app.dependency_overrides[reviews.get_review_runtime] = lambda: rt
+    # run the background start inline: these tests exercise the graph, not the queue
+    app.dependency_overrides[reviews.get_start_dispatcher] = lambda: (
+        lambda sid: run_start(rt, str(sid)) and None
+    )
 
     def _db() -> Iterator[Session]:
         with sf() as s:
@@ -184,7 +189,7 @@ def test_durability_new_graph_instance_resumes_where_it_stopped(
     try:
         rc = review_client(rt2, session_factory)
         again = rc.get(f"/api/v1/reviews/{sid}").json()
-        assert again["status"] == "awaiting_review" and again["pending"] == first
+        assert again["status"] == "pending_decision" and again["pending"] == first
         r = resume(rc, sid, first["finding"]["id"], "dismiss")
         assert (
             r.status_code == 200 and r.json()["pending"]["finding"]["category"] == "requires_review"
@@ -195,7 +200,7 @@ def test_durability_new_graph_instance_resumes_where_it_stopped(
     rt3 = new_runtime(conninfo, session_factory)  # and once more after the second restart
     try:
         got = review_client(rt3, session_factory).get(f"/api/v1/reviews/{sid}").json()
-        assert got["history"][0]["decision"] == "dismiss" and got["status"] == "awaiting_review"
+        assert got["history"][0]["decision"] == "dismiss" and got["status"] == "pending_decision"
     finally:
         rt3.close()
 

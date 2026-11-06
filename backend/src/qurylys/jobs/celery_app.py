@@ -36,6 +36,8 @@ TASK_ROUTES: dict[str, dict[str, str]] = {
     "qurylys.process_document": {"queue": QUEUE_PIPELINE},
     "qurylys.index_document": {"queue": QUEUE_INDEX},
     "qurylys.research_run_batch": {"queue": QUEUE_RESEARCH},
+    # LLM-bound (optional model analysis) and interactive: not the OCR queue, not control
+    "qurylys.review_start": {"queue": QUEUE_RESEARCH},
     "qurylys.sweep_stuck_jobs": {"queue": QUEUE_CONTROL},
     "qurylys.sweep_unindexed_documents": {"queue": QUEUE_CONTROL},
     "qurylys.purge_idempotency_records": {"queue": QUEUE_CONTROL},
