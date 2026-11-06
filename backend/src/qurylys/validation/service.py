@@ -22,9 +22,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any, cast
+from typing import Any, NamedTuple, Protocol, cast
 
-from sqlalchemy import CursorResult, Engine, func, select, text, update
+from sqlalchemy import CursorResult, Engine, func, insert, select, text, update
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, joinedload
 
@@ -403,49 +403,76 @@ def _group_of(rule_id: str) -> str:
     return _GROUP_OF_RULE.get(rule_id.split(".", 1)[0], "")
 
 
-def _carry_forward(
-    session: Session, run: ValidationRun, old: ValidationFinding
-) -> ValidationFinding:
-    """Re-create an unverifiable finding in the new run with its status, flagged as not
+_CHUNK = 5000  # ids per IN (...) list / per bulk statement group
+
+
+def _chunks[T](items: Sequence[T], size: int = _CHUNK) -> Iterator[Sequence[T]]:
+    for i in range(0, len(items), size):
+        yield items[i : i + size]
+
+
+class _Created(NamedTuple):
+    """What ``run_validation`` needs to count a persisted finding (no ORM object is kept)."""
+
+    category: str
+    severity: str
+    status: str
+
+
+class _HasCounts(Protocol):
+    @property
+    def category(self) -> str: ...
+    @property
+    def severity(self) -> str: ...
+    @property
+    def status(self) -> str: ...
+
+
+def _event_row(
+    finding_id: uuid.UUID,
+    seq: int,
+    event_type: str,
+    from_status: str | None,
+    to_status: str,
+    comment: str | None,
+) -> dict[str, Any]:
+    return {
+        "id": new_id(),
+        "finding_id": finding_id,
+        "seq": seq,
+        "event_type": event_type,
+        "from_status": from_status,
+        "to_status": to_status,
+        "actor": "system",
+        "comment": comment,
+    }
+
+
+def _carried_row(run: ValidationRun, old: ValidationFinding) -> dict[str, Any]:
+    """A finding of the new run that re-creates an unverifiable old one, flagged as not
     re-checked (its input was incomplete), so it neither disappears nor is declared fixed."""
-    f = ValidationFinding(
-        id=new_id(),
-        validation_run_id=run.id,
-        project_id=run.project_id,
-        document_id=old.document_id,
-        category=old.category,
-        severity=old.severity,
-        rule_id=old.rule_id,
-        subject_key=old.subject_key,
-        explanation=old.explanation,
-        expected=old.expected,
-        actual=old.actual,
-        details={**old.details, "not_rechecked": True},
-        affected_fields=list(old.affected_fields),
-        affected_lines=list(old.affected_lines),
-        evidence=list(old.evidence),
-        fingerprint=old.fingerprint,
-        status=old.status,
-        version=1,
-        previous_finding_id=old.id,
-    )
-    session.add(f)
-    session.flush()
-    add_event(session, f.id, 1, "created", None, OPEN, "system", None)
-    if f.status != OPEN:
-        add_event(
-            session, f.id, 2, "carried_over", OPEN, f.status, "system",
-            f"перенесено из предыдущей проверки (finding {old.id})",
-        )  # fmt: skip
-    for lid in session.scalars(
-        select(FindingBoqLine.boq_line_id).where(FindingBoqLine.finding_id == old.id)
-    ):
-        session.add(FindingBoqLine(finding_id=f.id, boq_line_id=lid))
-    for fid in session.scalars(
-        select(FindingField.extracted_field_id).where(FindingField.finding_id == old.id)
-    ):
-        session.add(FindingField(finding_id=f.id, extracted_field_id=fid))
-    return f
+    return {
+        "id": new_id(),
+        "validation_run_id": run.id,
+        "project_id": run.project_id,
+        "document_id": old.document_id,
+        "category": old.category,
+        "severity": old.severity,
+        "rule_id": old.rule_id,
+        "subject_key": old.subject_key,
+        "provenance": old.provenance,
+        "explanation": old.explanation,
+        "expected": old.expected,
+        "actual": old.actual,
+        "details": {**old.details, "not_rechecked": True},
+        "affected_fields": list(old.affected_fields),
+        "affected_lines": list(old.affected_lines),
+        "evidence": list(old.evidence),
+        "fingerprint": old.fingerprint,
+        "status": old.status,
+        "version": 1,
+        "previous_finding_id": old.id,
+    }
 
 
 def _persist(
@@ -455,10 +482,13 @@ def _persist(
     result: EvalResult,
     unverifiable_groups: frozenset[str] = frozenset(),
     incomplete_documents: frozenset[uuid.UUID] | None = None,
-) -> list[ValidationFinding]:
+) -> list[_Created]:
     """`incomplete_documents` scopes carry-forward: a finding of a document whose input was
     complete IS re-checked, so it must not be carried just because another document of the
-    project was partial. None = legacy behaviour (carry every finding of the group)."""
+    project was partial. None = legacy behaviour (carry every finding of the group).
+
+    All writes are bulk (ids are generated client-side): a constant number of statements per
+    ~5000 rows instead of several per finding, so the project lock is held briefly."""
     prev: dict[str, ValidationFinding] = {}
     if prev_run_id is not None:
         prev = {
@@ -467,7 +497,10 @@ def _persist(
                 select(ValidationFinding).where(ValidationFinding.validation_run_id == prev_run_id)
             )
         }
-    created: list[ValidationFinding] = []
+    finding_rows: list[dict[str, Any]] = []
+    event_rows: list[dict[str, Any]] = []
+    boq_links: list[dict[str, Any]] = []
+    field_links: list[dict[str, Any]] = []
     seen: set[str] = set()
     for d in result.drafts:
         if d.subject_key in seen:  # defensive: subject_key is unique per run by construction
@@ -486,43 +519,54 @@ def _persist(
                 )
             elif old.status == "resolved_by_correction":
                 note = "условие выявлено повторно после автоматического закрытия"
-        f = ValidationFinding(
-            id=new_id(),
-            validation_run_id=run.id,
-            project_id=run.project_id,
-            document_id=d.document_id,
-            category=d.category,
-            severity=d.severity,
-            rule_id=d.rule_id,
-            subject_key=d.subject_key,
-            explanation=d.explanation,
-            expected=d.expected,
-            actual=d.actual,
-            details=json.loads(json.dumps(d.details, default=str)),
-            affected_fields=list(d.affected_fields),
-            affected_lines=list(d.affected_lines),
-            evidence=list(d.evidence),
-            fingerprint=fp,
-            status=status,
-            version=1,
-            previous_finding_id=old.id if old else None,
+        fid = new_id()
+        finding_rows.append(
+            {
+                "id": fid,
+                "validation_run_id": run.id,
+                "project_id": run.project_id,
+                "document_id": d.document_id,
+                "category": d.category,
+                "severity": d.severity,
+                "rule_id": d.rule_id,
+                "subject_key": d.subject_key,
+                "provenance": "rule",
+                "explanation": d.explanation,
+                "expected": d.expected,
+                "actual": d.actual,
+                "details": json.loads(json.dumps(d.details, default=str)),
+                "affected_fields": list(d.affected_fields),
+                "affected_lines": list(d.affected_lines),
+                "evidence": list(d.evidence),
+                "fingerprint": fp,
+                "status": status,
+                "version": 1,
+                "previous_finding_id": old.id if old else None,
+            }
         )
-        session.add(f)
-        session.flush()
-        add_event(session, f.id, 1, "created", None, OPEN, "system", note)
+        event_rows.append(_event_row(fid, 1, "created", None, OPEN, note))
         if status != OPEN:
-            add_event(
-                session, f.id, 2, "carried_over", OPEN, status, "system",
-                f"перенесено из предыдущей проверки (finding {old.id if old else ''})",
-            )  # fmt: skip
-        for lid in dict.fromkeys(d.line_ids):
-            session.add(FindingBoqLine(finding_id=f.id, boq_line_id=lid))
-        for fid in dict.fromkeys(d.field_ids):
-            session.add(FindingField(finding_id=f.id, extracted_field_id=fid))
-        created.append(f)
+            event_rows.append(
+                _event_row(
+                    fid,
+                    2,
+                    "carried_over",
+                    OPEN,
+                    status,
+                    f"перенесено из предыдущей проверки (finding {old.id if old else ''})",
+                )
+            )
+        boq_links.extend(
+            {"finding_id": fid, "boq_line_id": lid} for lid in dict.fromkeys(d.line_ids)
+        )
+        field_links.extend(
+            {"finding_id": fid, "extracted_field_id": x} for x in dict.fromkeys(d.field_ids)
+        )
 
     # Findings that are no longer produced are closed by the system, never deleted.
     failed = set(result.failed_groups)
+    to_resolve: list[ValidationFinding] = []
+    carried: list[tuple[uuid.UUID, uuid.UUID]] = []  # (old finding id, new finding id)
     for key, old in prev.items():
         if key in seen or old.status not in ("open", "confirmed"):
             continue
@@ -536,23 +580,85 @@ def _persist(
         ):
             # the input of that group is incomplete (partial reprocess): "not reproduced" does
             # not mean "corrected" - keep the finding, flagged as not re-checked
-            created.append(_carry_forward(session, run, old))
+            row = _carried_row(run, old)
+            finding_rows.append(row)
+            fid = row["id"]
+            event_rows.append(_event_row(fid, 1, "created", None, OPEN, None))
+            if old.status != OPEN:
+                event_rows.append(
+                    _event_row(
+                        fid,
+                        2,
+                        "carried_over",
+                        OPEN,
+                        old.status,
+                        f"перенесено из предыдущей проверки (finding {old.id})",
+                    )
+                )
+            carried.append((old.id, fid))
             continue
-        add_event(
-            session, old.id, _next_seq(session, old.id), "auto_resolved", old.status,
-            "resolved_by_correction", "system",
-            "условие не выявляется при повторной проверке (данные исправлены)",
-        )  # fmt: skip
+        to_resolve.append(old)
+
+    if carried:
+        new_of = dict(carried)
+        old_ids = list(new_of)
+        for chunk in _chunks(old_ids):
+            for old_id, lid in session.execute(
+                select(FindingBoqLine.finding_id, FindingBoqLine.boq_line_id).where(
+                    FindingBoqLine.finding_id.in_(chunk)
+                )
+            ):
+                boq_links.append({"finding_id": new_of[old_id], "boq_line_id": lid})
+            for old_id, xid in session.execute(
+                select(FindingField.finding_id, FindingField.extracted_field_id).where(
+                    FindingField.finding_id.in_(chunk)
+                )
+            ):
+                field_links.append({"finding_id": new_of[old_id], "extracted_field_id": xid})
+
+    if to_resolve:
+        resolve_ids = [f.id for f in to_resolve]
+        next_seq: dict[uuid.UUID, int] = {}
+        for chunk in _chunks(resolve_ids):
+            for fid, top in session.execute(
+                select(FindingEvent.finding_id, func.max(FindingEvent.seq))
+                .where(FindingEvent.finding_id.in_(chunk))
+                .group_by(FindingEvent.finding_id)
+            ):
+                next_seq[fid] = (top or 0) + 1
+        event_rows.extend(
+            _event_row(
+                f.id,
+                next_seq.get(f.id, 1),
+                "auto_resolved",
+                f.status,
+                "resolved_by_correction",
+                "условие не выявляется при повторной проверке (данные исправлены)",
+            )
+            for f in to_resolve
+        )
+
+    # Parents before children (FKs); each call is a single executemany.
+    if finding_rows:
+        session.execute(insert(ValidationFinding), finding_rows)
+    if event_rows:
+        session.execute(insert(FindingEvent), event_rows)
+    if boq_links:
+        session.execute(insert(FindingBoqLine), boq_links)
+    if field_links:
+        session.execute(insert(FindingField), field_links)
+    for chunk in _chunks([f.id for f in to_resolve]):
         session.execute(
             update(ValidationFinding)
-            .where(ValidationFinding.id == old.id)
+            .where(ValidationFinding.id.in_(chunk))
             .values(status="resolved_by_correction", version=ValidationFinding.version + 1)
+            .execution_options(synchronize_session="fetch")
         )
     session.flush()
-    return created
+    return [_Created(r["category"], r["severity"], r["status"]) for r in finding_rows]
 
 
-def count_findings(findings: list[ValidationFinding]) -> dict[str, Any]:
+def count_findings(findings: Sequence[_HasCounts]) -> dict[str, Any]:
     return {
         "total": len(findings),
         "by_category": dict(Counter(f.category for f in findings)),
