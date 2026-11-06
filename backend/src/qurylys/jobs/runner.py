@@ -78,6 +78,8 @@ class PipelineOutput:
     stage_timings: dict[str, int] = field(default_factory=dict)
     # stage -> message. Non-empty means PARTIALLY_COMPLETED (results are still kept).
     stage_errors: dict[str, str] = field(default_factory=dict)
+    # stage -> informational note (never an error; does not downgrade the job status).
+    stage_notes: dict[str, str] = field(default_factory=dict)
     # Real page count of the PDF (may exceed len(pages) when processing was truncated).
     page_count: int | None = None
     # BoQ table rows (docs/DATA_MODEL.md boq_line); empty for documents without a BoQ table.

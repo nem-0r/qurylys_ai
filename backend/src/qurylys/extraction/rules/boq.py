@@ -49,6 +49,17 @@ _NUMERIC_ROLES = ("quantity", "unit_price", "line_total")
 # Table schemas whose rows become BoQ lines; resource statements, cost summaries and the like
 # have a different shape and are never forced into quantity / unit_price / line_total.
 LINE_SCHEMAS = ("item", "quantity_statement")
+# A quantity cell with more words than this, containing letters and no parseable number, is
+# running text (a misaligned description), not a quantity.
+QTY_TEXT_MAX_WORDS = 3
+
+
+def _is_text_quantity(text: str) -> bool:
+    return (
+        len(text.split()) > QTY_TEXT_MAX_WORDS
+        and any(ch.isalpha() for ch in text)
+        and parse_number(text).value is None
+    )
 
 
 @dataclass(frozen=True)
@@ -263,6 +274,14 @@ class _Builder:
         d = _draft(row, roles, mode, schema_flags)
         if _is_column_number_row(d, row):
             return
+        if (
+            _is_text_quantity(d.texts["quantity"])
+            and parse_number(d.texts["unit_price"]).value is None
+            and parse_number(d.texts["line_total"]).value is None
+        ):
+            # prose in the quantity column and no money: not a BoQ row, never an item
+            self._flush_pending()
+            return
         no_qty_price = not d.texts["quantity"] and not d.texts["unit_price"]
 
         if self.pending is not None:
@@ -331,6 +350,42 @@ def build_boq_lines(tables: Sequence[ExtractedTable]) -> list[BoqLineRecord]:
             b.row(row, table.roles, table.mode, schema_flags)
         b.finish()
     return b.records
+
+
+BOQ_LINES_SKIPPED_NOTE = "boq_lines_skipped_for_doc_type"
+# For an unclassified document a table must have mapped at least this share of its header columns.
+UNKNOWN_DOC_MIN_CONFIDENCE = 0.5
+_CONF_FLAG = re.compile(r"^column_confidence:(\d+(?:\.\d+)?)$")
+
+
+def _line_confidence(rec: BoqLineRecord) -> float:
+    for f in rec.flags:
+        if m := _CONF_FLAG.match(f):
+            return float(m.group(1))
+    return 0.0
+
+
+def lines_for_doc_type(
+    lines: Sequence[BoqLineRecord], doc_type: str
+) -> tuple[tuple[BoqLineRecord, ...], str | None]:
+    """Product rule: BoQ lines are persisted for ``boq`` documents; for ``unknown`` only from
+    ``item`` tables with column confidence >= UNKNOWN_DOC_MIN_CONFIDENCE; never for
+    ``contract`` / ``other`` (annex tables of a contract are not a BoQ). Returns the lines to
+    persist and a stage note (not an error) when something was dropped."""
+    if doc_type == "boq":
+        return tuple(lines), None
+    if doc_type == "unknown":
+        kept = tuple(
+            ln
+            for ln in lines
+            if "table_schema:item" in ln.flags
+            and _line_confidence(ln) >= UNKNOWN_DOC_MIN_CONFIDENCE
+        )
+    else:
+        kept = ()
+    if len(kept) == len(lines):
+        return kept, None
+    return kept, f"{BOQ_LINES_SKIPPED_NOTE}: doc_type={doc_type}, {len(lines) - len(kept)} row(s)"
 
 
 def reject_out_of_range(rec: BoqLineRecord) -> BoqLineRecord:

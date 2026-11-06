@@ -297,6 +297,24 @@ def prose_table() -> None:
     s.save("rp_prose_table.pdf")
 
 
+def prose_quantity_rows() -> None:
+    """Confident header; two rows carry prose in the quantity column and no price/total."""
+    s = Sheet(
+        left=[40.0, 66.0, 124.0, 224.0, 284.0, 444.0, 504.0],
+        right=[62.0, 120.0, 220.0, 270.0, 440.0, 500.0, 556.0],
+    )
+    s.row(
+        ["№", "Шифр", "Наименование", "Единица", "Количество", "Цена", "Сумма"],
+        ["l", "l", "l", "l", "l", "l", "l"],
+    )
+    s.numbering()
+    s.row(["1", "АБ-1", "Бетон М300", "м3", "10", "1000,00", "10000,00"])
+    s.row(["2", "АБ-2", "Работы", "", "по условиям договора на строительство сетей", "", ""])
+    s.row(["3", "АБ-3", "Арматура", "т", "2", "5000,00", "10000,00"])
+    s.row(["4", "АБ-4", "Монтаж", "", "согласно перечню работ в приложении к договору", "", ""])
+    s.save("rp_prose_quantity_rows.pdf")
+
+
 def ruled_two_row_header() -> None:
     """Ruled grid: merged group header over two columns, numbering row, two data rows."""
     doc = pymupdf.open()  # type: ignore[no-untyped-call]
@@ -338,6 +356,7 @@ def main() -> None:
         resource_table,
         numeric_edge_table,
         prose_table,
+        prose_quantity_rows,
         ruled_two_row_header,
     ):
         fn()

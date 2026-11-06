@@ -207,10 +207,40 @@ MIN_ROWS_FOR_GATE = 4
 MIN_NUMERIC_SHARE = 0.25
 
 
-def _gate_schema(schema: str, roles: dict[int, str], rows: list[TableRow]) -> str:
+# A table whose header mapped poorly (column_confidence below LOW_CONFIDENCE) must prove itself
+# by its rows: at least this share of rows carries a parseable quantity AND a price or a total.
+LOW_CONFIDENCE = 0.5
+MIN_PRICED_SHARE_LOW_CONFIDENCE = 0.25
+
+
+def _parses(row: TableRow, col: int | None) -> bool:
+    return (
+        col is not None
+        and col < len(row.cells)
+        and parse_number(row.cells[col].text).value is not None
+    )
+
+
+def _gate_schema(
+    schema: str, roles: dict[int, str], rows: list[TableRow], confidence: float = 1.0
+) -> str:
     """Row semantics on top of the header schema: a table whose quantity column holds numbers in
-    almost no row is running text that happened to contain header words (``unrelated``)."""
-    if schema not in ("item", "quantity_statement") or len(rows) < MIN_ROWS_FOR_GATE:
+    almost no row is running text that happened to contain header words (``unrelated``). A
+    low-confidence header additionally needs rows with quantity and price/total."""
+    if schema not in ("item", "quantity_statement"):
+        return schema
+    col = {r: i for i, r in reversed(list(roles.items()))}
+    if confidence < LOW_CONFIDENCE:
+        filled_rows = [r for r in rows if any(c.text.strip() for c in r.cells)]
+        priced = sum(
+            1
+            for r in filled_rows
+            if _parses(r, col.get("quantity"))
+            and (_parses(r, col.get("unit_price")) or _parses(r, col.get("line_total")))
+        )
+        if not filled_rows or priced / len(filled_rows) < MIN_PRICED_SHARE_LOW_CONFIDENCE:
+            return "unrelated"
+    if len(rows) < MIN_ROWS_FOR_GATE:
         return schema
     qty_col = next((i for i, r in roles.items() if r == "quantity"), None)
     if qty_col is None:
@@ -350,7 +380,7 @@ def _grid_tables(
             ExtractedTable(
                 page_no, MODE_RULED, roles, data, header, bbox,
                 Carry(MODE_RULED, roles, ncols, (), schema, conf, tuple(texts.items())),
-                _gate_schema(schema, roles, data), conf, dict(texts),
+                _gate_schema(schema, roles, data, conf), conf, dict(texts),
             )
         )  # fmt: skip
     return out
@@ -479,7 +509,7 @@ def _borderless_by_header(
         Carry(
             MODE_BORDERLESS, roles_by_col, len(bands), bands, schema, conf, tuple(texts.items())
         ),
-        _gate_schema(schema, roles_by_col, rows), conf, dict(texts),
+        _gate_schema(schema, roles_by_col, rows, conf), conf, dict(texts),
     )  # fmt: skip
 
 
@@ -568,7 +598,7 @@ def _numbered_table(
         page_no, MODE_BORDERLESS, roles, rows, header_row,
         _union([r.bbox for r in rows] + [header_row.bbox]),
         Carry(MODE_BORDERLESS, roles, len(bands), bands, schema, conf, tuple(texts.items())),
-        _gate_schema(schema, roles, rows), conf, texts,
+        _gate_schema(schema, roles, rows, conf), conf, texts,
     )  # fmt: skip
 
 
@@ -631,7 +661,9 @@ def _borderless_table(
         return ExtractedTable(
             page_no, MODE_BORDERLESS, dict(carry.roles), rows, None,
             _union([r.bbox for r in rows]),
-            carry, _gate_schema(carry.schema, carry.roles, rows), carry.confidence,
+            carry,
+            _gate_schema(carry.schema, carry.roles, rows, carry.confidence),
+            carry.confidence,
             dict(carry.header_texts),
         )  # fmt: skip
     return _borderless_by_header(lines, words, page_no, None)

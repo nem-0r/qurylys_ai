@@ -31,7 +31,11 @@ from qurylys.db.models import (
 )
 from qurylys.db.project_inputs import lock_project_inputs
 from qurylys.document_processing.cancel import PipelineCancelled, cancel_scope
-from qurylys.extraction.rules.boq import numeric_range_note, reject_out_of_range
+from qurylys.extraction.rules.boq import (
+    lines_for_doc_type,
+    numeric_range_note,
+    reject_out_of_range,
+)
 from qurylys.jobs import state
 from qurylys.jobs.runner import (
     PermanentPipelineError,
@@ -116,6 +120,27 @@ def _lock_job(session: Session, job_id: uuid.UUID) -> None:
     ).one()
 
 
+def _apply_boq_policy(output: PipelineOutput, doc_type: str) -> PipelineOutput:
+    """Persist BoQ lines only where the document type warrants it; the rest is a stage note."""
+    kept, note = lines_for_doc_type(output.boq_lines, doc_type)
+    if note is None:
+        return output
+    notes = {**output.stage_notes, "tables": note}
+    # tables-stage errors about BoQ rows that are now dropped (ranges, incomplete BoQ) go too
+    errors = dict(output.stage_errors)
+    if not kept and "tables" in errors:
+        parts = [
+            p
+            for p in errors["tables"].split("; ")
+            if not p.startswith(("numeric_out_of_range", "unsupported: scanned"))
+        ]
+        if parts:
+            errors["tables"] = "; ".join(parts)
+        else:
+            del errors["tables"]
+    return replace(output, boq_lines=kept, stage_notes=notes, stage_errors=errors)
+
+
 def _guard_boq_numbers(output: PipelineOutput) -> PipelineOutput:
     """Validate every BoQ numeric against its column precision before any insert. A value the
     column cannot hold rejects that cell only (flagged, raw kept) and downgrades the job to
@@ -143,7 +168,7 @@ def _persist_results(
     if not session.scalar(select(attempt_is_current(job.id, attempt.id))):
         raise state.IllegalTransition(None, "result-write by a non-current attempt")
     document = session.get_one(Document, job.document_id)
-    output = _guard_boq_numbers(output)
+    output = _guard_boq_numbers(output)  # unstorable numbers reject a cell, never the job
     status = "partial" if output.stage_errors else "completed"
     run = ExtractionRun(
         id=new_id(),
@@ -265,12 +290,13 @@ def _persist_results(
     cursor = attempt.started_at
     # A stage that failed before it could be timed (e.g. LLM provider unavailable) still gets a row.
     timings = {**output.stage_timings}
-    for st in output.stage_errors:
+    for st in (*output.stage_errors, *output.stage_notes):
         timings.setdefault(st, 0)
     for stage, ms in timings.items():
         if stage not in STAGE_NAMES:
             continue  # unknown stage names stay only in attempt.stage_timings
         error = output.stage_errors.get(stage)
+        note = output.stage_notes.get(stage)
         session.add(
             JobStage(
                 id=new_id(),
@@ -282,7 +308,7 @@ def _persist_results(
                 finished_at=cursor + timedelta(milliseconds=ms),
                 duration_ms=ms,
                 error_code="stage_error" if error else None,
-                error_detail=error,
+                error_detail=error or note,  # a note is informational: status stays succeeded
             )
         )
         cursor += timedelta(milliseconds=ms)
@@ -369,6 +395,7 @@ def run_job(
         assert job.document_id is not None
         document = session.get_one(Document, job.document_id)
         storage_key = document.storage_key
+        doc_type = document.doc_type
         methods = tuple(job.methods or ["rule"])
         session.commit()  # end the read transaction while the pipeline runs
 
@@ -396,7 +423,9 @@ def run_job(
         with session_factory() as session:
             return _fail(session, job_id, attempt_id, err, retry=False)
 
-    output = _guard_boq_numbers(output)  # unstorable numbers reject a cell, never the job
+    output = _guard_boq_numbers(
+        _apply_boq_policy(output, doc_type)
+    )  # unstorable numbers reject a cell, never the job
     with session_factory() as session:
         job = session.get_one(ProcessingJob, job_id)
         attempt = session.get_one(JobAttempt, attempt_id)
