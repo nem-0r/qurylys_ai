@@ -33,6 +33,7 @@ import contextlib
 import dataclasses
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -75,6 +76,25 @@ class IsolationError(Exception):
     def __init__(self, kind: str, message: str) -> None:
         super().__init__(message)
         self.kind = kind
+
+
+_SAFE_REASON = re.compile(r"^[a-z0-9_]{1,40}(:[a-z0-9_]{1,40}){0,2}$")
+_SAFE_TYPE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
+
+
+class ChildException(RuntimeError):
+    """An unexpected exception inside the isolated child. Carries only the exception class name
+    and an optional stable reason code, never the message (it may embed document text)."""
+
+    def __init__(self, error_type: object, reason: object = None) -> None:
+        self.error_type = (
+            error_type
+            if isinstance(error_type, str) and _SAFE_TYPE.fullmatch(error_type)
+            else "unknown"
+        )
+        self.reason = reason if isinstance(reason, str) and _SAFE_REASON.fullmatch(reason) else None
+        suffix = f":{self.reason}" if self.reason else ""
+        super().__init__(f"child_exception:{self.error_type}{suffix}")
 
 
 # --------------------------------------------------------------------------- JSON codec
@@ -179,9 +199,9 @@ def _target_inspect(path: str, methods: tuple[str, ...] = ("rule",)) -> Any:
 
 
 def _target_page_texts(path: str, methods: tuple[str, ...] = ("rule",)) -> Any:
-    from qurylys.retrieval.page_text import pdf_page_texts
+    from qurylys.retrieval.page_text import pdf_page_texts_covered
 
-    return pdf_page_texts(path, ocr="ocr" in methods)
+    return pdf_page_texts_covered(path, ocr="ocr" in methods).to_wire()
 
 
 def _target_package_text(path: str, methods: tuple[str, ...] = ("rule",)) -> Any:
@@ -224,7 +244,11 @@ def _child_main(argv: list[str]) -> int:
             }
         }
     except Exception as exc:
-        payload = {"err": {"kind": "exception", "type": type(exc).__name__}}
+        err: dict[str, Any] = {"kind": "exception", "type": type(exc).__name__}
+        reason = getattr(exc, "reason", None)  # opt-in safe code; never str(exc)
+        if isinstance(reason, str) and _SAFE_REASON.fullmatch(reason):
+            err["reason"] = reason
+        payload = {"err": err}
     try:
         text = json.dumps(payload)
     except MemoryError:
@@ -339,7 +363,7 @@ def _unwrap(payload: dict[str, Any]) -> Any:
     if kind == "pipeline":
         cls = TransientPipelineError if err.get("transient") else PermanentPipelineError
         raise cls(str(err.get("category", "pipeline_failed")), str(err.get("message", "")))
-    raise RuntimeError(f"child_exception:{err.get('type', 'unknown')}")
+    raise ChildException(err.get("type"), err.get("reason"))
 
 
 def _kill_group(pgid: int) -> None:

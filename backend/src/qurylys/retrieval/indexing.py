@@ -38,15 +38,17 @@ from sqlalchemy.orm import Session
 from qurylys.core.config import get_settings
 from qurylys.db.dispatch import claim_dispatch, release_dispatch
 from qurylys.db.models import Document, DocumentPage, ExtractionRun
+from qurylys.jobs.isolation import ChildException, IsolationError
 from qurylys.retrieval.chunking import Chunk, Corpus, chunk_plain_pages
 from qurylys.retrieval.embedder import E5_DIM, E5_REVISION, E5Embedder, Embedder
+from qurylys.retrieval.page_text import PageTextResult, safe_reason
 from qurylys.retrieval.store import QdrantIndex
 from qurylys.storage import Storage
 
 log = structlog.get_logger()
 
 SessionFactory = Callable[[], Session]
-TextSource = Callable[[Path, bool], Sequence[tuple[int, str]]]
+TextSource = Callable[[Path, bool], Sequence[tuple[int, str]] | PageTextResult]
 
 
 class IndexSettings(BaseSettings):
@@ -109,12 +111,12 @@ def ensure_project_docs_collection(index: QdrantIndex, dim: int = E5_DIM) -> Non
     index.ensure_collection(Corpus.PROJECT_DOCS, dim)
 
 
-def default_text_source(path: Path, ocr: bool) -> Sequence[tuple[int, str]]:
+def default_text_source(path: Path, ocr: bool) -> PageTextResult:
     s = get_settings()
     if not s.pipeline_isolation:
-        from qurylys.retrieval.page_text import pdf_page_texts
+        from qurylys.retrieval.page_text import pdf_page_texts_covered
 
-        return pdf_page_texts(path, ocr=ocr)
+        return pdf_page_texts_covered(path, ocr=ocr)
     from qurylys.jobs.isolation import run_isolated
 
     out = run_isolated(
@@ -125,7 +127,24 @@ def default_text_source(path: Path, ocr: bool) -> Sequence[tuple[int, str]]:
         wall_timeout_s=s.pipeline_wall_timeout_s,
         methods=("ocr",) if ocr else ("rule",),
     )
-    return list(out)
+    return PageTextResult.from_wire(out)
+
+
+def safe_error_code(exc: BaseException) -> str:
+    """Class name plus a stable reason code; never ``str(exc)`` (may embed document text / SQL
+    parameters). E.g. ``IsolationError:memory``, ``ChildException:TextExtractionIncomplete:
+    text_incomplete:inspect``."""
+    name = type(exc).__name__
+    kind = getattr(exc, "kind", None)  # IsolationError: timeout | cpu | memory | crashed | ...
+    if isinstance(exc, ChildException):
+        parts = [exc.reason]
+        name = f"{name}:{exc.error_type}"  # both already validated identifiers
+    elif isinstance(exc, IsolationError):
+        parts = [kind if isinstance(kind, str) else None]
+    else:
+        parts = [getattr(exc, "reason", None)]
+    tail = ":".join(r for r in (safe_reason(p) for p in parts) if r)
+    return f"{name}:{tail}"[:200] if tail else name
 
 
 def build_chunks(
@@ -166,6 +185,7 @@ class IndexResult:
     chunks: int = 0
     embed_s: float = 0.0
     total_s: float = 0.0
+    coverage_note: str | None = None  # "partial:<reason>:<done>/<total>" for a bounded prefix
 
 
 def _set_state(session_factory: SessionFactory, document_id: uuid.UUID, **values: object) -> None:
@@ -229,7 +249,9 @@ def index_document(
         s.commit()
 
     try:
-        pages = text_source(storage.local_path("originals", key), needs_ocr)
+        source = text_source(storage.local_path("originals", key), needs_ocr)
+        pages = source.pages if isinstance(source, PageTextResult) else source
+        coverage_note = source.coverage_note() if isinstance(source, PageTextResult) else None
         chunks = build_chunks(
             pages,
             project_id=project_id,
@@ -265,20 +287,28 @@ def index_document(
             doc.indexed_run_id = run_id
             doc.indexed_chunk_count = len(chunks)
             doc.indexed_at = datetime.now(UTC)
-            doc.index_error = None
+            # Bounded prefix: still "indexed" (UI contract unchanged) but never silent: the
+            # structured note lives in index_error, which is document-text-free by construction.
+            doc.index_error = coverage_note
             s.commit()
     except Exception as exc:
-        # Type name only: exception text may embed document text / SQL parameters.
-        _set_state(
-            session_factory, document_id, index_status="failed", index_error=type(exc).__name__
-        )
-        log.error("index.failed", document_id=str(document_id), exc_type=type(exc).__name__)
+        # Class + stable reason code only: exception text may embed document text / SQL params.
+        code = safe_error_code(exc)
+        _set_state(session_factory, document_id, index_status="failed", index_error=code)
+        log.error("index.failed", document_id=str(document_id), exc_type=type(exc).__name__,
+                  error_code=code)  # fmt: skip
         raise
     total = time.perf_counter() - t0
     log.info(
-        "index.done", document_id=str(document_id), chunks=len(chunks), embed_s=round(embed_s, 2)
+        "index.done",
+        document_id=str(document_id),
+        chunks=len(chunks),
+        embed_s=round(embed_s, 2),
+        coverage=coverage_note or "complete",
     )
-    return IndexResult("indexed", len(chunks), embed_s, total)
+    if coverage_note:
+        log.warning("index.partial", document_id=str(document_id), coverage=coverage_note)
+    return IndexResult("indexed", len(chunks), embed_s, total, coverage_note)
 
 
 def remove_document_index(

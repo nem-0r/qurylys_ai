@@ -314,3 +314,56 @@ def test_ensure_collection_idempotent(index: QdrantIndex) -> None:
     indexing.ensure_project_docs_collection(index, EMB.dim)
     indexing.ensure_project_docs_collection(index, EMB.dim)
     assert index.count(Corpus.PROJECT_DOCS) == 0
+
+
+def test_document_above_page_cap_is_indexed_as_explicit_partial(
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+    index: QdrantIndex,
+) -> None:
+    """Regression: >500 pages (synthetic, generated here) failed with a bare RuntimeError."""
+    from qurylys.document_processing.pipeline import DEFAULT_MAX_PAGES
+
+    total = DEFAULT_MAX_PAGES + 7
+    pdf = pymupdf.open()  # type: ignore[no-untyped-call]
+    for i in range(total):
+        pdf.new_page(width=300, height=300).insert_text((20, 50), f"estimate row {i} concrete")
+    pid = client.post("/api/v1/projects", json={"name": "Big"}).json()["id"]
+    doc_id, job_id = make_doc(client, pid, pdf.tobytes(), "big.pdf")
+    run = process(session_factory, storage, job_id)
+
+    res = do_index(session_factory, storage, index, doc_id, run)  # real isolated child
+
+    assert res.status == "indexed" and res.chunks >= DEFAULT_MAX_PAGES
+    assert res.coverage_note == f"partial:limit_exceeded:pages:{DEFAULT_MAX_PAGES}/{total}"
+    doc = state_of(session_factory, doc_id)
+    assert doc.index_status == "indexed"
+    assert doc.index_error == res.coverage_note
+    assert doc.indexed_chunk_count == res.chunks
+
+
+def test_failed_index_stores_class_and_reason_not_text(
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+    index: QdrantIndex,
+) -> None:
+    from qurylys.retrieval.page_text import TextExtractionIncomplete
+
+    doc_id, job_id = make_doc(
+        client,
+        client.post("/api/v1/projects", json={"name": "F"}).json()["id"],
+        pdf_with("some private words"),
+        "f.pdf",
+    )
+    run = process(session_factory, storage, job_id)
+
+    def boom(_p: Path, _ocr: bool) -> list[tuple[int, str]]:
+        raise TextExtractionIncomplete("text_incomplete:inspect")
+
+    with pytest.raises(TextExtractionIncomplete):
+        do_index(session_factory, storage, index, doc_id, run, text_source=boom)
+    doc = state_of(session_factory, doc_id)
+    assert doc.index_status == "failed"
+    assert doc.index_error == "TextExtractionIncomplete:text_incomplete:inspect"
