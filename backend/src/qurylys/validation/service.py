@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -660,6 +660,76 @@ def latest_run(session: Session, project_id: uuid.UUID) -> ValidationRun | None:
         .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())
         .limit(1)
     )
+
+
+_SEVERITY_RANK = {"info": 0, "warning": 1, "error": 2}
+
+
+def field_validation_statuses(
+    session: Session,
+    project_id: uuid.UUID,
+    document_id: uuid.UUID,
+    extraction_run_id: uuid.UUID,
+    fields: Sequence[ExtractedField],
+    review_seq: Mapping[str, int],
+) -> dict[uuid.UUID, str]:
+    """Per-field badge: ok | warning | error | unchecked, with a fixed number of queries.
+
+    Based on the newest COMPLETED validation run. A field is "unchecked" when there is no such
+    run or the run's input manifest differs from the field's current inputs (other extraction
+    run of the document, or another review seq): its conclusions are then stale. Otherwise the
+    most severe open/confirmed finding of that run wins; findings link to fields via the link
+    table (possibly of an older extraction run: matched by field_name) or by document_id +
+    affected_fields.
+    """
+    unchecked = {f.id: "unchecked" for f in fields}
+    run = session.scalar(
+        select(ValidationRun)
+        .where(ValidationRun.project_id == project_id, ValidationRun.status == "completed")
+        .order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc())
+        .limit(1)
+    )
+    manifest = (run.counts or {}).get("input_manifest") if run is not None else None
+    if run is None or not isinstance(manifest, dict):
+        return unchecked
+    if [str(document_id), str(extraction_run_id)] not in [
+        [d[0], d[2]] for d in manifest.get("documents", []) if len(d) == 3
+    ]:
+        return unchecked
+    seen_seq = {
+        name: int(seq) for doc, name, seq in manifest.get("reviews", []) if doc == str(document_id)
+    }
+    worst: dict[str, int] = {}
+    live = ("open", "confirmed")
+    for severity, names in session.execute(
+        select(ValidationFinding.severity, ValidationFinding.affected_fields).where(
+            ValidationFinding.validation_run_id == run.id,
+            ValidationFinding.document_id == document_id,
+            ValidationFinding.status.in_(live),
+        )
+    ):
+        for name in names:
+            worst[name] = max(worst.get(name, 0), _SEVERITY_RANK[severity])
+    for severity, name in session.execute(
+        select(ValidationFinding.severity, ExtractedField.field_name)
+        .join(FindingField, FindingField.finding_id == ValidationFinding.id)
+        .join(ExtractedField, ExtractedField.id == FindingField.extracted_field_id)
+        .join(ExtractionRun, ExtractionRun.id == ExtractedField.extraction_run_id)
+        .where(
+            ValidationFinding.validation_run_id == run.id,
+            ValidationFinding.status.in_(live),
+            ExtractionRun.document_id == document_id,
+        )
+    ):
+        worst[name] = max(worst.get(name, 0), _SEVERITY_RANK[severity])
+    out: dict[uuid.UUID, str] = {}
+    for f in fields:
+        if seen_seq.get(f.field_name, 0) != review_seq.get(f.field_name, 0):
+            out[f.id] = "unchecked"
+            continue
+        rank = worst.get(f.field_name, 0)
+        out[f.id] = "error" if rank == 2 else "warning" if rank == 1 else "ok"
+    return out
 
 
 def update_finding_status(

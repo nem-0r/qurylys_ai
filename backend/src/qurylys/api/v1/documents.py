@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Sequence
 from contextlib import suppress
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, cast
 
 import structlog
 from fastapi import APIRouter, Depends, File, Form, Header, Request, Response, UploadFile
@@ -302,6 +302,7 @@ def _field_out(
     field: ExtractedField,
     reviews: list[FieldReview],
     reviewed_prediction: dict[uuid.UUID, str | None],
+    validation_status: str = "unchecked",
 ) -> FieldOut:
     """`reviews` are the newest reviews of this field's (document, field_name), ordered by seq."""
     latest = reviews[-1] if reviews else None
@@ -342,6 +343,7 @@ def _field_out(
             )
             for e in field.evidence
         ],
+        validation_status=cast(Any, validation_status),
         reviews=[_review_out(r, vt) for r in reviews],
         reviews_truncated=latest is not None and latest.seq > len(reviews),
     )
@@ -354,7 +356,7 @@ def get_fields(document_id: uuid.UUID, db: Db, run_id: uuid.UUID | None = None) 
     Reviews belong to (document, field_name), so they survive reprocessing; a new prediction
     that differs from a reviewed value is returned as `candidate_value`.
     """
-    get_document_or_404(db, document_id)
+    document = get_document_or_404(db, document_id)
     if run_id is None:
         run_id = db.scalar(
             select(ProcessingJob.current_run_id)
@@ -411,9 +413,20 @@ def get_fields(document_id: uuid.UUID, db: Db, run_id: uuid.UUID | None = None) 
             )
         )
     }
+    statuses = validation_service.field_validation_statuses(
+        db,
+        document.project_id,
+        document_id,
+        run_id,
+        fields,
+        {name: rs[-1].seq for name, rs in reviews.items() if rs},
+    )
     return FieldsOut(
         extraction_run_id=run_id,
-        fields=[_field_out(f, reviews[f.field_name], reviewed_prediction) for f in fields],
+        fields=[
+            _field_out(f, reviews[f.field_name], reviewed_prediction, statuses[f.id])
+            for f in fields
+        ],
     )
 
 
