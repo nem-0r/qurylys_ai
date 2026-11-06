@@ -62,6 +62,9 @@ Do not launch another supervisor from a supervised session.
 If current ChatGPT model is unavailable, supervisor tries gpt-6.1-terra then gpt-6-astra;
 account limits still wait five hours. Other errors must be diagnosed honestly.
 
+## TOP PRIORITY -1 — REAL DOCUMENTS (owner request 2026-11-06)
+Do `.orchestrator/REAL_DOCS_TASK.md` first. Read `.orchestrator/CLAUDE_TO_CODEX.md` at the start of EVERY iteration and follow it; report in `.orchestrator/codex_reports/REAL_DOCS_STATUS.md`.
+
 ## TOP PRIORITY 0 — live recheck leftovers (.orchestrator/QA_RECHECK.md, 2026-11-06)
 F-05/N-01 (/projects name column collapses to 59 px at 390 px — use a card/stacked layout on mobile, min column widths), F-07 (dropzone keeps "Файл принят." after completion and its inline stage list ignores the 4 succeeded stages — reuse the per-row stage data), F-20 (unnamed form fields on /research (6), /reviews (2), /assistant (1), /projects search (1)), N-04 (KK elapsed time decimal comma like RU), N-05 (localize the native file input text in KK via a custom label/button).
 Backend is changing review start to async (202 + status starting|pending_decision|completed|failed, poll GET /reviews/{id}) and assistant field tools to return reviewed current_value — adopt in the UI once present in backend/src/qurylys/api/v1/reviews.py (show progress while starting).
