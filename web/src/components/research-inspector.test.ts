@@ -15,15 +15,22 @@ it("loads raw output only after opening the selected call", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
   const flush = async () => { await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); }); };
+  // Poll instead of relying on a fixed delay: under CPU load async query work can take longer.
+  const until = async (check: () => boolean, timeout = 3000) => {
+    const start = Date.now();
+    while (!check() && Date.now() - start < timeout) await flush();
+  };
   try {
     await act(async () => root.render(createElement(QueryClientProvider, { client }, createElement(CallsInspector, { id: "run-a", live: false, repetitions: 1 })))); await flush();
     expect(calls).toHaveBeenCalledExactlyOnceWith("run-a", { cursor: null, include_raw: false, limit: 50 });
     expect(document.body.textContent).not.toContain("Synthetic raw model output");
-    await act(async () => host.querySelector<HTMLButtonElement>(".research-call-row button")!.click()); await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>(".research-call-row button")!.click());
+    await until(() => (document.querySelector('[role="dialog"]')?.textContent ?? "").includes("Synthetic raw model output"));
     expect(calls.mock.calls.filter(([, options]) => options?.include_raw)).toHaveLength(1);
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Synthetic raw model output");
     call = { ...call, status: "terminal", outcome: "ok" };
-    await act(async () => { client.setQueryData(["research-calls", "run-a"], { pages: [{ items: [call], next_cursor: null }], pageParams: [null] }); }); await flush();
+    await act(async () => { client.setQueryData(["research-calls", "run-a"], { pages: [{ items: [call], next_cursor: null }], pageParams: [null] }); });
+    await until(() => (document.querySelector('[role="dialog"]')?.textContent ?? "").includes("Final synthetic raw model output"));
     expect(calls.mock.calls.filter(([, options]) => options?.include_raw)).toHaveLength(2);
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Final synthetic raw model output");
   } finally { await act(async () => root.unmount()); client.clear(); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); }

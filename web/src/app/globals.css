@@ -1096,6 +1096,18 @@ summary {
 .field-heading h3 {
   font-size: 12px;
 }
+.field-validation-reasons {
+  margin-top: 12px;
+  padding: 12px;
+  border-left: 3px solid var(--warning);
+  background: var(--warning-bg);
+  overflow-wrap: anywhere;
+}
+.field-validation-error { border-color: var(--danger); background: var(--danger-bg); }
+.field-validation-reasons h4 { margin: 0 0 8px; font-size: 12px; }
+.field-validation-reasons ul { padding-left: 18px; }
+.field-validation-reasons li + li { margin-top: 10px; }
+.field-validation-reasons p { margin: 4px 0 0; font-size: 12px; }
 .field-value {
   font-size: 21px;
   font-weight: 500;

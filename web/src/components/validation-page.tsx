@@ -17,11 +17,12 @@ import { StatusSummary } from "./ui/status-summary";
 import { Button } from "./ui/button";
 import { validationActionKey } from "@/lib/validation";
 
-export function ValidationResults({ data }: { data: FindingsPage }) {
-  const { t, formatLocale } = useI18n();
+export function ValidationResults({ data, findingId }: { data: FindingsPage; findingId?: string }) {
+  const { t, formatLocale, locale } = useI18n();
   if (!data.run) return <Empty title={t.validation.notRun} />;
   const run = data.run;
-  const categories = [...FINDING_CATEGORIES, ...new Set(data.items.map((f) => f.category).filter((c) => !FINDING_CATEGORIES.includes(c as FindingCategory)))];
+  const items = findingId ? data.items.filter((finding) => finding.id === findingId) : data.items;
+  const categories = [...FINDING_CATEGORIES, ...new Set(items.map((f) => f.category).filter((c) => !FINDING_CATEGORIES.includes(c as FindingCategory)))].filter((category) => !findingId || items.some((finding) => finding.category === category));
   return <>
     <section className="panel validation-run" aria-label={t.validation.run}>
       <h2>{t.validation.run}: <Badge tone={statusTone(VALIDATION_RUN_TONES, run.status)} live={run.status === "running"}>{enumLabel(t.validation.runStatuses, run.status, t.ui.unknownStatus)}</Badge></h2>
@@ -37,8 +38,9 @@ export function ValidationResults({ data }: { data: FindingsPage }) {
     </section>
     <StatusSummary label={t.ui.findingStatuses} items={Object.entries(data.counts.by_status).map(([status, count]) => ({ key: status, label: enumLabel(t.validation.statuses, status, t.ui.unknownStatus), count, tone: statusTone(FINDING_TONES, status) }))} />
     <div className="findings-groups">
+      {findingId && <p role="status">{items.length ? (locale === "kk" ? "Таңдалған ескерту" : "Выбранное замечание") : (locale === "kk" ? "Бұл тексеруде ескерту табылмады." : "Замечание не найдено в текущей проверке.")} <Link className="text-link" href={`/validation?${new URLSearchParams({ project: run.project_id })}`}>{t.validation.title}</Link></p>}
       {categories.map((category) => {
-        const findings = data.items.filter((f) => f.category === category);
+        const findings = items.filter((f) => f.category === category);
         return <section key={category} className="panel">
           <div className="panel-toolbar"><h2>{enumLabel(t.validation.categories, category, t.ui.unknownCategory)}</h2><span className="count">{findings.length.toLocaleString(formatLocale)}</span></div>
           {!findings.length ? <div className="quiet-empty">{t.validation.empty}</div> : findings.map((finding) => <FindingCard key={finding.id} finding={finding} />)}
@@ -48,7 +50,7 @@ export function ValidationResults({ data }: { data: FindingsPage }) {
   </>;
 }
 
-function ValidationProject({ projectId }: { projectId: string }) {
+function ValidationProject({ projectId, findingId }: { projectId: string; findingId?: string }) {
   const { t } = useI18n();
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["findings", projectId], queryFn: () => api.findings(projectId) });
@@ -77,16 +79,17 @@ function ValidationProject({ projectId }: { projectId: string }) {
     {USE_MOCKS && <p className="dataset-note">{t.validation.mockNote}</p>}
     <ApiProblem error={mutation.error} />
     {mutation.error && (!(mutation.error instanceof ApiError) || mutation.error.status >= 500) && <p role="status" className="small muted">{t.validation.runUncertain}</p>}
-    {query.isPending ? <Loading /> : query.isError ? <ErrorState retry={query.refetch} error={query.error} /> : <ValidationResults data={query.data} />}
+    {query.isPending ? <Loading /> : query.isError ? <ErrorState retry={query.refetch} error={query.error} /> : <ValidationResults data={query.data} findingId={findingId} />}
   </>;
 }
 
-export function ValidationPage() {
+export function ValidationPage({ projectId: requestedProjectId, findingId }: { projectId?: string; findingId?: string }) {
   const { t } = useI18n();
   const workspace = useWorkspace();
+  const projectId = requestedProjectId || workspace.projectId;
   return <>
     <PageHeading title={t.validation.title} description={t.validation.subtitle} />
     <div className="notice"><Info size={18} aria-hidden="true" />{t.validation.note}</div>
-    {workspace.isPending ? <Loading /> : workspace.isError ? <ErrorState retry={workspace.refetch} /> : !workspace.projectId ? <Empty title={t.common.noProject} /> : <ValidationProject key={workspace.projectId} projectId={workspace.projectId} />}
+    {!requestedProjectId && workspace.isPending ? <Loading /> : !requestedProjectId && workspace.isError ? <ErrorState retry={workspace.refetch} /> : !projectId ? <Empty title={t.common.noProject} /> : <ValidationProject key={projectId} projectId={projectId} findingId={findingId} />}
   </>;
 }

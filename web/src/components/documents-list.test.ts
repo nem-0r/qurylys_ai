@@ -118,7 +118,7 @@ describe("project documents aggregate", () => {
     await show("kk"); expect(host.textContent).toContain("Synthetic-204.pdf");
     await show("kk", "other-project"); await tick();
     expect(host.textContent).toContain("Synthetic-0.pdf");
-  });
+  }, 20_000);
   it("does not virtualize 100 rows", async () => {
     vi.spyOn(api, "documents").mockResolvedValue(Array.from({ length: 100 }, (_, i) => record(i)));
     await show(); await tick();

@@ -9,6 +9,7 @@ import { displayFieldValue } from "@/lib/field-values";
 import { FieldValueInputs, correctionValue } from "./field-value-inputs";
 import { ApiProblem } from "./api-problem";
 import { FieldReviewHistory } from "./field-review-history";
+import { FieldValidationFindings } from "./field-validation-findings";
 import { Badge, EvidenceBadge, MethodBadge } from "./ui/badge";
 import { locatedFieldEvidence } from "@/lib/evidence";
 import { statusTone, VALIDATION_TONES } from "@/lib/status";
@@ -17,6 +18,7 @@ import { Dialog, DialogContent } from "./ui/dialog";
 interface FieldCardProps {
   field: ExtractedField;
   documentId: string;
+  projectId?: string;
   onSource: () => void;
   active: boolean;
 }
@@ -29,6 +31,7 @@ export function FieldCard(props: FieldCardProps) {
 function FieldCardContent({
   field,
   documentId,
+  projectId,
   onSource,
   active,
 }: FieldCardProps) {
@@ -95,11 +98,12 @@ function FieldCardContent({
         <h3>{label}</h3>
         {latestReview ? <Badge tone={statusTone({ approve: "success", correct: "info", reject: "danger" }, latestReview.action)}>
           {enumLabel({ approve: t.analyzer.approved, correct: t.analyzer.corrected, reject: t.ui.rejected }, latestReview.action, t.ui.unknownResult)}
-        </Badge> : <Badge
+        </Badge> : null}
+        <Badge
           tone={statusTone(VALIDATION_TONES, field.validation_status)}
         >
           {enumLabel({ ok: t.ui.checked, warning: t.ui.needsReview, error: t.ui.finding, unchecked: t.ui.unchecked }, field.validation_status, t.ui.unknownStatus)}
-        </Badge>}
+        </Badge>
       </div>
       <div className="field-value tabular-nums">
         {latestReview?.action === "reject" && field.current_value === null ? t.ui.rejected : value(field.current_value)}
@@ -124,8 +128,10 @@ function FieldCardContent({
         <EvidenceBadge field={field} />
         {field.current_value === null && field.normalized_value === null && field.review_seq === 0 && <Badge>{t.ui.notFound}</Badge>}
         {field.review_seq === 0 && <Badge>{t.ui.reviewPending}</Badge>}
-        {latestReview && <span className="small muted">{locale === "kk" ? "Автоматты тексеру" : "Автопроверка"}: {enumLabel({ ok: t.ui.checked, warning: t.ui.needsReview, error: t.ui.finding, unchecked: t.ui.unchecked }, field.validation_status, t.ui.unknownStatus)}</span>}
       </div>
+      {projectId && (field.validation_status === "warning" || field.validation_status === "error") && (
+        <FieldValidationFindings projectId={projectId} field={field} />
+      )}
       {field.reviews.length > 0 && (
         <p className="small muted">
           {t.analyzer.originalValue}: {value(field.normalized_value)}

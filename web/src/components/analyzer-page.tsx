@@ -169,6 +169,7 @@ export function AnalyzerDocument({
                 key={field.id}
                 field={field}
                 documentId={id}
+                projectId={document.data.project_id}
                 active={(currentSelection?.id ?? fieldId) === field.id}
                 onSource={() => {
                   const location = locatedFieldEvidence(field);

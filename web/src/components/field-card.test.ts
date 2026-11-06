@@ -5,7 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { api, ApiError } from "@/lib/api/client";
-import type { ExtractedField, Review } from "@/lib/api/types";
+import type { ExtractedField, Finding, FindingsPage, Review } from "@/lib/api/types";
+import { findingCopy, findingRuleLabel } from "@/lib/finding-copy";
 import { dictionaries, type Locale } from "@/lib/locale-store";
 import { LocalePreview } from "./i18n-provider";
 import { FieldCard } from "./field-card";
@@ -26,9 +27,9 @@ function deferred<T>() {
 }
 let root: Root, container: HTMLDivElement, client: QueryClient;
 let review: MockInstance<typeof api.review>;
-async function show(field = original, documentId = "doc-a", locale: Locale = "ru") {
+async function show(field = original, documentId = "doc-a", locale: Locale = "ru", projectId?: string) {
   await act(async () => root.render(createElement(LocalePreview, { locale },
-    createElement(QueryClientProvider, { client }, createElement(FieldCard, { field, documentId, active: false, onSource: () => {} })))));
+    createElement(QueryClientProvider, { client }, createElement(FieldCard, { field, documentId, projectId, active: false, onSource: () => {} })))));
 }
 function button(text: string) {
   const found = [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent === text);
@@ -53,13 +54,57 @@ afterEach(async () => {
 });
 
 describe("Analyzer field decision lifecycle", () => {
+  it.each(["ru", "kk"] as const)("keeps corrected review and warning/error validation chips prominent in %s", async (locale) => {
+    for (const status of ["warning", "error", "ok", "unchecked"] as const) {
+      await show({ ...original, validation_status: status, reviews: [{ ...receipt, action: "correct" }] }, "doc-a", locale);
+      const heading = container.querySelector(".field-heading")!;
+      expect(heading.textContent).toContain(dictionaries[locale].analyzer.corrected);
+      expect(heading.querySelector(".badge-info")).not.toBeNull();
+      const tone = { warning: "warning", error: "danger", ok: "success", unchecked: "neutral" }[status];
+      const badge = heading.querySelector(`.badge-${tone}`)!;
+      expect(badge).not.toBeNull();
+      expect(badge.querySelector("svg")).not.toBeNull();
+    }
+  });
+  it.each(["ru", "kk"] as const)("lists all linked reasons by field ID, including cross-document findings, in %s", async (locale) => {
+    const finding = {
+      id: "compare/a", project_id: "project/a", document_id: "another-document",
+      rule_id: "compare.contract_boq_total.v1", explanation: "Backend comparison", details: {},
+      affected_field_ids: [original.id], severity: "warning", status: "open",
+    } as Finding;
+    const second = { ...finding, id: "second", rule_id: "future.rule.v1", explanation: "Specific reason <script>" };
+    const findings = vi.spyOn(api, "findings").mockResolvedValue({ items: [finding, second,
+      { ...finding, id: "unrelated", affected_field_ids: ["other-field"], affected_fields: [original.field_name] },
+    ] } as FindingsPage);
+    await show({ ...original, validation_status: "warning", reviews: [{ ...receipt, action: "correct" }] }, "doc-a", locale, "project/a");
+    await flush();
+    expect(findings).toHaveBeenCalledWith("project/a");
+    const reasons = container.querySelector(".field-validation-reasons")!;
+    expect(reasons.querySelectorAll("li")).toHaveLength(2);
+    expect(reasons.textContent).toContain(findingRuleLabel(finding.rule_id, locale));
+    expect(reasons.textContent).toContain(findingCopy(finding, locale).text);
+    expect(reasons.textContent).toContain(second.explanation);
+    expect(reasons.querySelector("script")).toBeNull();
+    const params = new URL(reasons.querySelector("a")!.href).searchParams;
+    expect(params.get("project")).toBe("project/a");
+    expect(params.get("finding")).toBe("compare/a");
+    await show({ ...original, validation_status: "ok" }, "doc-a", locale, "project/a");
+    expect(container.querySelector(".field-validation-reasons")).toBeNull();
+  });
+  it("shows a retryable findings error and an explicit empty reason instead of inventing a cause", async () => {
+    const findings = vi.spyOn(api, "findings").mockRejectedValue(new Error("offline"));
+    await show({ ...original, validation_status: "error" }, "doc-a", "ru", "p"); await flush();
+    expect(container.querySelector(".field-validation-reasons .feedback.error")).not.toBeNull();
+    findings.mockResolvedValue({ items: [] } as unknown as FindingsPage);
+    await act(async () => { await client.refetchQueries({ queryKey: ["findings", "p"] }); }); await flush();
+    expect(container.querySelector(".field-validation-reasons")?.textContent).toContain("Связанное с этим полем замечание не найдено");
+  });
   it.each(["approve", "correct", "reject"] as const)("places the latest %s decision in the card heading", async (action) => {
     await show({ ...original, current_value: action === "reject" ? null : original.current_value, reviews: [{ ...receipt, action }] });
     const t = dictionaries.ru;
     const label = action === "approve" ? t.analyzer.approved : action === "correct" ? t.analyzer.corrected : t.ui.rejected;
     expect(container.querySelector(".field-heading")?.textContent).toContain(label);
-    expect(container.querySelector(".field-heading")?.textContent).not.toContain(t.ui.unchecked);
-    expect(container.querySelector(".field-statuses")?.textContent).toContain("Автопроверка");
+    expect(container.querySelector(".field-heading")?.textContent).toContain(t.ui.unchecked);
     if (action === "reject") expect(container.querySelector(".field-value")?.textContent).toBe(t.ui.rejected);
   });
   it.each(["ru", "kk"] as const)("disables a previously approved field in %s while keeping correction/rejection available", async (locale) => {

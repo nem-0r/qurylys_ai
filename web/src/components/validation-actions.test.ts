@@ -68,6 +68,14 @@ afterEach(async () => {
 });
 
 describe("validation action lifecycle", () => {
+  it("opens a linked finding in its own project even when the active workspace differs", async () => {
+    const linked = { ...finding, id: "linked-finding", project_id: "linked-project", explanation: "Linked project reason" };
+    vi.mocked(api.findings).mockResolvedValue({ ...page, run: { ...run, project_id: linked.project_id }, items: [linked, { ...finding, explanation: "Unrelated reason" }] });
+    await show(createElement(ValidationPage, { projectId: linked.project_id, findingId: linked.id })); await flush();
+    expect(api.findings).toHaveBeenCalledWith(linked.project_id);
+    expect(host.textContent).toContain("Linked project reason");
+    expect(host.textContent).not.toContain("Unrelated reason");
+  });
   it("sends one validation POST for rapid clicks before React renders pending state", async () => {
     const response = deferred<ValidationRun>(); vi.mocked(api.validate).mockReturnValue(response.promise);
     await show(); const start = button(dictionaries.ru.validation.start);

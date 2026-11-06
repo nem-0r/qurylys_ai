@@ -21,6 +21,16 @@ const finding: Finding = {
 const page: FindingsPage = { items: [], next_cursor: null, counts: { total: 0, by_category: {}, by_severity: {}, by_status: {} }, run: { id: "run", project_id: "p", status: "completed", rules_version: "v1", counts: null, error: null, created_at: finding.created_at, finished_at: finding.created_at } };
 
 describe("validation presentation", () => {
+  it.each(["ru", "kk"] as const)("filters to the linked finding and provides a project-scoped way back in %s", (locale) => {
+    const data = { ...page, items: [finding, { ...finding, id: "other", rule_id: "future", explanation: "Unrelated reason" }] };
+    const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(ValidationResults, { data, findingId: finding.id })));
+    expect(html).toContain(finding.rule_id);
+    expect(html).not.toContain("Unrelated reason");
+    expect(html).toContain('/validation?project=p');
+    const missing = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(ValidationResults, { data, findingId: "missing" })));
+    expect(missing).not.toContain(finding.rule_id);
+    expect(missing).toContain(locale === "kk" ? "ескерту табылмады" : "Замечание не найдено");
+  });
   it.each(["ru", "kk"] as const)("formats the main validation timestamp consistently in %s", (locale) => {
     const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(ValidationResults, { data: page })));
     expect(html).toContain("01.01.2026"); expect(html.replace(/<[^>]*>/g, "")).not.toContain("2026-01-01");

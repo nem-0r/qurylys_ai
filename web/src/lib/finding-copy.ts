@@ -3,6 +3,30 @@ import type { Locale } from "./locale-store";
 import { formatAmount, formatDecimal } from "./decimal";
 
 type Pair = readonly [string, string];
+const ruleLabels: Record<string, Pair> = {
+  "boq.unparseable_number.v1": ["Распознавание числа", "Санды тану"],
+  "boq.number_ambiguous.v1": ["Неоднозначное число", "Бірмәнді емес сан"],
+  "boq.missing_value.v1": ["Обязательные значения", "Міндетті мәндер"],
+  "boq.line_arithmetic.v1": ["Арифметика позиции", "Позиция арифметикасы"],
+  "boq.nonpositive.v1": ["Положительные значения", "Оң мәндер"],
+  "boq.unknown_unit.v1": ["Единица измерения", "Өлшем бірлігі"],
+  "boq.duplicate_code.v1": ["Повтор номера позиции", "Позиция нөмірінің қайталануы"],
+  "boq.no_lines.v1": ["Позиции ведомости", "Ведомость позициялары"],
+  "boq.total_missing.v1": ["Итог ведомости", "Ведомость қорытындысы"],
+  "boq.sum_skipped.v1": ["Полнота суммы позиций", "Позициялар сомасының толықтығы"],
+  "boq.sum_total.v1": ["Сумма позиций и итог", "Позициялар сомасы мен қорытынды"],
+  "boq.subtotal.v1": ["Подитог раздела", "Бөлімнің аралық қорытындысы"],
+  "boq.vat_total.v1": ["Итог с НДС", "ҚҚС-пен қорытынды"],
+  "boq.vat_rate.v1": ["Ставка НДС", "ҚҚС мөлшерлемесі"],
+  "contract.number_homoglyph.v1": ["Символы номера договора", "Шарт нөмірінің таңбалары"],
+  "llm.unlocated.v1": ["Источник значения", "Мәннің дереккөзі"],
+  "rule_error.v1": ["Ошибка выполнения правил", "Ережелерді орындау қатесі"],
+  "compare.selection.v1": ["Выбор документов для сравнения", "Салыстыру үшін құжаттарды таңдау"],
+  "compare.contract_boq_total.v1": ["Сумма договора и ведомости", "Шарт пен ведомость сомасы"],
+};
+export function findingRuleLabel(ruleId: string, locale: Locale): string {
+  return ruleLabels[ruleId]?.[locale === "kk" ? 1 : 0] ?? `${locale === "kk" ? "Ереже" : "Правило"}: ${ruleId}`;
+}
 export type FindingCopyInput = Pick<Finding, "rule_id" | "explanation"> & Partial<Pick<Finding, "details" | "affected_lines" | "category">>;
 const ruleText: Record<string, Pair> = {
   "boq.unparseable_number.v1": ["Значение не распознано как число. Арифметическая проверка строки пропущена.", "Мән сан ретінде танылмады. Жолдың арифметикалық тексеруі өткізілмеді."],
