@@ -7,11 +7,13 @@ call from ``experiment_config`` (``model_seed + r`` included), asks the provider
 provider with exactly that config and refuses to call if the provider reports anything else.
 """
 
+import math
 import re
 from typing import Any
 
 from qurylys.db.research_models import ExperimentConfig
 from qurylys.inference.base import ModelConfig
+from qurylys.research.limits import DEFAULT_LEASE_S, INVOCATION_MARGIN_S, MAX_ATTEMPTS
 
 # Keys accepted in experiment_config.params. Anything else would be silently ignored by the
 # invocation, so it is refused (freeze) / fails the run (draft) instead.
@@ -39,11 +41,64 @@ def params_problems(params: dict[str, Any] | None, *, frozen: bool) -> list[str]
         problems += [
             f"params.{k} must be stated explicitly" for k in REQUIRED_FROZEN_PARAMS if k not in p
         ]
+    effective = {**DEFAULTS, **p}
+    numeric: dict[str, float] = {}
+    for key in ("temperature", "top_p", "timeout_s"):
+        value = effective[key]
+        try:
+            valid = (
+                not isinstance(value, bool)
+                and isinstance(value, int | float)
+                and math.isfinite(value)
+            )
+        except (ValueError, OverflowError):
+            valid = False
+        if not valid:
+            problems.append(f"params.{key} must be a finite number")
+        else:
+            numeric[key] = float(value)
+    if "temperature" in numeric and not 0 <= numeric["temperature"] <= 2:
+        problems.append("params.temperature must be between 0 and 2")
+    if "top_p" in numeric and not 0 < numeric["top_p"] <= 1:
+        problems.append("params.top_p must be > 0 and <= 1")
+    if "timeout_s" in numeric and numeric["timeout_s"] <= 0:
+        problems.append("params.timeout_s must be > 0")
+    output = effective["max_output_tokens"]
+    if isinstance(output, bool) or not isinstance(output, int) or output < 1:
+        problems.append("params.max_output_tokens must be a positive integer")
     retry = p.get("retry", DEFAULT_RETRY)
     if not isinstance(retry, dict) or set(retry) - RETRY_KEYS:
         problems.append("params.retry must be {max_attempts, backoff_base_s}")
-    elif int(retry.get("max_attempts", 1)) < 1:
-        problems.append("params.retry.max_attempts must be >= 1")
+    else:
+        attempts = retry.get("max_attempts", DEFAULT_RETRY["max_attempts"])
+        backoff = retry.get("backoff_base_s", DEFAULT_RETRY["backoff_base_s"])
+        good_attempts = (
+            not isinstance(attempts, bool)
+            and isinstance(attempts, int)
+            and 1 <= attempts <= MAX_ATTEMPTS
+        )
+        if not good_attempts:
+            problems.append(
+                f"params.retry.max_attempts must be an integer from 1 to {MAX_ATTEMPTS}"
+            )
+        try:
+            good_backoff = (
+                not isinstance(backoff, bool)
+                and isinstance(backoff, int | float)
+                and math.isfinite(backoff)
+                and backoff >= 0
+            )
+        except (ValueError, OverflowError):
+            good_backoff = False
+        if not good_backoff:
+            problems.append("params.retry.backoff_base_s must be a finite nonnegative number")
+        if good_attempts and good_backoff and numeric.get("timeout_s", 0) > 0:
+            # Two protocol requests may occur on json_schema -> json_object fallback.
+            # This bounds DECLARED retry settings, not wall time: HTTP timeouts are
+            # per I/O. The independent PostgreSQL live-call lock prevents reclaim.
+            budget = 2 * attempts * numeric["timeout_s"] + backoff * (2 ** (attempts - 1) - 1)
+            if budget > DEFAULT_LEASE_S - INVOCATION_MARGIN_S:
+                problems.append("declared invocation retry budget exceeds the claim lease policy")
     if "extra" in p and not isinstance(p["extra"], dict):
         problems.append("params.extra must be an object")
     return problems
@@ -76,6 +131,9 @@ def model_identity_problems(
 
 
 def retry_policy(config: ExperimentConfig) -> tuple[int, float]:
+    problems = params_problems(config.params, frozen=False)
+    if problems:
+        raise ValueError("; ".join(problems))
     retry = {**DEFAULT_RETRY, **((config.params or {}).get("retry") or {})}
     return int(retry["max_attempts"]), float(retry["backoff_base_s"])
 
@@ -83,9 +141,9 @@ def retry_policy(config: ExperimentConfig) -> tuple[int, float]:
 def invocation_config(config: ExperimentConfig, seed: int | None) -> ModelConfig:
     """The exact ModelConfig of one research call (frozen params + per-call seed)."""
     p = dict(config.params or {})
-    unknown = set(p) - PARAM_KEYS
-    if unknown:
-        raise ValueError(f"unknown params keys {sorted(unknown)}")
+    problems = params_problems(p, frozen=False)
+    if problems:
+        raise ValueError("; ".join(problems))
     v = {**DEFAULTS, **p}
     return ModelConfig(
         provider=config.provider,

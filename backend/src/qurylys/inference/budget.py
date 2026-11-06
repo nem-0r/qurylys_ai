@@ -43,6 +43,7 @@ CHARS_PER_TOKEN_MEASURED_MIN = 1.26  # worst realistic text (digits/prose mix)
 FIT_CHARS_PER_TOKEN = 1.2  # context fitting: a little below the worst measured realistic text
 UPPER_CHARS_PER_TOKEN = 1.0  # digits only: the measured floor
 COST_SAFETY_FACTOR = 1.25  # extra margin on top of the floor for the cost upper bound
+BEST_CASE_CHARS_PER_TOKEN = 4.5  # most compressible text measured (repeated sentence: 3.5-4.3)
 ASTRAL_EXTRA_TOKENS = 3  # emoji/symbols outside the BMP cost several byte-level tokens each
 MESSAGE_OVERHEAD_TOKENS = 64  # chat template, role markers, response_format wrapper
 TRUNCATION_RATIO = 0.95  # prompt_tokens >= 95% of the window => the prompt was cut
@@ -180,9 +181,17 @@ class BudgetGuard:
             request.system + request.user + json.dumps(request.json_schema, ensure_ascii=False)
         )
         in_tokens = estimate_tokens_upper(payload) + MESSAGE_OVERHEAD_TOKENS
+        # The window is advisory metadata: the adapter sends the WHOLE payload, so it must not
+        # shrink the reservation. Instead the bound is enforced before sending: a payload that
+        # cannot possibly fit (even at the most compressible ratio) is refused (round-3 #9).
         window = self.config.extra.get("context_tokens")
         if isinstance(window, int) and window > 0:
-            in_tokens = min(in_tokens, window)
+            floor_tokens = math.ceil(len(payload) / BEST_CASE_CHARS_PER_TOKEN)
+            if floor_tokens > window:
+                raise BudgetExceededError(
+                    f"request (>= {floor_tokens} tokens) exceeds the configured context window "
+                    f"of {window} tokens; nothing was sent"
+                )
         in_tok = Decimal(in_tokens)
         out_tok = Decimal(self.config.max_output_tokens)
         return (in_tok * price.input_per_1m + out_tok * price.output_per_1m) / Decimal(1_000_000)

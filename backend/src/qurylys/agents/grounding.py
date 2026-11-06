@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 
 _UUID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
 _THOUSANDS = re.compile(r"(?<=\d)[ \xa0](?=\d{3}(?!\d))")
-_NUM = re.compile(r"\d+(?:[.,]\d+)?")
+_NUM = re.compile(r"(?P<sign>[-+\u2212])?[ \t]*(?P<number>\d+(?:[.,]\d+)?)")
 _REF = re.compile(r"\bS\d+\b")
 
 
@@ -18,12 +18,25 @@ def strip_refs(text: str) -> str:
 def numbers_in(text: str) -> set[str]:
     cleaned = _THOUSANDS.sub("", _UUID.sub(" ", text))
     out: set[str] = set()
-    for tok in _NUM.findall(cleaned):
+    for match in _NUM.finditer(cleaned):
+        sign = match.group("sign") or ""
+        prefix = cleaned[: match.start()].rstrip()
+        # Hyphens in dates/ranges (2026-03-15, 10 -20) are separators, not unary
+        # signs. A signed value after a word/identifier needs a delimiter too.
+        adjacent_word = match.start() > 0 and cleaned[match.start() - 1].isalnum()
+        if prefix and (prefix[-1].isdigit() or prefix[-1] in ")]" or adjacent_word):
+            sign = ""
+        tok = sign.replace("\u2212", "-") + match.group("number")
         try:
             d = Decimal(tok.replace(",", "."))
         except InvalidOperation:
             continue
-        out.add(format(d.normalize(), "f"))
+        # Decimal.normalize() rounds at the active context precision. Grounding
+        # compares exact strings even when a source has more than 28 digits.
+        canonical = format(d, "f")
+        if "." in canonical:
+            canonical = canonical.rstrip("0").rstrip(".")
+        out.add("0" if d.is_zero() else canonical)
     return out
 
 

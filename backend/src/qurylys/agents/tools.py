@@ -216,7 +216,7 @@ class ToolRuntime:
                 "retrieve_source_evidence",
                 "Where a value comes from: page, bbox, text span for ONE extracted field "
                 "(field_name as returned by get_extracted_fields, e.g. contract_date, "
-                "contract_amount; где указано, на какой странице; дереккөз, қай бетте). "
+                "total_amount; где указано, на какой странице; дереккөз, қай бетте). "
                 "Needs document_id and field_name.",
                 EvidenceArgs,
                 self._retrieve_source_evidence,

@@ -10,7 +10,6 @@ from typing import Any
 from qurylys.extraction.rules.text import PageText
 from qurylys.inference.base import StructuredRequest
 from qurylys.inference.budget import (
-    FIT_CHARS_PER_TOKEN,
     MESSAGE_OVERHEAD_TOKENS,
     estimate_tokens_fit,
     get_context_tokens,
@@ -112,6 +111,11 @@ def document_text(pages: Sequence[PageText], max_chars: int) -> tuple[str, bool]
 DEFAULT_OUTPUT_RESERVE_TOKENS = 512
 
 
+class PromptOverheadError(ValueError):
+    """The fixed part of the prompt (instructions + schema + output reserve) already fills the
+    context window: no document text can be sent."""
+
+
 def build_request(
     fields: Sequence[str],
     pages: Sequence[PageText],
@@ -121,17 +125,39 @@ def build_request(
     output_tokens: int = DEFAULT_OUTPUT_RESERVE_TOKENS,
 ) -> tuple[StructuredRequest, bool]:
     """The document text is capped by BOTH `max_chars` and the token budget of the context
-    window (window - output reserve - system/schema/instructions - template overhead), using the
-    conservative RU/KZ-calibrated estimate. `truncated` is True if either cap cut the text."""
+    window. The COMPLETED payload (system + head + text + tail, including astral-character
+    surcharges of the document text) is measured with the same conservative estimator, and the
+    character cap is shrunk until window >= estimate + template overhead + `output_tokens`.
+    `truncated` is True if either cap cut the text. Raises PromptOverheadError if even an empty
+    document does not fit."""
     schema = build_schema(fields)
     system = _SYSTEM + json.dumps(schema, sort_keys=True, ensure_ascii=False, indent=2) + "\n"
     head = f"Extract these fields: {', '.join(fields)}.\n{_DELIM_OPEN}\n"
     tail = f"\n{_DELIM_CLOSE}\nReturn the JSON object only."
     window = context_tokens or get_context_tokens()
-    fixed = estimate_tokens_fit(system + head + tail) + MESSAGE_OVERHEAD_TOKENS + output_tokens
-    # Page tags and delimiters stripped by _clean() never add tokens beyond the char estimate.
-    budget_chars = max(0, int((window - fixed) * FIT_CHARS_PER_TOKEN))
-    text, truncated = document_text(pages, min(max_chars, budget_chars))
+    allowed = window - MESSAGE_OVERHEAD_TOKENS - output_tokens
+    fixed = estimate_tokens_fit(system + head + tail)
+    if fixed >= allowed:
+        raise PromptOverheadError(
+            f"fixed prompt (~{fixed} tokens) + output reserve {output_tokens} does not fit the "
+            f"{window}-token context window"
+        )
+
+    def fits(cap: int) -> bool:
+        body, _ = document_text(pages, cap)
+        return estimate_tokens_fit(system + head + body + tail) <= allowed
+
+    cap = max_chars
+    if not fits(cap):
+        lo, hi = 0, cap  # largest cap that fits (monotonic: a longer cap only adds text)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if fits(mid):
+                lo = mid
+            else:
+                hi = mid - 1
+        cap = lo
+    text, truncated = document_text(pages, cap)
     user = f"{head}{text}{tail}"
     return StructuredRequest(
         system=system, user=user, json_schema=schema, schema_name="contract_fields"

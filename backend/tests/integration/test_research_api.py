@@ -273,8 +273,55 @@ def test_research_lab_ui_endpoints(
     assert {c["decision"] for c in body["contrasts"] if c["family"] == "primary"} == {
         "pilot_not_confirmatory"
     }
-    # a modified export is refused rather than served
+    # Downloads reuse persisted results only: no new runs, analyses or model attempts.
+    import hashlib
+
+    from sqlalchemy import func, select
+
+    from qurylys.db.research_models import AnalysisRun, ExperimentRun, LlmCallLedger, ModelCall
+
+    def persisted_counts() -> tuple[int, ...]:
+        with sf() as session:
+            return tuple(
+                session.scalar(select(func.count()).select_from(model)) or 0
+                for model in (ExperimentRun, AnalysisRun, ModelCall, LlmCallLedger)
+            )
+
+    before_download = persisted_counts()
+    pin = body["analysis_run_ids"][0]
+    export_base = f"/api/v1/research/runs/{run['id']}/exports"
+    assert {"analysis.json", "manifest.json", "condition_accuracy.csv", "contrasts.csv"} <= set(
+        body["exports"]
+    )
+    for name in body["exports"]:
+        download = client.get(f"{export_base}/{name}?analysis_id={pin}")
+        assert download.status_code == 200, download.text
+        assert download.headers["content-disposition"] == (
+            f'attachment; filename="qurylys-{run["id"]}-{name}"'
+        )
+        assert download.headers["etag"] == f'"{hashlib.sha256(download.content).hexdigest()}"'
+        if name.endswith(".csv"):
+            assert download.content == (tmp_path / "an" / name).read_bytes()
+        elif name == "analysis.json":
+            assert download.json()["condition_accuracy"] == body["condition_accuracy"]
+            assert download.json()["contrasts"] == body["contrasts"]
+            assert set(download.json()["analysis_run_ids"]) == set(body["analysis_run_ids"])
+        else:
+            assert "out_dir" not in download.json()
+            assert (
+                download.json()["files"]["contrasts.csv"]["sha256"]
+                == hashlib.sha256((tmp_path / "an" / "contrasts.csv").read_bytes()).hexdigest()
+            )
+    assert persisted_counts() == before_download
+    # A modified export is refused rather than served.
     (tmp_path / "an" / "condition_accuracy.csv").write_text("tampered\n", encoding="utf-8")
+    for name in ("condition_accuracy.csv", "analysis.json"):
+        _problem(
+            client.get(f"{export_base}/{name}?analysis_id={pin}"),
+            409,
+            "analysis-export-unavailable",
+        )
+    assert persisted_counts() == before_download
     _problem(
         client.get(f"/api/v1/research/runs/{run['id']}/analysis"),
         409,

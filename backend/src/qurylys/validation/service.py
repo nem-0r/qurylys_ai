@@ -45,6 +45,7 @@ from qurylys.db.models import (
     ValidationFinding,
     ValidationRun,
 )
+from qurylys.db.project_inputs import lock_project_inputs
 from qurylys.documents import review as review_service
 from qurylys.validation.config import RULES_VERSION, ValidationConfig
 from qurylys.validation.model import BoqDoc, ContractDoc, EvalResult, LineIn
@@ -93,7 +94,6 @@ def _decimal(v: str | None) -> Decimal | None:
 # A reprocess that only partly worked leaves the PREVIOUS conclusions unverifiable for these
 # rule groups: a finding that is not reproduced there is "not re-checked", never "corrected".
 _INCOMPLETE_GROUPS = {"boq": ("boq", "compare"), "contract": ("contract", "compare")}
-_TOLERATED_STAGES = {"boq": frozenset[str](), "contract": frozenset({"llm"})}
 
 
 @dataclass
@@ -108,6 +108,28 @@ class _Batch:
     lines: dict[uuid.UUID, list[BoqLine]]  # run id -> lines (page loaded)
     incomplete: list[dict[str, Any]]
     incomplete_groups: set[str]
+
+
+def _input_manifest(batch: _Batch) -> dict[str, Any]:
+    """Identity of immutable extraction inputs and append-only human decisions.
+
+    Persisted with the result so the exact source generations remain inspectable.
+    Sorted lists make comparison independent of database row order.
+    """
+    return {
+        "documents": sorted(
+            [str(doc.id), doc.doc_type, str(batch.run_of.get(doc.id) or "")] for doc in batch.docs
+        ),
+        "reviews": sorted(
+            [str(doc_id), field_name, review.seq]
+            for (doc_id, field_name), review in batch.latest.items()
+        ),
+        "incomplete": sorted(batch.incomplete, key=lambda item: str(item["document_id"])),
+    }
+
+
+class StaleValidationInputs(RuntimeError):
+    """An input changed while pure rules were evaluating; publish no conclusions."""
 
 
 def _load_batch(session: Session, project_id: uuid.UUID) -> _Batch:
@@ -184,7 +206,9 @@ def _load_batch(session: Session, project_id: uuid.UUID) -> _Batch:
         ):
             doc_id = by_run[run_id]
             kind = kinds[doc_id]
-            stages = sorted(set(errors or {}) - _TOLERATED_STAGES[kind])
+            # A failed LLM fallback can lose values that an earlier run supplied.
+            # Their disappearance is missing evidence, not a successful correction.
+            stages = sorted(set(errors or {}))
             if kind == "boq":
                 stages = [st for st in stages if st == "tables"]
             if not stages:
@@ -308,8 +332,9 @@ def _snapshot_reader(session: Session) -> Iterator[Session]:
     """A read-only REPEATABLE READ view of the database for one validation pass.
 
     Called AFTER the project lock is held, so the snapshot is taken after any validation we
-    waited for has committed. Field reviews and extraction results do not take that lock; with
-    READ COMMITTED a pass could mix values from before and after a concurrent correction. The
+    waited for has committed. Input writers share the separate publication guard,
+    acquired only before the final snapshot. During evaluation READ COMMITTED could
+    mix values from before and after a concurrent correction. The
     snapshot is a separate connection: the caller's transaction (and its lock) stays untouched.
     """
     bind = session.get_bind()
@@ -552,8 +577,17 @@ def run_validation(
     try:
         with _snapshot_reader(session) as reader:
             batch = _load_batch(reader, project_id)
+            manifest = _input_manifest(batch)
         boqs, contracts = _inputs_of(batch)
         result = evaluate(boqs, contracts, cfg)
+        lock_project_inputs(session, project_id)
+        # Guard stays held through _persist and commit; input writers cannot cross
+        # the final snapshot/publication boundary.
+        # A fresh independent snapshot is essential: the writer/ORM identity map may
+        # still contain old documents and decisions from the first snapshot.
+        with _snapshot_reader(session) as reader:
+            if _input_manifest(_load_batch(reader, project_id)) != manifest:
+                raise StaleValidationInputs("inputs changed during validation; run again")
         findings = _persist(session, run, prev_run_id, result, frozenset(batch.incomplete_groups))
     except Exception as exc:  # recorded as FAILED, never a silent pass (BP-05 F3)
         session.rollback()
@@ -573,6 +607,7 @@ def run_validation(
         return run
     run.inputs_hash = result.inputs_hash
     run.counts = {**count_findings(findings), "failed_groups": result.failed_groups}
+    run.counts["input_manifest"] = manifest
     if batch.incomplete:
         run.counts = {**run.counts, "incomplete_inputs": batch.incomplete}
     run.status = "failed" if result.failed_groups else "completed"

@@ -8,8 +8,9 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
+from qurylys.validation.arithmetic import exact_product, exact_sum
 from qurylys.validation.config import VatPeriod
-from qurylys.validation.money import quant2
+from qurylys.validation.money import quant2, ratio_quant2
 
 
 @dataclass(frozen=True)
@@ -34,7 +35,11 @@ def _add_months(d: date, months: int) -> date:
 
 
 def deadline_end(start: date | None, deadline: dict[str, Any] | None) -> date | None:
-    """End date of the contract period from the extracted ``completion_deadline`` value."""
+    """End date from the extracted deadline; working days mean Mon-Fri only.
+
+    No jurisdictional holiday/working-Saturday calendar is inferred. Counting
+    excludes the start date, matching the calendar-day duration convention.
+    """
     if start is None or not deadline:
         return None
     kind = deadline.get("kind")
@@ -43,15 +48,31 @@ def deadline_end(start: date | None, deadline: dict[str, Any] | None) -> date | 
             return date.fromisoformat(str(deadline["date"]))
         if kind == "duration":
             n, unit = int(deadline["amount"]), str(deadline["unit"])
+            if (
+                n < 0
+                or isinstance(deadline["amount"], bool)
+                or (not isinstance(deadline["amount"], str) and deadline["amount"] != n)
+            ):
+                return None
             if unit in ("day", "calendar_day"):
                 return start + timedelta(days=n)
             if unit == "working_day":
-                return start + timedelta(days=-(-n * 7 // 5))  # ceil(n * 7 / 5)
+                end = start
+                if n and end.weekday() >= 5:
+                    end += timedelta(days=7 - end.weekday())
+                    n -= 1  # the first weekday after a weekend is workday one
+                weeks, remaining = divmod(n, 5)
+                end += timedelta(days=weeks * 7)
+                for _ in range(remaining):  # at most four iterations, even for large durations
+                    end += timedelta(days=1)
+                    if end.weekday() >= 5:
+                        end += timedelta(days=7 - end.weekday())
+                return end
             if unit == "month":
                 return _add_months(start, n)
             if unit == "year":
                 return _add_months(start, 12 * n)
-    except (KeyError, ValueError, TypeError):
+    except (KeyError, ValueError, TypeError, OverflowError):
         return None
     return None
 
@@ -111,8 +132,9 @@ def build_variants(
     ]
     out: list[Variant] = [Variant("as_is", name, None, v) for name, v in bases]
     for rate in rates:
+        factor = exact_sum([Decimal(1), rate])
         for name, v in bases:
             if name != "total_with_vat":
-                out.append(Variant("plus_vat", name, rate, quant2(v * (1 + rate))))
-            out.append(Variant("minus_vat", name, rate, quant2(v / (1 + rate))))
+                out.append(Variant("plus_vat", name, rate, quant2(exact_product(v, factor))))
+            out.append(Variant("minus_vat", name, rate, ratio_quant2(v, factor)))
     return out

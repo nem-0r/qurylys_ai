@@ -16,6 +16,13 @@ from qurylys.document_processing import pipeline
 
 def pdf_page_texts(path: str | Path, *, ocr: bool) -> tuple[tuple[int, str], ...]:
     result = pipeline.run(path, enable_ocr=ocr)
+    # The processing pipeline preserves partial pages instead of raising. Publishing
+    # those pages as a complete generation would garbage-collect valid old chunks.
+    # Contract-field rule errors do not invalidate page text; coverage errors do.
+    if result.status == pipeline.PipelineStatus.FAILED or any(
+        error.stage in {"inspect", "text_extraction", "ocr"} for error in result.errors
+    ):
+        raise RuntimeError("Document text extraction incomplete")
     out: list[tuple[int, str]] = []
     for page in result.pages:  # OCR pages have their blocks replaced by OCR blocks
         text = "\n".join(b.text for b in page.blocks).strip()

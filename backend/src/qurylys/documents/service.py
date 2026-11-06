@@ -16,8 +16,10 @@ from sqlalchemy.orm import Session
 from qurylys.api.schemas import JobOut, UploadAccepted
 from qurylys.core.config import get_settings
 from qurylys.core.errors import ApiProblem
+from qurylys.db.audit import append_event, record_job_finished
 from qurylys.db.ids import new_id
-from qurylys.db.models import Document, IdempotencyRecord, ProcessingJob
+from qurylys.db.models import Document, IdempotencyRecord, ProcessingJob, Project
+from qurylys.db.project_inputs import lock_project_inputs
 from qurylys.jobs import state
 from qurylys.jobs.dispatch import Enqueuer
 from qurylys.storage import ObjectTooLarge, Storage, StorageError
@@ -239,6 +241,61 @@ def upload_document(
     idempotency_key: str | None,
     max_bytes: int,
 ) -> dict[str, Any]:
+    try:
+        return _upload_document(
+            session,
+            storage,
+            enqueue,
+            project_id=project_id,
+            file=file,
+            filename=filename,
+            doc_type=doc_type,
+            idempotency_key=idempotency_key,
+            max_bytes=max_bytes,
+        )
+    except ApiProblem as exc:
+        # A rejected request has no successful business transaction to attach to. Audit
+        # independently, only for a known project; DB/logging failure never masks rejection.
+        reasons = {
+            "unsupported-media-type": "unsupported_format",
+            "corrupt-pdf": "corrupt_pdf",
+            "payload-too-large": "too_large",
+            "storage-unavailable": "storage",
+            "duplicate-document": "duplicate",
+            "quota-exceeded": "quota",
+            "validation-error": "invalid_request",
+            "idempotency-conflict": "idempotency_conflict",
+        }
+        reason = reasons.get(exc.slug, "unavailable" if exc.status == 503 else "internal")
+        try:
+            session.rollback()
+            with Session(bind=session.get_bind()) as audit_session:
+                if audit_session.get(Project, project_id) is not None:
+                    append_event(
+                        audit_session,
+                        project_id=project_id,
+                        event_type="document.upload_rejected",
+                        payload={"reason": reason},
+                    )
+                    audit_session.commit()
+        except Exception:
+            with contextlib.suppress(Exception):
+                log.warning("upload.rejection_audit_unavailable")
+        raise
+
+
+def _upload_document(
+    session: Session,
+    storage: Storage,
+    enqueue: Enqueuer,
+    *,
+    project_id: uuid.UUID,
+    file: BinaryIO,
+    filename: str | None,
+    doc_type: str | None,
+    idempotency_key: str | None,
+    max_bytes: int,
+) -> dict[str, Any]:
     """Run BP-02 and return the 202 response body (replayed verbatim for a repeated key).
 
     Order: stream to temp (hash + size limit) -> duplicate check -> PDF opens -> move to final
@@ -311,6 +368,7 @@ def upload_document(
             ) from exc
         promoted = True
 
+        lock_project_inputs(session, project_id)
         document = Document(
             id=doc_id,
             project_id=project_id,
@@ -343,6 +401,19 @@ def upload_document(
             ).model_dump(mode="json")
             if idempotency_key:
                 _store_idempotent_body(session, scope, idempotency_key, body)
+            append_event(
+                session,
+                project_id=project_id,
+                document_id=doc_id,
+                job_id=job.id,
+                event_type="document.uploaded",
+                payload={
+                    "sha256": staged.sha256,
+                    "size_bytes": staged.size_bytes,
+                    "doc_type": document.doc_type,
+                    "page_count": page_count,
+                },
+            )
             commit_started = True
             session.commit()
             commit_started = False
@@ -366,11 +437,15 @@ def upload_document(
         keep_blob = False
         if commit_started:
             # The COMMIT was sent but its answer never arrived: PostgreSQL may have applied it.
-            # Only a fresh look at the database may decide; a doubt keeps the original.
+            # A positive probe can recover success. A negative snapshot cannot prove failure:
+            # the original transaction may still commit after that SELECT. Retain promoted
+            # originals on every uncertain outcome; safe orphan cleanup is a separate concern.
+            keep_blob = True
             outcome = _commit_outcome(session, doc_id)
             if outcome is True:
                 recovered = True  # the upload is committed: finish it instead of failing it
-            keep_blob = outcome is not False
+            else:
+                log.warning("upload.uncertain_commit_original_retained", document_id=str(doc_id))
         if not recovered:
             if promoted and not keep_blob:  # compensating cleanup (BP-02 F5)
                 storage.delete("originals", key)
@@ -393,8 +468,11 @@ def _document_row_exists(session: Session, document_id: uuid.UUID) -> bool:
 
 
 def _commit_outcome(session: Session, document_id: uuid.UUID) -> bool | None:
-    """True/False when the database says the document row exists/does not exist (read on a fresh
-    connection after the failed COMMIT); None when that cannot be established."""
+    """Observe presence after an ambiguous COMMIT; None means the probe itself failed.
+
+    True proves committed success. False is only absence in this read's snapshot,
+    never proof that the original transaction cannot commit later.
+    """
     try:
         return _document_row_exists(session, document_id)
     except Exception as exc:
@@ -534,5 +612,7 @@ def cancel_job(session: Session, job_id: uuid.UUID) -> ProcessingJob:
                 code="E_TERMINAL",
             ) from None
         job = flagged
+    if job.status == state.CANCELLED:
+        record_job_finished(session, job)
     session.commit()
     return job

@@ -7,7 +7,9 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-RULES_VERSION = "validation-1"
+# Exact context-independent financial arithmetic and corrected weekday durations.
+# Historical validation runs keep their original version and conclusions.
+RULES_VERSION = "validation-2"
 
 
 @dataclass(frozen=True)

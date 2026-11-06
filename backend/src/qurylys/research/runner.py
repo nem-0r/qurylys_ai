@@ -54,6 +54,7 @@ from qurylys.inference.base import (
     ModelConfig,
     StructuredRequest,
 )
+from qurylys.research.claim_lock import live_call_lock
 from qurylys.research.errors import ModelIdentityError, ResearchError
 from qurylys.research.experiments import DEFAULT_LEASE_S, recover_orphans
 from qurylys.research.freeze import verify_frozen
@@ -63,6 +64,7 @@ from qurylys.research.invocation import (
     retry_policy,
 )
 from qurylys.research.ledger import ledger_row, lock_budget, release_in_session
+from qurylys.research.limits import validate_lease
 from qurylys.research.plan import build_call_plan as build_call_plan  # re-export
 
 log = logging.getLogger(__name__)
@@ -84,10 +86,11 @@ class RunnerSettings:
     config (`params.retry`), never from here."""
 
     sleep: Callable[[float], None] = time.sleep
-    orphan_timeout_s: float = (
-        DEFAULT_LEASE_S  # lease; > celery task_time_limit; explicit resume ignores it
-    )
+    orphan_timeout_s: float = DEFAULT_LEASE_S
     chunk_size: int = 50
+
+    def __post_init__(self) -> None:
+        validate_lease(self.orphan_timeout_s)
 
 
 class CallResult(StrEnum):
@@ -119,7 +122,11 @@ class _Claim:
 
 
 def _claim(
-    session_factory: sessionmaker[Session], call_id: Any, config: ExperimentConfig
+    session_factory: sessionmaker[Session],
+    call_id: Any,
+    config: ExperimentConfig,
+    *,
+    claim_token: uuid.UUID | None = None,
 ) -> _Claim | None:
     with session_factory.begin() as s:
         got = s.execute(
@@ -128,7 +135,7 @@ def _claim(
             .values(
                 status="started",
                 started_at=func.clock_timestamp(),
-                claim_token=func.gen_random_uuid(),
+                claim_token=claim_token or uuid.uuid4(),
             )
             .returning(
                 ModelCall.experiment_run_id,
@@ -262,7 +269,38 @@ def execute_call(
     settings: RunnerSettings,
     output_validator: OutputValidator | None = None,
 ) -> CallResult:
-    claim = _claim(session_factory, call_id, config)
+    validate_lease(settings.orphan_timeout_s)
+    # Lock this fresh claim token before publishing it in the conditional UPDATE.
+    # Force-resume may replace A with B while A is still alive: B owns a distinct
+    # liveness lock and A's eventual unlock/result cannot affect B's protection.
+    claim_token = uuid.uuid4()
+    with live_call_lock(session_factory, claim_token) as acquired:
+        if not acquired:
+            return CallResult.SKIPPED
+        return _execute_call_locked(
+            session_factory,
+            call_id,
+            config,
+            provider_factory=provider_factory,
+            ledger=ledger,
+            settings=settings,
+            output_validator=output_validator,
+            claim_token=claim_token,
+        )
+
+
+def _execute_call_locked(
+    session_factory: sessionmaker[Session],
+    call_id: Any,
+    config: ExperimentConfig,
+    *,
+    provider_factory: ProviderFactory,
+    ledger: LedgerWriter,
+    settings: RunnerSettings,
+    output_validator: OutputValidator | None = None,
+    claim_token: uuid.UUID,
+) -> CallResult:
+    claim = _claim(session_factory, call_id, config, claim_token=claim_token)
     if claim is None:
         return CallResult.SKIPPED
     try:
@@ -475,6 +513,7 @@ def execute_run(
     """Execute pending calls in stored order until done, paused, cancelled, out of budget or
     `max_calls` reached (a Celery batch). Safe to call again at any time."""
     cfg = settings or RunnerSettings()
+    validate_lease(cfg.orphan_timeout_s)
     summary = RunSummary()
     provider: LlmProvider | None = None
     with session_factory() as s:
@@ -487,6 +526,18 @@ def execute_run(
         problems: list[str] = []
         if status in ("completed", "cancelled", "failed"):
             summary.status = status
+            return summary
+        if config.path != "A":
+            # A legacy Path B flag must never turn verified text into a purported
+            # PDF/OCR/VLM experiment. Fail before even constructing a provider.
+            s.expunge_all()
+            s.rollback()
+            _fail(
+                session_factory,
+                run_id,
+                "Path A runner cannot execute Path B; a dedicated PDF/OCR/VLM protocol is required",
+            )
+            summary.status = "failed"
             return summary
         if run.kind == "final":
             problems += [f"frozen artifact mismatch: {d}" for d in verify_frozen(s, config)]

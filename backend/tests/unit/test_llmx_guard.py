@@ -128,3 +128,39 @@ def test_stage_still_rejects_an_invalid_calendar_date() -> None:
     res = run_llm_stage([("contract_date", "date")], [page_of("x")], llm)
     assert res.fields == []
     assert res.rejected == {"contract_date": "not_iso_date"}
+
+
+@pytest.mark.parametrize(("ru_form", "kk_form"), [("ТОО", "ЖШС"), ("АО", "АҚ"), ("ИП", "ЖК")])
+def test_equivalent_legal_forms_bind_the_same_organisation(ru_form: str, kk_form: str) -> None:
+    assert roles([f"Заказчик: {ru_form} «Строй»"], f"«Строй» {kk_form}") == {"customer"}
+    res = run_llm_stage(
+        PARTIES,
+        [page_of(f"Стороны: {ru_form} «Строй»")],
+        mock({"customer": f"{ru_form} «Строй»", "contractor": f"{kk_form} «Строй»"}),
+    )
+    assert res.fields == []
+    assert res.rejected == {"customer": ROLE_MISMATCH, "contractor": ROLE_MISMATCH}
+
+
+@pytest.mark.parametrize(
+    ("customer_form", "contractor_form"), [("ТОО", "АО"), ("ЖШС", "АҚ"), ("ИП", "ТОО")]
+)
+def test_same_name_different_legal_forms_are_distinct_parties(
+    customer_form: str,
+    contractor_form: str,
+) -> None:
+    lines = [f"Заказчик: {customer_form} «Строй»", f"Подрядчик: {contractor_form} «Строй»"]
+    customer, contractor = f"{customer_form} «Строй»", f"{contractor_form} «Строй»"
+    assert roles(lines, customer) == {"customer"}
+    assert roles(lines, contractor) == {"contractor"}
+    res = run_llm_stage(
+        PARTIES, [page_of(*lines)], mock({"customer": customer, "contractor": contractor})
+    )
+    assert res.rejected == {}
+    assert {f.field_name for f in res.fields} == {"customer", "contractor"}
+    assert all(f.evidence is not None for f in res.fields)
+    swapped = run_llm_stage(
+        [("customer", "party")], [page_of(*lines)], mock({"customer": contractor})
+    )
+    assert swapped.fields == []
+    assert swapped.rejected == {"customer": ROLE_MISMATCH}

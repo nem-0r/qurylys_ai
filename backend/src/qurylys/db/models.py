@@ -34,6 +34,20 @@ DOC_TYPES = ("contract", "boq", "other", "unknown")
 LANGUAGES = ("ru", "kk", "mixed", "unknown")
 DOC_STATUSES = ("UPLOADED", "PROCESSED", "PROCESSING_FAILED")
 INDEX_STATUSES = ("not_indexed", "pending", "indexed", "failed")
+
+
+class TaskDispatchLease(Base):
+    """Ephemeral fencing state for reconciler publication, never business/audit data."""
+
+    __tablename__ = "task_dispatch_lease"
+    __table_args__ = (CheckConstraint("kind IN ('index', 'research')", name="kind"),)
+
+    kind: Mapped[str] = mapped_column(String(16), primary_key=True)
+    target_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    token: Mapped[uuid.UUID] = mapped_column(Uuid)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+
+
 JOB_STATUSES = (
     "PENDING",
     "QUEUED",
@@ -590,4 +604,4 @@ class FindingBoqLine(Base):
     )
 
 
-from qurylys.db import research_models  # noqa: E402, F401  (register research tables)
+from qurylys.db import audit_models, chat_models, package_models, research_models  # noqa: E402, F401  (register tables)

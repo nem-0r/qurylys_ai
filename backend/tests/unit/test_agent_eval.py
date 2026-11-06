@@ -1,5 +1,20 @@
-from qurylys.agents.eval_tool_calling import Case, load_cases, run_eval, score_case
+from qurylys.agents.eval_tool_calling import (
+    DOC_P,
+    Case,
+    build_backend,
+    load_cases,
+    run_eval,
+    score_case,
+)
 from qurylys.agents.schemas import ChatAnswer, ToolTraceEntry
+from qurylys.extraction.rules.contract import extract_contract_fields
+
+
+def test_tool_fixture_fields_exist_in_the_production_extractor() -> None:
+    production_fields = {field.field_name for field in extract_contract_fields([])}
+    fixture_fields = {field.field_name for field in build_backend().get_fields(DOC_P)}
+    assert fixture_fields <= production_fields
+    assert "total_amount" in fixture_fields
 
 
 def test_suite_has_enough_bilingual_cases_with_injections() -> None:

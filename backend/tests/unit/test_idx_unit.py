@@ -90,10 +90,14 @@ def test_readiness_gates_on_embedder_only_while_loading_or_failed(
 
         def execute(self, *_a: object) -> None: ...
 
-    monkeypatch.setattr(main, "engine", _Eng())
+    monkeypatch.setattr(main, "database_state", lambda: "ok")
     monkeypatch.setattr(main, "_redis_ok", lambda: True)
+    monkeypatch.setattr(main, "storage_state", lambda: "ok")
+    monkeypatch.setattr(main, "qdrant_state", lambda: "disabled")
     monkeypatch.setenv("QURYLYS_CHAT_PROVIDER", "ollama")
     monkeypatch.setenv("QURYLYS_CHAT_MODEL_ID", "m")
+    monkeypatch.setenv("QURYLYS_INDEX_WARM_EMBEDDER", "true")  # hermetic: ignore a local .env
+    get_index_settings.cache_clear()
     emb = _embedder()
     client = TestClient(main.app)
     monkeypatch.setattr(emb, "_state", "ready")

@@ -86,7 +86,18 @@ def parse_date(text: str) -> date | None:
     return None
 
 
-_AMOUNT_CLEAN = re.compile(r"[\s\u00a0\u202f\u2009']")
+def _ungroup_integer(raw: str) -> str | None:
+    if re.fullmatch(r"\d+", raw):
+        return raw
+    separators = {char for char in raw if not char.isdecimal()}
+    if len(separators) != 1:
+        return None
+    separator = separators.pop()
+    if separator not in " .,'":
+        return None
+    if not re.fullmatch(rf"\d{{1,3}}(?:{re.escape(separator)}\d{{3}})+", raw):
+        return None
+    return raw.replace(separator, "")
 
 
 def parse_amount(raw: str) -> Decimal | None:
@@ -95,23 +106,30 @@ def parse_amount(raw: str) -> Decimal | None:
     Rules: whitespace/NBSP/apostrophes are grouping. If both ',' and '.' occur, the last one is
     the decimal mark. A lone separator is decimal when followed by 1-2 digits at the end, else
     grouping (so '1.250' is read as 1250; genuinely ambiguous input should be reviewed).
-    A repeated separator is always grouping. Returns None if unparseable.
+    Grouping must contain a first group of 1-3 digits and subsequent groups of exactly
+    three digits. Malformed or mixed grouping is rejected rather than silently changing
+    its value. Returns None if unparseable.
     """
-    s = _AMOUNT_CLEAN.sub("", raw)
-    if not s or not re.fullmatch(r"\d[\d.,]*", s):
+    s = re.sub(r"\s+", " ", raw.strip())
+    # OCR may put whitespace around a decimal/grouping punctuation mark. Preserve
+    # whitespace BETWEEN digits until grouping has been validated.
+    s = re.sub(r"\s*([.,'])\s*", r"\1", s)
+    if not s or not re.fullmatch(r"\d[\d.,' ]*", s):
         return None
+    decimal_mark = ""
     if "," in s and "." in s:
-        dec = "," if s.rfind(",") > s.rfind(".") else "."
-        grp = "." if dec == "," else ","
-        s = s.replace(grp, "").replace(dec, ".")
+        decimal_mark = "," if s.rfind(",") > s.rfind(".") else "."
+        if s.count(decimal_mark) != 1:
+            return None
     else:
         sep = "," if "," in s else "." if "." in s else ""
-        if sep:
-            if s.count(sep) > 1:
-                s = s.replace(sep, "")
-            else:
-                tail = s.split(sep)[1]
-                s = s.replace(sep, ".") if len(tail) in (1, 2) else s.replace(sep, "")
+        if sep and s.count(sep) == 1 and len(s.split(sep)[1]) in (1, 2):
+            decimal_mark = sep
+    integer, fraction = s.split(decimal_mark) if decimal_mark else (s, None)
+    digits = _ungroup_integer(integer)
+    if digits is None or (fraction is not None and not re.fullmatch(r"\d+", fraction)):
+        return None
+    s = digits + ("." + fraction if fraction is not None else "")
     try:
         return Decimal(s)
     except InvalidOperation:

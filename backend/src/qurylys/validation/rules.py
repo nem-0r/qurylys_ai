@@ -18,7 +18,13 @@ from typing import Any
 
 from qurylys.extraction.rules.contract import homoglyph_candidate
 from qurylys.validation import vat as vat_mod
-from qurylys.validation.arithmetic import check_line, check_sum
+from qurylys.validation.arithmetic import (
+    check_line,
+    check_sum,
+    exact_difference,
+    exact_product,
+    exact_sum,
+)
 from qurylys.validation.config import ValidationConfig
 from qurylys.validation.messages import render
 from qurylys.validation.model import (
@@ -273,7 +279,7 @@ def _sums(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
         parts = [ln.line_total for ln in items if ln.line_total is not None]
         chk = check_sum(parts, total.line_total, cfg.line_tolerance)
         if not chk.within_tolerance:
-            allowed = cfg.line_tolerance * max(1, len(parts))
+            allowed = exact_product(cfg.line_tolerance, Decimal(max(1, len(parts))))
             out.append(
                 FindingDraft(
                     "boq.sum_total.v1",
@@ -304,7 +310,7 @@ def _sums(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
                 )
             )
     elif not totals:
-        known = sum((ln.line_total for ln in items if ln.line_total is not None), Decimal(0))
+        known = exact_sum([ln.line_total for ln in items if ln.line_total is not None])
         out.append(
             FindingDraft(
                 "boq.total_missing.v1",
@@ -346,7 +352,7 @@ def _sums(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
             if ln.line_total is not None and not incomplete:
                 chk = check_sum(run, ln.line_total, cfg.line_tolerance)
                 if not chk.within_tolerance:
-                    allowed = cfg.line_tolerance * max(1, len(run))
+                    allowed = exact_product(cfg.line_tolerance, Decimal(max(1, len(run))))
                     out.append(
                         FindingDraft(
                             "boq.subtotal.v1",
@@ -410,7 +416,7 @@ def _vat_chain(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
                         computed=fmt_ru(chk.computed),
                         stated=fmt_ru(gross.line_total),
                         difference=fmt_ru(chk.difference),
-                        tolerance=fmt_ru(cfg.line_tolerance * 2),
+                        tolerance=fmt_ru(exact_product(cfg.line_tolerance, Decimal(2))),
                     ),
                     did,
                     expected=chk.computed,
@@ -432,10 +438,10 @@ def _vat_chain(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
     if net and vat and net.line_total is not None and vat.line_total is not None:
         m = _PERCENT.search(vat.description or "")
         if m:
-            rate = Decimal(m.group(1).replace(",", ".")) / 100
-            expected = quant2(net.line_total * rate)
-            diff = expected - vat.line_total
-            if abs(diff) > cfg.line_tolerance:
+            rate = exact_product(Decimal(m.group(1).replace(",", ".")), Decimal("0.01"))
+            expected = quant2(exact_product(net.line_total, rate))
+            diff = exact_difference(expected, vat.line_total)
+            if diff.copy_abs() > cfg.line_tolerance:
                 out.append(
                     FindingDraft(
                         "boq.vat_rate.v1",
@@ -541,7 +547,11 @@ def contract_findings(doc: ContractDoc, cfg: ValidationConfig) -> list[FindingDr
 
 def _variant_label(v: vat_mod.Variant) -> str:
     basis = _BASIS_RU[v.basis]
-    pct = f"{(v.rate * 100).normalize():f}%" if v.rate is not None else ""
+    pct = (
+        dec_str(exact_product(v.rate, Decimal(100)), min_places=0) + "%"
+        if v.rate is not None
+        else ""
+    )
     if v.code == "plus_vat":
         return f"{basis} + НДС {pct}"
     if v.code == "minus_vat":
@@ -552,7 +562,7 @@ def _variant_label(v: vat_mod.Variant) -> str:
 def _boq_values(boq: BoqDoc) -> tuple[Decimal | None, Decimal | None, Decimal | None]:
     items = _items(boq)
     computed = (
-        sum((ln.line_total for ln in items if ln.line_total is not None), Decimal(0))
+        exact_sum([ln.line_total for ln in items if ln.line_total is not None])
         if items and all(ln.line_total is not None for ln in items)
         else None
     )
@@ -606,14 +616,18 @@ def compare_findings(
     decision = vat_mod.applicable_rates(contract.contract_date, end, cfg.vat_periods)
     variants = vat_mod.build_variants(computed, stated_total, with_vat, decision.rates)
     total = contract.total_amount
-    matched = [v for v in variants if abs(total - v.value) <= cfg.compare_tolerance]
-    closest = min(variants, key=lambda v: abs(total - v.value))
+    matched = [
+        v for v in variants if exact_difference(total, v.value).copy_abs() <= cfg.compare_tolerance
+    ]
+    closest = min(variants, key=lambda v: exact_difference(total, v.value).copy_abs())
     independent = [v for v in matched if not v.rate_dependent]
 
     def labels(vs: Sequence[vat_mod.Variant]) -> str:
         return "; ".join(dict.fromkeys(_variant_label(v) for v in vs))
 
-    rates_txt = ", ".join(f"{(r * 100).normalize():f}%" for r in decision.rates)
+    rates_txt = ", ".join(
+        dec_str(exact_product(r, Decimal(100)), min_places=0) + "%" for r in decision.rates
+    )
     details: dict[str, Any] = {
         "contract_total": dec_str(total),
         "contract_date": contract.contract_date.isoformat() if contract.contract_date else None,
@@ -660,7 +674,7 @@ def compare_findings(
         "line_ids": line_ids,
         "field_ids": cfield,
     }
-    diff = total - closest.value
+    diff = exact_difference(total, closest.value)
     contract_s = fmt_ru(total)
 
     certain_match = independent or (matched if decision.certain else [])

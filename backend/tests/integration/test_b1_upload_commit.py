@@ -72,7 +72,7 @@ def test_commit_applied_but_ack_lost_keeps_the_original_and_succeeds(
     assert enqueuer.calls == [uuid.UUID(body["job_id"])]  # and the job is published
 
 
-def test_commit_that_did_not_happen_removes_the_blob(
+def test_negative_commit_probe_retains_a_possible_orphan(
     client: TestClient,
     project_id: str,
     session_factory: sessionmaker[Session],
@@ -84,7 +84,31 @@ def test_commit_that_did_not_happen_removes_the_blob(
         with pytest.raises(OperationalError):
             _upload(s, storage, enqueuer, uuid.UUID(project_id), make_pdf("lost"))
     assert _docs(session_factory) == 0
-    assert blobs(storage) == []  # DB confirmed there is no row: orphan removed
+    # This fixture rolled back, but production cannot infer that from a negative
+    # SELECT after a lost COMMIT acknowledgement. Retain until safe reconciliation.
+    assert len(blobs(storage)) == 1
+    assert list((storage._root / "tmp").iterdir()) == []
+    assert enqueuer.calls == []
+
+
+def test_failure_before_commit_cleans_promoted_blob_and_staging(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+    enqueuer: RecordingEnqueuer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def rejected_before_commit(_objects: Any) -> None:
+        raise RuntimeError("injected precommit failure")
+
+    with session_factory() as s:
+        monkeypatch.setattr(s, "add_all", rejected_before_commit)
+        with pytest.raises(RuntimeError, match="precommit failure"):
+            _upload(s, storage, enqueuer, uuid.UUID(project_id), make_pdf("precommit"))
+    assert _docs(session_factory) == 0
+    assert blobs(storage) == []
+    assert list((storage._root / "tmp").iterdir()) == []
     assert enqueuer.calls == []
 
 
@@ -106,3 +130,38 @@ def test_unverifiable_outcome_keeps_the_blob(
             _upload(s, storage, enqueuer, uuid.UUID(project_id), make_pdf("unknown"))
     assert _docs(session_factory) == 1
     assert len(blobs(storage)) == 1  # never deleted on an uncertain outcome
+
+
+def test_negative_probe_before_late_commit_keeps_committed_original(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+    enqueuer: RecordingEnqueuer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fresh probe observes no row, then the original transaction commits.
+
+    Fault injection models the server completing an outstanding COMMIT after the
+    client lost its connection. The negative observation must not authorize GC.
+    """
+    with session_factory() as s:
+        real_commit = s.commit
+
+        def disconnected() -> None:
+            raise OperationalError("COMMIT", {}, Exception("connection lost; outcome unknown"))
+
+        def negative_then_commit(_session: Session, _document_id: uuid.UUID) -> bool:
+            assert _docs(session_factory) == 0  # independent connection cannot see pending row
+            real_commit()  # server completes the original transaction after that observation
+            return False
+
+        monkeypatch.setattr(s, "commit", disconnected)
+        monkeypatch.setattr(s, "rollback", disconnected)
+        monkeypatch.setattr(service, "_document_row_exists", negative_then_commit)
+        with pytest.raises(OperationalError):
+            _upload(s, storage, enqueuer, uuid.UUID(project_id), make_pdf("late commit"))
+    assert _docs(session_factory) == 1
+    assert len(blobs(storage)) == 1
+    assert list((storage._root / "tmp").iterdir()) == []
+    assert enqueuer.calls == []  # receipt remains uncertain; committed QUEUED recovery is separate

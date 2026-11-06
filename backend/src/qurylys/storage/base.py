@@ -2,7 +2,7 @@
 never user filenames. Originals and derived files live in separate areas."""
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO, Literal, Protocol
 
@@ -32,6 +32,7 @@ class StagedObject:
     path: Path
     sha256: str
     size_bytes: int
+    lease: BinaryIO | None = field(default=None, compare=False, repr=False)
 
 
 class Storage(Protocol):

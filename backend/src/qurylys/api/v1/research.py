@@ -2,7 +2,10 @@
 
 import base64
 import binascii
+import hashlib
+import json
 import logging
+import re
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -32,7 +35,7 @@ from qurylys.db.research_models import (
     SampleVariant,
 )
 from qurylys.db.session import get_db
-from qurylys.evaluation.export import read_csv_rows
+from qurylys.evaluation.export import COLUMNS, read_csv_rows, read_export_bytes
 from qurylys.research import experiments as svc
 from qurylys.research.errors import ResearchError
 from qurylys.research.freeze import FreezeInputs, freeze_config
@@ -176,6 +179,7 @@ class AnalysisOut(BaseModel):
     variants: list[str]
     condition_accuracy: list[dict[str, str]]
     contrasts: list[dict[str, str]]
+    exports: list[str] = []
 
 
 class CallsPage(BaseModel):
@@ -307,19 +311,52 @@ def get_run(run_id: uuid.UUID, db: Db) -> dict[str, Any]:
     }
 
 
+def _latest_analysis(
+    db: Session, run_id: uuid.UUID, analysis_id: uuid.UUID | None = None
+) -> tuple[ExperimentRun, AnalysisRun]:
+    run = _run_or_404(db, run_id)
+    if analysis_id is not None:
+        latest = db.get(AnalysisRun, analysis_id)
+        if latest is None or latest.experiment_run_id != run.id:
+            raise ApiProblem(404, "analysis-not-found", "No analysis for this run")
+    else:
+        latest = db.scalars(
+            select(AnalysisRun)
+            .where(AnalysisRun.experiment_run_id == run.id)
+            .order_by(AnalysisRun.created_at.desc(), AnalysisRun.id.desc())
+        ).first()
+    if latest is None:
+        raise ApiProblem(404, "analysis-not-found", "No analysis for this run", "run `analyze`")
+    return run, latest
+
+
+def _analysis_manifest(analysis: AnalysisRun) -> dict[str, Any]:
+    manifest = analysis.export_manifest
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
+        raise ApiProblem(409, "analysis-export-unavailable", "Invalid analysis export manifest")
+    return manifest
+
+
+def _export_names(analysis: AnalysisRun) -> list[str]:
+    files = _analysis_manifest(analysis)["files"]
+    return [
+        "analysis.json",
+        "manifest.json",
+        *[
+            name
+            for name in COLUMNS
+            if isinstance(files.get(name), dict)
+            and re.fullmatch(r"[a-f0-9]{64}", str(files[name].get("sha256", "")))
+        ],
+    ]
+
+
 @router.get("/runs/{run_id}/analysis", response_model=AnalysisOut)
-def get_analysis(run_id: uuid.UUID, db: Db) -> AnalysisOut:
+def get_analysis(run_id: uuid.UUID, db: Db, analysis_id: uuid.UUID | None = None) -> AnalysisOut:
     """Rows of the latest persisted analysis_run (both variants) read from its exported files,
     verified against the recorded SHA-256. 404 when no analysis exists: results are never
     computed on the fly from partial data."""
-    run = _run_or_404(db, run_id)
-    latest = db.scalars(
-        select(AnalysisRun)
-        .where(AnalysisRun.experiment_run_id == run.id)
-        .order_by(AnalysisRun.created_at.desc(), AnalysisRun.id.desc())
-    ).first()
-    if latest is None:
-        raise ApiProblem(404, "analysis-not-found", "No analysis for this run", "run `analyze`")
+    run, latest = _latest_analysis(db, run_id, analysis_id)
     group = list(
         db.scalars(
             select(AnalysisRun)
@@ -331,7 +368,7 @@ def get_analysis(run_id: uuid.UUID, db: Db) -> AnalysisOut:
             .order_by(AnalysisRun.variant)
         )
     )
-    manifest = latest.export_manifest or {}
+    manifest = _analysis_manifest(latest)
     try:
         tables = {
             name: read_csv_rows(manifest, name)
@@ -339,7 +376,7 @@ def get_analysis(run_id: uuid.UUID, db: Db) -> AnalysisOut:
         }
     except (OSError, ValueError) as exc:
         raise ApiProblem(
-            409, "analysis-export-unavailable", "Analysis export missing or modified", str(exc)
+            409, "analysis-export-unavailable", "Analysis export missing or modified"
         ) from exc
     is_pilot = bool(manifest.get("is_pilot", run.kind == "pilot"))
     return AnalysisOut(
@@ -354,6 +391,66 @@ def get_analysis(run_id: uuid.UUID, db: Db) -> AnalysisOut:
         variants=[r.variant for r in group],
         condition_accuracy=tables["condition_accuracy.csv"],
         contrasts=tables["contrasts.csv"],
+        exports=_export_names(latest),
+    )
+
+
+@router.get("/runs/{run_id}/exports/{filename}")
+def download_analysis_export(
+    run_id: uuid.UUID, filename: str, db: Db, analysis_id: uuid.UUID | None = None
+) -> Response:
+    """Download persisted results only. No analysis, model calls or user paths accepted.
+
+    JSON is a receipt from the persisted DB metadata, not an unchecked legacy disk
+    manifest (old exports did not record that file's hash). Server paths are excluded.
+    """
+    if filename not in {*COLUMNS, "analysis.json", "manifest.json"}:
+        raise ApiProblem(404, "export-not-found", "Unknown analysis export")
+    run, latest = _latest_analysis(db, run_id, analysis_id)
+    manifest = _analysis_manifest(latest)
+    try:
+        if filename == "analysis.json":
+            content = get_analysis(run_id, db, latest.id).model_dump_json(indent=2).encode() + b"\n"
+        elif filename == "manifest.json":
+            files = manifest.get("files", {})
+            content = (
+                json.dumps(
+                    {
+                        "run_id": str(run.id),
+                        "analysis_run_id": str(latest.id),
+                        "analysis_kind": "pilot"
+                        if manifest.get("is_pilot", run.kind == "pilot")
+                        else "final",
+                        "scoring_version": latest.scoring_version,
+                        "analysis_plan_sha256": latest.analysis_plan_sha256,
+                        "code_commit": latest.code_commit,
+                        "files": {
+                            name: {"sha256": files[name]["sha256"], "rows": files[name].get("rows")}
+                            for name in _export_names(latest)
+                            if name in COLUMNS
+                        },
+                    },
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    indent=2,
+                )
+                + "\n"
+            ).encode()
+        else:
+            content = read_export_bytes(manifest, filename)
+    except (OSError, ValueError) as exc:
+        raise ApiProblem(
+            409, "analysis-export-unavailable", "Analysis export missing or modified"
+        ) from exc
+    return Response(
+        content,
+        media_type="application/json" if filename.endswith(".json") else "text/csv",
+        headers={
+            "Content-Disposition": f'attachment; filename="qurylys-{run.id}-{filename}"',
+            "ETag": f'"{hashlib.sha256(content).hexdigest()}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

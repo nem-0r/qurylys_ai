@@ -5,7 +5,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
 
 
 class ProjectCreate(BaseModel):
@@ -14,12 +14,34 @@ class ProjectCreate(BaseModel):
     allow_hosted_llm: bool = False
 
 
+class ProjectPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+        | None
+    ) = None
+    description: (
+        Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None
+    ) = None
+    allow_hosted_llm: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def required_values(self) -> "ProjectPatch":
+        if any(
+            name in self.model_fields_set and getattr(self, name) is None
+            for name in ("name", "allow_hosted_llm")
+        ):
+            raise ValueError("name and allow_hosted_llm cannot be null")
+        return self
+
+
 class ProjectOut(BaseModel):
     id: uuid.UUID
     name: str
     description: str | None
     allow_hosted_llm: bool
     document_count: int
+    archived_at: datetime | None = None
     created_at: datetime
 
 
@@ -54,6 +76,15 @@ class JobError(BaseModel):
     message: str | None
 
 
+class JobStageOut(BaseModel):
+    """Persisted latest-attempt facts; never expose native/model exception text."""
+
+    stage: str
+    status: Literal["succeeded", "failed", "skipped"]
+    duration_ms: int | None = None
+    error_code: Literal["stage_failed"] | None = None
+
+
 class JobOut(BaseModel):
     id: uuid.UUID
     scope: str = "document"
@@ -64,6 +95,8 @@ class JobOut(BaseModel):
     attempts: int
     error: JobError | None
     stage_timings: dict[str, Any] | None
+    latest_attempt_no: int | None = None
+    stages: list[JobStageOut] = Field(default_factory=list)
     created_at: datetime
     finished_at: datetime | None
 
@@ -110,6 +143,17 @@ class ReviewOut(BaseModel):
     comment: str | None
     reviewer: str
     created_at: datetime
+
+
+class ReviewValidationOut(BaseModel):
+    status: Literal["completed", "incomplete", "failed", "unconfirmed"]
+    run_id: uuid.UUID | None = None
+
+
+class ReviewReceiptOut(ReviewOut):
+    """POST receipt only; validation cannot undo the already committed review."""
+
+    revalidation: ReviewValidationOut | None = None
 
 
 class FieldOut(BaseModel):

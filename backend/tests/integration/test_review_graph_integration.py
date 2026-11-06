@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from stubs import StubRunner
@@ -22,7 +22,13 @@ from test_findings_api import homoglyph_output, process_contract
 from qurylys.agents.review_graph import ReviewRuntime, SqlReviewBackend, build_postgres_runtime
 from qurylys.api.errors import install_error_handlers
 from qurylys.api.v1 import reviews
-from qurylys.db.models import FindingEvent, ValidationFinding
+from qurylys.db.models import (
+    ExtractedField,
+    ExtractionRun,
+    FieldReview,
+    FindingEvent,
+    ValidationFinding,
+)
 from qurylys.db.session import get_db
 from qurylys.jobs.service import run_job
 from qurylys.storage import LocalStorage
@@ -111,7 +117,12 @@ def test_end_to_end_confirm_and_dismiss_with_real_service(
     assert r.status_code == 200, r.text
     second = r.json()["pending"]
     assert second["finding"]["category"] == "requires_review"
-    assert second["finding"]["id"] != first["finding"]["id"]  # revalidated: new run, new rows
+    # Status-only decisions keep this validation snapshot and its finding identities.
+    with session_factory() as db:
+        first_row = db.get(ValidationFinding, uuid.UUID(first["finding"]["id"]))
+        second_row = db.get(ValidationFinding, uuid.UUID(second["finding"]["id"]))
+        assert first_row is not None and second_row is not None
+        assert first_row.validation_run_id == second_row.validation_run_id
 
     done = resume(rc, sid, second["finding"]["id"], "confirm")
     assert done.status_code == 200 and done.json()["status"] == "completed"
@@ -246,3 +257,74 @@ def test_checkpoint_tables_live_in_their_own_schema(runtime: ReviewRuntime, engi
         "checkpoint_writes",
         "checkpoint_migrations",
     }
+
+
+def test_field_sequences_use_one_query_and_survive_reprocessing(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+    engine: Engine,
+) -> None:
+    did = process_contract(client, project_id, session_factory, storage, "contract_ru")
+    backend = SqlReviewBackend(session_factory)
+    with session_factory() as db:
+        fields = list(
+            db.scalars(
+                select(ExtractedField)
+                .join(ExtractionRun)
+                .where(ExtractionRun.document_id == uuid.UUID(did))
+            )
+        )
+        assert len(fields) > 1
+        reviewed = fields[0]
+        for seq in (1, 2):
+            db.add(
+                FieldReview(
+                    document_id=uuid.UUID(did),
+                    field_name=reviewed.field_name,
+                    seq=seq,
+                    extracted_field_id=reviewed.id,
+                    action="approve",
+                    resulting_value=reviewed.normalized_value,
+                    reviewer="ann",
+                )
+            )
+        db.commit()
+        # A later extraction of the same document/name inherits earlier human decisions.
+        next_run = ExtractionRun(
+            document_id=uuid.UUID(did),
+            pipeline_version="synthetic-query-test",
+            methods=["rule"],
+            status="completed",
+        )
+        db.add(next_run)
+        db.flush()
+        copy = ExtractedField(
+            extraction_run_id=next_run.id,
+            field_name=reviewed.field_name,
+            value_type=reviewed.value_type,
+            normalized_value=reviewed.normalized_value,
+            method=reviewed.method,
+        )
+        db.add(copy)
+        db.commit()
+        ids = {str(f.id) for f in fields} | {str(copy.id)}
+        statements: list[str] = []
+
+        def count(_conn: Any, _cursor: Any, statement: str, *_args: Any) -> None:
+            statements.append(statement)
+
+        event.listen(engine, "before_cursor_execute", count)
+        try:
+            one = backend._field_seqs(db, {str(reviewed.id)})
+            assert len(statements) == 1 and one == {str(reviewed.id): 2}
+            statements.clear()
+            many = backend._field_seqs(db, ids | {str(uuid.uuid4())})
+            assert len(statements) == 1
+            assert many[str(reviewed.id)] == 2 and many[str(copy.id)] == 2
+            assert len(many) == len(ids)
+            statements.clear()
+            assert backend._field_seqs(db, set()) == {} and statements == []
+        finally:
+            event.remove(engine, "before_cursor_execute", count)

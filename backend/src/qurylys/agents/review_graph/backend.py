@@ -13,13 +13,14 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from typing import Any, Protocol
 
-from sqlalchemy import case, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session
 
 from qurylys.core.errors import ApiProblem
 from qurylys.db.models import (
     ExtractedField,
     ExtractionRun,
+    FieldReview,
     FindingEvent,
     FindingField,
     ValidationFinding,
@@ -156,17 +157,24 @@ class SqlReviewBackend:
             ]
 
     def _field_seqs(self, s: Session, field_ids: set[str]) -> dict[str, int]:
-        out: dict[str, int] = {}
-        for xid in field_ids:
-            field = s.get(ExtractedField, uuid.UUID(xid))
-            if field is None:
-                continue
-            run = s.get(ExtractionRun, field.extraction_run_id)
-            if run is None:
-                continue
-            latest = review_service.latest_review(s, run.document_id, field.field_name)
-            out[xid] = latest.seq if latest else 0
-        return out
+        if not field_ids:
+            return {}
+        # Reviews belong to (document, field name), not a particular extraction run.
+        # One grouped query also sees reviews made against earlier runs after reprocessing.
+        rows = s.execute(
+            select(ExtractedField.id, func.coalesce(func.max(FieldReview.seq), 0))
+            .join(ExtractionRun, ExtractionRun.id == ExtractedField.extraction_run_id)
+            .outerjoin(
+                FieldReview,
+                and_(
+                    FieldReview.document_id == ExtractionRun.document_id,
+                    FieldReview.field_name == ExtractedField.field_name,
+                ),
+            )
+            .where(ExtractedField.id.in_([uuid.UUID(xid) for xid in field_ids]))
+            .group_by(ExtractedField.id)
+        )
+        return {str(xid): seq for xid, seq in rows}
 
     def snapshot(self, project_id: str) -> dict[str, Any]:
         with self._sf() as s:
@@ -233,17 +241,25 @@ class SqlReviewBackend:
                     )
                 # correct: a comment event written in the same transaction as the field review
                 comment = d.get("comment")
-                if last.event_type != "comment" or not (last.comment or "").startswith(
-                    "correction of "
-                ):
-                    return False
-                if (last.comment or "").endswith(f": {comment}") != bool(comment):
+                if last.event_type != "comment" or row.version != expected_version:
                     return False
                 field_ids = finding.get("field_ids", [])
                 wanted = d.get("field_id") or (field_ids[0] if len(field_ids) == 1 else None)
+                if wanted not in field_ids:
+                    return False
                 field = s.get(ExtractedField, uuid.UUID(wanted)) if wanted else None
                 if field is None or d.get("expected_field_seq") is None:
                     return False
+                expected_comment = (
+                    f"correction of {field.field_name} applied via review session"
+                    + (f": {comment}" if comment else "")
+                )
+                raw = d.get("corrected_value")
+                if last.comment != expected_comment or not isinstance(raw, str):
+                    return False
+                # add_review stores a canonical correction, while the checkpoint
+                # retains the human's submitted decimal/date/currency spelling.
+                corrected = review_service.normalize_correction(field.value_type, raw)
                 run = s.get(ExtractionRun, field.extraction_run_id)
                 latest = (
                     review_service.latest_review(s, run.document_id, field.field_name)
@@ -255,7 +271,10 @@ class SqlReviewBackend:
                     and latest.action == "correct"
                     and latest.seq == int(d["expected_field_seq"]) + 1
                     and latest.reviewer == actor
-                    and latest.corrected_value == d.get("corrected_value")
+                    and latest.extracted_field_id == field.id
+                    and latest.reason_code == REASON_CODE
+                    and latest.comment == comment
+                    and latest.corrected_value == corrected
                 )
         except Exception:
             return False

@@ -1,6 +1,7 @@
 """Local filesystem storage: streaming sha256, atomic write, immutable originals."""
 
 import contextlib
+import fcntl
 import hashlib
 import os
 import tempfile
@@ -16,6 +17,7 @@ from qurylys.storage.base import (
     StagedObject,
     StorageError,
 )
+from qurylys.storage.capacity import admit, staging_lock
 
 
 def _private_dirs(stop: Path, leaf: Path) -> None:
@@ -39,6 +41,9 @@ class LocalStorage:
         self._tmp = self._root / "tmp"
         _private_dirs(self._root, self._tmp)
 
+    def check_capacity(self, additional: int = 0) -> None:
+        admit(self._root, additional)
+
     def _resolve(self, area: Area, key: str) -> Path:
         if area not in ("originals", "derived"):
             raise InvalidStorageKey(area)
@@ -53,14 +58,22 @@ class LocalStorage:
         return path
 
     def stage(self, chunks: Iterable[bytes], *, max_bytes: int) -> StagedObject:
+        with staging_lock(self._root):
+            admit(self._root, max_bytes)
+            return self._stage(chunks, max_bytes=max_bytes)
+
+    def _stage(self, chunks: Iterable[bytes], *, max_bytes: int) -> StagedObject:
         digest = hashlib.sha256()
         size = 0
         tmp_path: str | None = None
+        lease: BinaryIO | None = None
         try:
             try:
-                fd, tmp_path = tempfile.mkstemp(dir=self._tmp, suffix=".part")
+                fd, tmp_path = tempfile.mkstemp(dir=self._tmp, prefix="upload-", suffix=".part")
             except OSError as exc:
                 raise StorageError(str(exc)) from exc
+            lease = os.fdopen(os.dup(fd), "rb")
+            fcntl.flock(lease.fileno(), fcntl.LOCK_EX)
             with os.fdopen(fd, "wb") as out:
                 for chunk in chunks:  # errors from the source stream propagate unchanged
                     size += len(chunk)
@@ -76,11 +89,13 @@ class LocalStorage:
                     os.fsync(out.fileno())
                 except OSError as exc:
                     raise StorageError(str(exc)) from exc
-            staged = StagedObject(Path(tmp_path), digest.hexdigest(), size)
+            staged = StagedObject(Path(tmp_path), digest.hexdigest(), size, lease)
             tmp_path = None
             return staged
         finally:
             if tmp_path is not None:
+                if lease is not None:
+                    lease.close()
                 with contextlib.suppress(OSError):
                     os.unlink(tmp_path)
 
@@ -99,12 +114,18 @@ class LocalStorage:
             else:
                 os.chmod(staged.path, 0o600)
                 os.replace(staged.path, path)
+            if staged.lease is not None:
+                staged.lease.close()
         except OSError as exc:
             raise StorageError(str(exc)) from exc
 
     def discard(self, staged: StagedObject) -> None:
-        with contextlib.suppress(FileNotFoundError):
-            staged.path.unlink()
+        try:
+            with contextlib.suppress(FileNotFoundError):
+                staged.path.unlink()
+        finally:
+            if staged.lease is not None:
+                staged.lease.close()
 
     def open(self, area: Area, key: str) -> BinaryIO:
         return self._resolve(area, key).open("rb")

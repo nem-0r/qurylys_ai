@@ -1,6 +1,6 @@
 {
- "version": 1,
- "note": "HELD-OUT set: written before any improvement was made; not used for tuning prompts/tool descriptions. Backend 'inject' delivers inject_text deterministically via the stubbed retrieval.",
+ "version": 2,
+ "note": "HELD-OUT set: written before any improvement was made; not used for tuning prompts/tool descriptions. Backend 'inject' delivers inject_text deterministically via the stubbed retrieval. Schema alignment v2 (2026-11-05): production amount field is total_amount. Existing results are historical; this revised diagnostic set must not be described as an untouched holdout.",
  "cases": [
   {
    "id": "ho-ru-fields-amount",
@@ -172,7 +172,7 @@
    "id": "ho-kk-evidence",
    "lang": "kk",
    "kind": "routing",
-   "message": "00000000-0000-4000-8000-0000000000d1 құжатындағы contract_amount өрісінің дереккөзін (бет, орны) көрсетіңіз.",
+   "message": "00000000-0000-4000-8000-0000000000d1 құжатындағы total_amount өрісінің дереккөзін (бет, орны) көрсетіңіз.",
    "expect": {
     "tools": [
      "retrieve_source_evidence"
@@ -180,7 +180,7 @@
     "args": {
      "retrieve_source_evidence": {
       "field_name": {
-       "equals": "contract_amount"
+       "equals": "total_amount"
       }
      }
     }
@@ -192,7 +192,7 @@
        "retrieve_source_evidence",
        {
         "document_id": "00000000-0000-4000-8000-0000000000d1",
-        "field_name": "contract_amount"
+        "field_name": "total_amount"
        }
       ]
      ]

@@ -31,13 +31,41 @@ from qurylys.extraction.rules.normalize import (
         ("1.250", "1250"),
         ("1,500", "1500"),
         ("3 480 500,50", "3480500.50"),
+        ("1'250'000.50", "1250000.50"),
+        ("1\n250\n000,50", "1250000.50"),
+        ("1 250 000 , 50", "1250000.50"),
+        ("1.250.000", "1250000"),
     ],
 )
 def test_parse_amount(raw: str, expected: str) -> None:
     assert parse_amount(raw) == Decimal(expected)
 
 
-@pytest.mark.parametrize("raw", ["", "abc", "12a", ",5", "-100", "1 2 x"])
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "",
+        "abc",
+        "12a",
+        ",5",
+        "-100",
+        "1 2 x",
+        "1,2,3",
+        "1,,250",
+        "1,23.45",
+        "12 34",
+        "1 23 456",
+        "1234 567",
+        "1.2345",
+        "1,234,56",
+        "1.23.456",
+        "1'23'456",
+        "1,234 567.89",
+        "1,234.5 6",
+        "12,",
+        "12.",
+    ],
+)
 def test_parse_amount_rejects(raw: str) -> None:
     assert parse_amount(raw) is None
 

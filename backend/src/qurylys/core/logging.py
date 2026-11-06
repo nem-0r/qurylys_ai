@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import sys
+from collections.abc import MutableMapping
 from typing import Any
 
 import structlog
@@ -55,10 +57,75 @@ def clear_context() -> None:
     structlog.contextvars.clear_contextvars()
 
 
+_SCRUBBERS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+"), "Bearer ***"),
+    (
+        re.compile(
+            r"(?i)\b((?:[a-z_]*(?:token|password|passwd|secret|api[_-]?key)|authorization)"
+            r"[\"']?\s*[:=]\s*[\"']?)(?!\*\*\*)[^\s\"',;&)}\]]+"
+        ),
+        r"\1***",
+    ),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{8,}"), "sk-***"),
+    (re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"), "***@***"),
+    # SQLAlchemy / psycopg errors echo bound parameters and conflicting row values
+    (
+        re.compile(r"\[parameters: .*?\](?=\s*(?:\(Background on this error|$))", re.S),
+        "[parameters: ***]",
+    ),
+    (re.compile(r"(?i)\bKey \([^)]*\)=\([^)]*\)"), "Key (***)=(***)"),
+    (
+        re.compile(r"(?i)\bDETAIL:\s+Failing row contains \(.*?\)\."),
+        "DETAIL: Failing row contains (***).",
+    ),
+)
+
+
+def scrub_text(text: str) -> str:
+    """Remove credentials / personal data patterns from free text (exception messages, SQL)."""
+    for pattern, repl in _SCRUBBERS:
+        text = pattern.sub(repl, text)
+    return text
+
+
+def _scrub_value(value: Any, depth: int = 0) -> Any:
+    if depth > 6:
+        return "***"
+    if isinstance(value, str):
+        return scrub_text(value)
+    if isinstance(value, dict):
+        return {
+            k: (
+                "***"
+                if isinstance(k, str) and any(h in k.lower() for h in _SECRET_HINTS)
+                else _scrub_value(v, depth + 1)
+            )
+            for k, v in value.items()
+        }
+    if isinstance(value, list | tuple | set | frozenset):
+        return [_scrub_value(v, depth + 1) for v in value]
+    if isinstance(value, BaseException):
+        return f"{type(value).__name__}: {scrub_text(str(value))}"
+    return value
+
+
 def _redact(_: Any, __: str, event_dict: dict[str, Any]) -> dict[str, Any]:
+    """Redact by key name at any depth and scrub credential/PII patterns inside string values."""
     for key in list(event_dict):
         if any(h in key.lower() for h in _SECRET_HINTS):
             event_dict[key] = "***"
+        elif key != "exc_info":
+            event_dict[key] = _scrub_value(event_dict[key])
+    return event_dict
+
+
+def _scrub_exception_text(
+    _: Any, __: str, event_dict: MutableMapping[str, Any]
+) -> MutableMapping[str, Any]:
+    """After ``format_exc_info``: scrub the rendered traceback (it embeds exception messages)."""
+    for key in ("exception", "stack"):
+        if isinstance(event_dict.get(key), str):
+            event_dict[key] = scrub_text(event_dict[key])
     return event_dict
 
 
@@ -103,6 +170,7 @@ def configure_logging(*, json_logs: bool | None = None, level: str | None = None
             processors=[
                 structlog.stdlib.ProcessorFormatter.remove_processors_meta,
                 structlog.processors.format_exc_info,
+                _scrub_exception_text,
                 renderer,
             ],
         )
@@ -208,7 +276,8 @@ def install_celery_hooks() -> None:
     def _failure(
         task_id: str | None = None, exception: BaseException | None = None, **_: Any
     ) -> None:
-        log.error("task.failed", error_type=type(exception).__name__, error=str(exception)[:300])
+        # classification only: exception text can carry customer data / SQL parameters
+        log.error("task.failed", error_type=type(exception).__name__)
 
     def _ready(sender: Any = None, **_: Any) -> None:
         try:

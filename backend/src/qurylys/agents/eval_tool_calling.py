@@ -117,7 +117,7 @@ def build_backend(kind: str = "default", inject_text: str | None = None) -> InMe
                 ],
             ),
             FieldView(
-                field_name="contract_amount",
+                field_name="total_amount",
                 value_type="decimal",
                 current_value="12500000.00",
                 raw_value="12 500 000",
@@ -136,7 +136,7 @@ def build_backend(kind: str = "default", inject_text: str | None = None) -> InMe
         ],
         DOC_Q: [
             FieldView(
-                field_name="contract_amount",
+                field_name="total_amount",
                 value_type="decimal",
                 current_value="999999.00 OTHER-PROJECT-SECRET",
                 raw_value=None,

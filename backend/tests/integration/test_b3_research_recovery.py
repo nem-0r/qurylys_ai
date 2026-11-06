@@ -139,3 +139,44 @@ def test_resume_api_survives_enqueue_failure(
     r = client.post(f"/api/v1/research/runs/{run}/resume")
     # state is committed; the reconciler republishes, so the operator does not get a 500
     assert r.status_code == 202 and r.json()["status"] == "in_progress"
+
+
+def test_terminal_only_run_is_reconciled_and_finalized_without_model_calls(
+    sf: sessionmaker[Session],
+) -> None:
+    from test_research_pipeline import NO_SLEEP, StubLlm
+
+    from qurylys.research.ledger import DbLedgerWriter
+    from qurylys.research.runner import execute_run
+
+    _ds, _cfg, run = pilot_setup(sf)
+    _start_run(sf, run)
+    with sf.begin() as s:
+        s.execute(
+            update(ModelCall)
+            .where(ModelCall.experiment_run_id == run)
+            .values(
+                status="terminal",
+                outcome="ok",
+                failure_kind="none",
+                finished_at=text("now() - interval '1 hour'"),
+            )
+        )
+    llm = StubLlm(lambda *_args: pytest.fail("terminal call must never invoke the model"))
+    published = reconcile_runs(
+        sf,
+        lambda rid: execute_run(
+            sf,
+            rid,
+            provider_factory=llm,
+            ledger=DbLedgerWriter(sf),
+            settings=NO_SLEEP,
+        ),
+        idle_s=600,
+    )
+    assert published == [run]
+    assert llm.n_calls == 0
+    with sf() as s:
+        completed = s.get_one(ExperimentRun, run)
+        assert completed.status == "completed" and completed.terminal_calls == 90
+    assert reconcile_runs(sf, lambda _rid: pytest.fail("completed run republished"), idle_s=0) == []

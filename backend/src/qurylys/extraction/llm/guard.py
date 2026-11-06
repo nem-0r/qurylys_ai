@@ -32,11 +32,17 @@ _LETTER_PENALTY = 30
 class _Mention:
     start: int
     end: int
-    key: str  # folded organisation name (without legal form)
+    key: str  # canonical legal form plus folded organisation name
+
+
+_LEGAL_FORM_KEYS = {"ТОО": "LLP", "ЖШС": "LLP", "АО": "JSC", "АҚ": "JSC", "ИП": "IE", "ЖК": "IE"}  # noqa: RUF001
 
 
 def _name_key(m: re.Match[str]) -> str:
-    return fold(m.group("name") or m.group("name2"))[0]
+    # Name alone is not identity: an LLP and a JSC may share the same name.
+    # RU/KK spellings of the same legal form remain equivalent.
+    form = (m.group("form") or m.group("form2")).upper()
+    return f"{_LEGAL_FORM_KEYS[form]}:{fold(m.group('name') or m.group('name2'))[0]}"
 
 
 def _bindings(page: PageText) -> list[tuple[_Mention, str | None]]:
@@ -77,7 +83,7 @@ def _bindings(page: PageText) -> list[tuple[_Mention, str | None]]:
 
 
 def roles_key(party: str) -> str | None:
-    """Folded organisation name of a party string (legal form and quote style ignored)."""
+    """Party identity: equivalent RU/KK legal form plus folded name (quotes ignored)."""
     m = _ORG_RE.fullmatch(party.strip())
     return _name_key(m) if m else None
 

@@ -13,7 +13,10 @@ from __future__ import annotations
 import csv
 import dataclasses
 import hashlib
+import io
 import json
+import os
+import stat
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from pathlib import Path
@@ -153,18 +156,52 @@ def write_all(
     return manifest
 
 
-def read_csv_rows(export_manifest: Mapping[str, object], name: str) -> list[dict[str, str]]:
-    """Rows of an exported CSV recorded in an analysis_run ``export_manifest``.
+# A final 540-call export is far below this bound. API reads must remain bounded
+# even when an operator accidentally points a persisted manifest at a giant file.
+MAX_EXPORT_BYTES = 64 * 1024 * 1024
+MAX_EXPORT_ROWS = 100_000
 
-    The file's SHA-256 must equal the recorded one: what is served is exactly what was
-    exported (ValueError otherwise; OSError if the file is gone)."""
-    files = export_manifest.get("files")
-    out_dir = export_manifest.get("out_dir")
+
+def read_export_bytes(export_manifest: Mapping[str, object], name: str) -> bytes:
+    """Read one allowlisted persisted CSV, confined to its recorded export directory.
+
+    Hash the exact byte snapshot returned to the caller (never hash then reopen).
+    Filenames and filesystem paths are never supplied by an API caller.
+    """
+    if name not in COLUMNS:
+        raise ValueError("Unsupported analysis export")
+    if not isinstance(export_manifest, Mapping):
+        raise ValueError("Invalid analysis export manifest")
+    files, out_dir = export_manifest.get("files"), export_manifest.get("out_dir")
     if not isinstance(files, Mapping) or not isinstance(out_dir, str) or name not in files:
-        raise ValueError(f"{name} is not recorded in the analysis manifest")
+        raise ValueError("Export is not recorded in the analysis manifest")
+    root = Path(out_dir).resolve(strict=True)
+    path = (root / name).resolve(strict=True)
+    if not path.is_relative_to(root):
+        raise ValueError("Export escapes its recorded directory")
     entry = files[name]
-    path = Path(out_dir) / name
-    if not isinstance(entry, Mapping) or sha256_file(path) != entry.get("sha256"):
-        raise ValueError(f"{name} does not match its recorded sha256")
-    with path.open(encoding="utf-8", newline="") as fh:
-        return list(csv.DictReader(fh))
+    if not isinstance(entry, Mapping):
+        raise ValueError("Invalid analysis export entry")
+    # Nonblocking/no-follow open prevents a replaced FIFO or final symlink from
+    # hanging the request or escaping containment between resolve and open.
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("Analysis export is not a regular file")
+        content = stream.read(MAX_EXPORT_BYTES + 1)
+    if len(content) > MAX_EXPORT_BYTES:
+        raise ValueError("Analysis export exceeds the download size limit")
+    if hashlib.sha256(content).hexdigest() != entry.get("sha256"):
+        raise ValueError("Export does not match its recorded sha256")
+    return content
+
+
+def read_csv_rows(export_manifest: Mapping[str, object], name: str) -> list[dict[str, str]]:
+    """Read exactly the verified persisted CSV snapshot, never recompute analysis."""
+    reader = csv.DictReader(io.StringIO(read_export_bytes(export_manifest, name).decode("utf-8")))
+    rows: list[dict[str, str]] = []
+    for row in reader:
+        if len(rows) >= MAX_EXPORT_ROWS:
+            raise ValueError("Analysis export exceeds the row limit")
+        rows.append(row)
+    return rows

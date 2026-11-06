@@ -32,6 +32,9 @@ class Settings(BaseSettings):
 
     cors_origins: list[str] = ["http://localhost:3000"]
 
+    storage_min_free_bytes: int = Field(default=256 * 1024**2, ge=0)
+    storage_max_bytes: int = Field(default=50 * 1024**3, ge=0)
+
     storage_root: Path = Path("../var/storage")
 
     @field_validator("storage_root")

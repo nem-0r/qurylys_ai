@@ -1,7 +1,9 @@
 import uuid
 from collections.abc import Sequence
+from contextlib import suppress
 from typing import Annotated, Literal
 
+import structlog
 from fastapi import APIRouter, Depends, File, Form, Header, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -24,6 +26,8 @@ from qurylys.api.schemas import (
     PageOut,
     ReviewCreate,
     ReviewOut,
+    ReviewReceiptOut,
+    ReviewValidationOut,
     UploadAccepted,
 )
 from qurylys.api.v1.jobs import jobs_out
@@ -45,6 +49,9 @@ from qurylys.documents.service import start_job, upload_document
 from qurylys.inference.endpoint import base_url_is_local
 from qurylys.jobs.dispatch import Enqueuer
 from qurylys.storage import Storage
+from qurylys.validation import service as validation_service
+
+log = structlog.get_logger()
 
 REVIEWS_INLINE_CAP = 20  # newest reviews embedded per field; older ones via the paged endpoint
 
@@ -411,13 +418,16 @@ def get_fields(document_id: uuid.UUID, db: Db, run_id: uuid.UUID | None = None) 
 
 
 @router.post(
-    "/documents/{document_id}/fields/{field_id}/reviews", status_code=201, response_model=ReviewOut
+    "/documents/{document_id}/fields/{field_id}/reviews",
+    status_code=201,
+    response_model=ReviewReceiptOut,
 )
 def create_review(
     document_id: uuid.UUID, field_id: uuid.UUID, body: ReviewCreate, response: Response, db: Db
-) -> ReviewOut:
-    get_document_or_404(db, document_id)
+) -> ReviewReceiptOut:
+    project_id = get_document_or_404(db, document_id).project_id
     field = review_service.get_field_for_document(db, document_id, field_id)
+    value_type = field.value_type
     review, created = review_service.add_review(
         db,
         field,
@@ -429,9 +439,35 @@ def create_review(
         reviewer=body.reviewer,
         expected_seq=body.expected_seq,
     )
+    # add_review has committed. Detach the successful receipt before validation can
+    # roll back/expire ORM objects or lose its DB connection. Never replay the review.
+    receipt = ReviewReceiptOut(**_review_out(review, value_type).model_dump())
     if not created:
         response.status_code = 200
-    return _review_out(review, field.value_type)
+    elif body.action == "correct":
+        try:
+            run = validation_service.run_validation(db, project_id)
+            status: Literal["completed", "incomplete", "failed"] = (
+                "failed"
+                if run.status != "completed"
+                else "incomplete"
+                if (run.counts or {}).get("incomplete_inputs")
+                else "completed"
+            )
+            receipt.revalidation = ReviewValidationOut(status=status, run_id=run.id)
+        except Exception as exc:
+            # The correction is durable even if this independent validation fails.
+            # A lost commit response may also hide a completed validation: say unconfirmed.
+            with suppress(Exception):
+                db.rollback()
+            receipt.revalidation = ReviewValidationOut(status="unconfirmed")
+            log.warning(
+                "review.revalidation_unconfirmed",
+                project_id=str(project_id),
+                review_id=str(receipt.id),
+                error_type=type(exc).__name__,
+            )
+    return receipt
 
 
 @router.get("/documents/{document_id}/fields/{field_id}/reviews", response_model=Page[ReviewOut])

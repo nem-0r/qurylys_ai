@@ -258,7 +258,10 @@ def test_migration_0006_up_down_up_and_check(engine: Engine) -> None:
     cfg.set_main_option(
         "sqlalchemy.url", url.render_as_string(hide_password=False).replace("%", "%%")
     )
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["0009"]
+    script = ScriptDirectory.from_config(cfg)
+    heads = script.get_heads()
+    assert len(heads) == 1
+    assert "0006" in {revision.revision for revision in script.walk_revisions(head=heads[0])}
 
     def has_methods() -> bool:
         with engine.connect() as c:

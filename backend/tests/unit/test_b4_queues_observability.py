@@ -166,7 +166,9 @@ class _Eng:
 
 
 def _ready(monkeypatch: pytest.MonkeyPatch, *, require: bool, workers: str) -> Any:
-    monkeypatch.setattr(main_mod, "engine", _Eng())
+    monkeypatch.setattr(main_mod, "storage_state", lambda: "ok")
+    monkeypatch.setattr(main_mod, "qdrant_state", lambda: "disabled")
+    monkeypatch.setattr(main_mod, "database_state", lambda: "ok")
     monkeypatch.setattr(main_mod, "_redis_ok", lambda: True)
     monkeypatch.setattr(main_mod, "_worker_liveness", lambda: {"workers": workers, "beat": workers})
     monkeypatch.setattr(main_mod, "get_settings", lambda: Settings(health_require_workers=require))
@@ -210,11 +212,17 @@ def test_request_id_is_bound_for_handlers_and_echoed() -> None:
     assert structlog.contextvars.get_contextvars() == {}  # cleared after the request
 
 
-def test_http_metrics_use_route_template() -> None:
+def test_http_metrics_use_route_template(monkeypatch: pytest.MonkeyPatch) -> None:
     from prometheus_client import generate_latest
 
+    from qurylys.api import metrics as metrics_mod
     from qurylys.api.metrics import REGISTRY
 
+    # Only HTTP labels are under test; the global scrape collector must not use
+    # a real PostgreSQL/Redis deployment (which may be deliberately paused).
+    monkeypatch.setattr(metrics_mod, "_db_families", lambda: [])
+    monkeypatch.setattr(metrics_mod, "_redis_families", lambda: [])
+    metrics_mod._cache.update(at=0.0, families=[], by_source={})
     app = FastAPI()
 
     @app.get("/items/{item_id}")
@@ -280,3 +288,106 @@ def test_request_id_reaches_the_worker_task_end_to_end() -> None:
             assert probe.delay().get(timeout=15) == ["rid-e2e", "rid-e2e"]
         finally:
             structlog.contextvars.clear_contextvars()
+
+
+# --- round-3 review: bounded label cardinality / scrape refresh -----------------------------------
+
+
+def test_arbitrary_http_methods_collapse_to_other_label() -> None:
+    from qurylys.api.metrics import HTTP_REQUESTS
+
+    app = FastAPI()
+    app.add_middleware(ObservabilityMiddleware)
+
+    @app.get("/ping")
+    def ping() -> dict[str, str]:
+        return {}
+
+    client = TestClient(app)
+    for method in ("FOOBAR", "BAZQUX", "PURGE-ME"):
+        client.request(method, "/nope")
+    client.get("/ping")
+    methods = {s.labels["method"] for m in HTTP_REQUESTS.collect() for s in m.samples}
+    assert {"FOOBAR", "BAZQUX", "PURGE-ME"}.isdisjoint(methods)
+    assert "OTHER" in methods and "GET" in methods
+
+
+def test_concurrent_scrape_cache_misses_refresh_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    from prometheus_client.core import GaugeMetricFamily
+
+    from qurylys.api import metrics as m
+
+    calls = {"db": 0}
+    gate = threading.Event()
+
+    def slow_db() -> list[Any]:
+        calls["db"] += 1
+        gate.wait(2)
+        return [GaugeMetricFamily("x_db", "x")]
+
+    monkeypatch.setattr(m, "_db_families", slow_db)
+    monkeypatch.setattr(m, "_redis_families", lambda: [])
+    m._cache.update(at=0.0, families=[])
+    collector = m._ScrapeCollector()
+    threads = [threading.Thread(target=lambda: list(collector.collect())) for _ in range(4)]
+    for t in threads:
+        t.start()
+    time.sleep(0.2)
+    gate.set()
+    for t in threads:
+        t.join(5)
+    assert calls["db"] == 1
+
+
+def test_failed_source_keeps_last_good_families(monkeypatch: pytest.MonkeyPatch) -> None:
+    from prometheus_client.core import GaugeMetricFamily
+
+    from qurylys.api import metrics as m
+
+    good = [GaugeMetricFamily("x_db", "x")]
+    state = {"fail": False}
+
+    def db() -> list[Any]:
+        if state["fail"]:
+            raise RuntimeError("statement timeout")
+        return good
+
+    monkeypatch.setattr(m, "_db_families", db)
+    monkeypatch.setattr(m, "_redis_families", lambda: [])
+    m._cache.update(at=0.0, families=[], by_source={})
+    list(m._ScrapeCollector().collect())
+    m._cache["at"] = 0.0
+    state["fail"] = True
+    names = [f.name for f in m._ScrapeCollector().collect()]
+    assert "x_db" in names  # stale-but-present beats a hole
+
+
+def test_log_redaction_covers_nested_values_exceptions_and_sql_params(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import json
+    import logging
+
+    from qurylys.core.logging import configure_logging
+
+    configure_logging(json_logs=True, level="INFO")
+    log = structlog.get_logger("t")
+    try:
+        raise ValueError(
+            "bad Authorization: Bearer abc.DEF-123 for ivan@example.com "
+            "[SQL: INSERT INTO t VALUES (%(a)s)]\n[parameters: {'a': 'Ivan Petrov 123456789012'}]"
+        )
+    except ValueError as exc:
+        log.error(
+            "boom",
+            detail={"nested": {"api_key": "sk-supersecret123", "note": "token=zzz999"}},
+            msg_text=str(exc),
+            err=exc,
+        )
+        logging.getLogger("stdlib").error("failed", exc_info=True)
+    out = capsys.readouterr().out
+    for leaked in ("abc.DEF-123", "ivan@example.com", "sk-supersecret123", "zzz999", "Ivan Petrov"):
+        assert leaked not in out, leaked
+    assert all(json.loads(line) for line in out.strip().splitlines())

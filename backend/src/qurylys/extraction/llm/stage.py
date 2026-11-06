@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from qurylys.extraction.llm.guard import ROLE_MISMATCH, check_role, roles_key
 from qurylys.extraction.llm.locate import InvalidValue, Normalized, resolve
 from qurylys.extraction.llm.normalize import prenormalize
-from qurylys.extraction.llm.prompt import PROMPT_VERSION, build_request
+from qurylys.extraction.llm.prompt import PROMPT_VERSION, PromptOverheadError, build_request
 from qurylys.extraction.rules.text import PageText
 from qurylys.inference.base import LlmCallError, LlmProvider, ModelConfig
 
@@ -63,7 +63,18 @@ def run_llm_stage(
     if not missing:
         return res
     types = dict(missing)
-    request, res.truncated = build_request(list(types), pages, max_chars)
+    window = provider.config.extra.get("context_tokens")
+    try:
+        request, res.truncated = build_request(
+            list(types),
+            pages,
+            max_chars,
+            context_tokens=window if isinstance(window, int) and window > 0 else None,
+            output_tokens=provider.config.max_output_tokens,
+        )
+    except PromptOverheadError as exc:
+        res.error = f"prompt_too_large: {exc}"
+        return res
     res.called = True
     try:
         resp = provider.complete_structured(request)

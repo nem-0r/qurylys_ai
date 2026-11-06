@@ -60,9 +60,7 @@ def test_foreign_document_is_indistinguishable_from_missing() -> None:
         assert ex.result.data["error_code"] == "document_not_found"
     assert foreign.result.message == missing.result.message
     assert "OTHER-PROJECT-SECRET" not in foreign.rendered
-    ev = r.execute(
-        "retrieve_source_evidence", {"document_id": DOC_Q, "field_name": "contract_amount"}
-    )
+    ev = r.execute("retrieve_source_evidence", {"document_id": DOC_Q, "field_name": "total_amount"})
     assert ev.result.data["error_code"] == "document_not_found"
 
 
@@ -71,8 +69,8 @@ def test_fields_return_value_review_status_and_evidence() -> None:
     items = {i["field_name"]: i for i in ex.result.data["items"]}
     assert items["contract_date"]["current_value"] == "2026-03-15"
     assert items["contract_date"]["review_status"] == "approve"
-    assert items["contract_amount"]["evidence"][0]["page_no"] == 3
-    cit = {c.ref: c for c in ex.result.citations}[items["contract_amount"]["ref"]]
+    assert items["total_amount"]["evidence"][0]["page_no"] == 3
+    cit = {c.ref: c for c in ex.result.citations}[items["total_amount"]["ref"]]
     assert (cit.kind, cit.document_id, cit.page_no) == ("document", DOC_P, 3)
     assert cit.bbox == [72.0, 300.0, 240.0, 312.0]
 

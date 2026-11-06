@@ -48,6 +48,10 @@ def test_rewrites_known_surface_forms(vtype: str, raw: str, expected: str) -> No
         ("currency", "бонусы"),
         ("decimal", "12 трлн"),  # unsupported magnitude: rejected downstream, not guessed
         ("decimal", "много"),
+        ("decimal", "1,2,3"),
+        ("decimal", "1,,250"),
+        ("decimal", "1,23.45"),
+        ("decimal", "12 34"),
         ("party", "ТОО «Альфа»"),
     ],
 )

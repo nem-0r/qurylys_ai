@@ -184,10 +184,24 @@ def _target_page_texts(path: str, methods: tuple[str, ...] = ("rule",)) -> Any:
     return pdf_page_texts(path, ocr="ocr" in methods)
 
 
+def _target_package_text(path: str, methods: tuple[str, ...] = ("rule",)) -> Any:
+    from qurylys.document_processing.title_page import first_page_blocks
+
+    return first_page_blocks(path)
+
+
+def _target_presence(path: str, methods: tuple[str, ...] = ("rule",)) -> Any:
+    from qurylys.document_processing.presence import detect_presence
+
+    return detect_presence(path)
+
+
 TARGETS: dict[str, Callable[[str, tuple[str, ...]], Any]] = {
     "pipeline": _target_pipeline,
     "inspect": _target_inspect,
     "page_texts": _target_page_texts,
+    "package_text": _target_package_text,
+    "presence": _target_presence,
 }
 
 

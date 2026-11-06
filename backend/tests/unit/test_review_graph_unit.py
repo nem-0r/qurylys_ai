@@ -176,12 +176,12 @@ def test_resume_applies_decision_and_loops_until_done() -> None:
     out = decide(g, c, p1["finding"]["id"], "confirm", comment="ok")
     p2 = pending(out)
     assert (
-        p2["finding"]["subject_key"] == "b" and p2["finding"]["id"] == be._id("b") and be.runs == 2
-    )  # revalidated
+        p2["finding"]["subject_key"] == "b" and p2["finding"]["id"] == be._id("b") and be.runs == 1
+    )  # status-only: current queue, no new validation run
     out = decide(g, c, p2["finding"]["id"], "correct", corrected_value="300")
     assert "__interrupt__" not in out
     rep = out["report"]
-    assert be.applied == [("a", "confirm"), ("b", "correct")] and be.runs == 3
+    assert be.applied == [("a", "confirm"), ("b", "correct")] and be.runs == 2
     assert [d["decision"] for d in rep["decisions"]] == ["confirm", "correct"]
     d0 = rep["decisions"][0]
     assert (
@@ -340,3 +340,19 @@ def test_api_flow_and_problem_json(api: tuple[TestClient, FakeBackend]) -> None:
     done = resume(client, sid, fid2, decision="dismiss")
     assert done.json()["status"] == "completed" and done.json()["report"]["decision_counts"]
     assert resume(client, sid, fid2).status_code == 409  # nothing pending any more
+
+
+@pytest.mark.parametrize("decision", ["confirm", "dismiss"])
+def test_status_only_decisions_refresh_report_without_revalidating(decision: str) -> None:
+    be = FakeBackend([finding("a"), finding("b")])
+    g = build_review_graph(be, MemorySaver())
+    c = cfg()
+    first = pending(start(g, c))
+    second = pending(decide(g, c, first["finding"]["id"], decision))
+    assert second["finding"]["subject_key"] == "b" and be.runs == 1
+    out = decide(g, c, second["finding"]["id"], decision)
+    assert be.runs == 1
+    assert out["report"]["counts"]["by_status"] == {
+        "confirmed" if decision == "confirm" else "dismissed": 2
+    }
+    assert out["report"]["remaining_open"] == []

@@ -11,7 +11,7 @@ code (ADR-007).
                        -> targeted_model_analysis -> human_review   (model configured + allowed)
                        -> human_review                              (otherwise)
     human_review -> apply_decision -> revalidate -> collect_unresolved   (loop)
-                                   -> collect_unresolved                  (decision rejected)
+                                   -> collect_unresolved                  (status-only / rejected)
     generate_report -> END
 
 Nodes
@@ -28,7 +28,7 @@ Nodes
 - apply_decision: PATCH-equivalent service calls (confirm/dismiss with comment, or append-only
   field correction). A refused decision (stale version, superseded finding) is recorded as
   ``rejected`` and the same item is presented again, so the session never wedges.
-- revalidate: re-runs the deterministic checks; a correction closes its finding
+- revalidate: re-runs deterministic checks only after a correction, which closes its finding
   (resolved_by_correction), dismissed findings with unchanged operands stay dismissed.
 - generate_report: structured JSON: counts, decisions log (actor + timestamp), remaining open,
   model-assisted suggestions labelled as such.
@@ -185,7 +185,14 @@ def build_review_graph(
 
     def after_apply(state: ReviewState) -> Literal["revalidate", "collect_unresolved"]:
         last = state["decisions"][-1]
-        return "revalidate" if last["outcome"] == "applied" else "collect_unresolved"
+        # Confirm/dismiss only append a finding status event: operands are unchanged.
+        # Queue/report read current statuses directly; corrections change inputs and must
+        # rerun every deterministic rule, including rules linked to other findings.
+        return (
+            "revalidate"
+            if last["outcome"] == "applied" and last["decision"] == "correct"
+            else "collect_unresolved"
+        )
 
     def revalidate(state: ReviewState) -> dict[str, Any]:
         return {"validation": backend.run_checks(state["project_id"])}

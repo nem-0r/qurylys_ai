@@ -211,3 +211,32 @@ def test_model_context_lists_real_document_ids_of_the_bound_project_only() -> No
     assert f"document_id={DOC_P}" in catalog
     assert DOC_Q not in catalog
     assert "never invent ids" in catalog
+
+
+@pytest.mark.parametrize(("answer_sign", "verified"), [("", False), ("-", True), ("−", True)])
+def test_numeric_grounding_preserves_the_sign_of_a_real_tool_difference(
+    answer_sign: str,
+    verified: bool,
+) -> None:
+    runner, *_ = make(
+        [
+            ai(
+                "",
+                [
+                    (
+                        "calculate_boq_line",
+                        {"quantity": "2.5", "unit_price": "120000", "line_total": "270000"},
+                    )
+                ],
+            ),
+            ai(f"Разница {answer_sign}30000.00."),
+        ]
+    )
+    result = runner.run("Проверьте разницу итогов по строке.")
+    assert result.tool_trace[0].status == "ok"
+    assert result.verified is verified
+    if verified:
+        assert result.answer == f"Разница {answer_sign}30000.00."
+    else:
+        assert "answer_replaced_ungrounded_numbers" in result.warnings
+        assert "Разница 30000.00" not in result.answer

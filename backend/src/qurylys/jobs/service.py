@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from qurylys.db.audit import record_job_finished
 from qurylys.db.ids import new_id
 from qurylys.db.models import (
     STAGE_NAMES,
@@ -28,6 +29,7 @@ from qurylys.db.models import (
     JobStage,
     ProcessingJob,
 )
+from qurylys.db.project_inputs import lock_project_inputs
 from qurylys.document_processing.cancel import PipelineCancelled, cancel_scope
 from qurylys.jobs import state
 from qurylys.jobs.runner import (
@@ -38,7 +40,7 @@ from qurylys.jobs.runner import (
     TransientPipelineError,
     run_with_methods,
 )
-from qurylys.storage import Storage
+from qurylys.storage import LocalStorage, Storage, StorageError
 
 log = structlog.get_logger()
 
@@ -117,6 +119,8 @@ def _persist_results(
     session: Session, job: ProcessingJob, attempt: JobAttempt, output: PipelineOutput
 ) -> uuid.UUID:
     assert job.document_id is not None
+    project_id = session.get_one(Document, job.document_id).project_id
+    lock_project_inputs(session, project_id)
     _lock_job(session, job.id)
     # The ORM row was loaded before the lock: re-read it so a cancel that committed meanwhile is
     # seen here and the job cannot finish COMPLETED behind the user's back.
@@ -278,6 +282,16 @@ def _persist_results(
         session, job.id, final, guard=attempt_is_current(job.id, attempt.id), current_run_id=run.id
     )
     attempt.status = "partial" if output.stage_errors else "succeeded"
+    record_job_finished(
+        session,
+        job,
+        attempt_no=attempt.attempt_no,
+        stages={
+            name: "failed" if name in output.stage_errors else "succeeded"
+            for name in timings
+            if name in STAGE_NAMES
+        },
+    )
     attempt.stage_timings = dict(output.stage_timings)
     attempt.error = dict(output.stage_errors) or None
     attempt.finished_at = datetime.now(UTC)
@@ -315,6 +329,7 @@ def _fail(
     job = session.get_one(ProcessingJob, job_id)
     if job.document_id is not None:
         session.get_one(Document, job.document_id).status = "PROCESSING_FAILED"
+    record_job_finished(session, job, attempt_no=attempt.attempt_no)
     session.commit()
     return Outcome.FAILED
 
@@ -342,6 +357,13 @@ def run_job(
         session.commit()  # end the read transaction while the pipeline runs
 
     try:
+        if isinstance(storage, LocalStorage):
+            try:
+                storage.check_capacity()
+            except StorageError as exc:
+                raise TransientPipelineError(
+                    "storage_capacity", "Storage capacity unavailable"
+                ) from exc
         with cancel_scope(_cancel_check(session_factory, job_id)):
             output = run_with_methods(runner, storage.local_path("originals", storage_key), methods)
     except PipelineCancelled:
@@ -443,6 +465,9 @@ def _finish_cancelled(session: Session, job_id: uuid.UUID, attempt_id: uuid.UUID
     attempt.status = "failed"
     attempt.error = {"category": "cancelled", "message": "cancelled by user"}
     attempt.finished_at = datetime.now(UTC)
+    record_job_finished(
+        session, session.get_one(ProcessingJob, job_id), attempt_no=attempt.attempt_no
+    )
     session.commit()
     return Outcome.CANCELLED
 
@@ -542,6 +567,7 @@ def sweep_stuck_jobs(
                         )
                         if job.document_id is not None:
                             session.get_one(Document, job.document_id).status = "PROCESSING_FAILED"
+                        record_job_finished(session, job, attempt_no=attempt.attempt_no)
                         failed += 1
             except state.IllegalTransition:
                 continue  # job moved on concurrently: nothing to reclaim

@@ -205,6 +205,39 @@ def counts(sf: sessionmaker[Session], run_id: Any) -> dict[str, int]:
     return dict(rows)  # type: ignore[arg-type]
 
 
+def test_text_only_runner_refuses_path_b_creation(sf: sessionmaker[Session]) -> None:
+    dataset_id = load_dataset(sf, freeze=False)
+    config_id = make_config(sf, path="B")
+    with sf() as session:
+        with pytest.raises(RunRefusedError, match="dedicated PDF/OCR/VLM protocol"):
+            svc.create_run(session, config_id, dataset_id, "pilot")
+        assert session.scalar(select(func.count()).select_from(ExperimentRun)) == 0
+        assert session.scalar(select(func.count()).select_from(ModelCall)) == 0
+
+
+def test_legacy_path_b_cannot_invoke_a_text_model(sf: sessionmaker[Session]) -> None:
+    dataset_id = load_dataset(sf, freeze=False)
+    config_id = make_config(sf, path="B")
+    with sf.begin() as session:
+        legacy = ExperimentRun(config_id=config_id, dataset_id=dataset_id, kind="pilot")
+        session.add(legacy)
+        session.flush()
+        run_id = legacy.id
+
+    def forbidden_provider(_config: ModelConfig) -> Any:
+        pytest.fail("a Path B run must not construct a text-only provider")
+
+    result = execute_run(
+        sf, run_id=run_id, provider_factory=forbidden_provider, ledger=DbLedgerWriter(sf)
+    )
+    assert result.status == "failed"
+    with sf() as session:
+        saved = session.get(ExperimentRun, run_id)
+        assert saved is not None and saved.status == "failed"
+        assert "dedicated PDF/OCR/VLM protocol" in (saved.failure_reason or "")
+        assert session.scalar(select(func.count()).select_from(LlmCallLedger)) == 0
+
+
 def pilot_setup(sf: sessionmaker[Session]) -> tuple[Any, Any, Any]:
     ds = load_dataset(sf)
     cfg = make_config(sf)

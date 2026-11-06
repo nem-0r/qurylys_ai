@@ -10,8 +10,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from qurylys.core.errors import ApiProblem
+from qurylys.db.audit import append_event
 from qurylys.db.ids import new_id
-from qurylys.db.models import ExtractedField, ExtractionRun, FieldReview
+from qurylys.db.models import Document, ExtractedField, ExtractionRun, FieldReview
+from qurylys.db.project_inputs import lock_project_inputs
 
 MAX_DECIMAL_INPUT_CHARS = 64
 MAX_DECIMAL_DIGITS = 28
@@ -109,6 +111,8 @@ def add_review(
     With ``commit=False`` the review is only flushed (inside a savepoint) so the caller can make
     further changes and commit everything in one transaction; the caller owns commit/rollback.
     """
+    project_id = session.get_one(Document, document_id).project_id
+    lock_project_inputs(session, project_id)
     latest = latest_review(session, document_id, field.field_name)
     latest_seq = latest.seq if latest else 0
     if expected_seq != latest_seq:
@@ -167,6 +171,13 @@ def add_review(
         reviewer=reviewer,
     )
     session.add(review)
+    append_event(
+        session,
+        project_id=session.get_one(Document, document_id).project_id,
+        document_id=document_id,
+        event_type="field.reviewed",
+        payload={"review_id": str(review.id), "field_id": str(field.id), "action": action},
+    )
     try:
         if commit:
             session.commit()

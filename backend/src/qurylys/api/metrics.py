@@ -20,6 +20,7 @@ Where each family comes from (docs/OPERATIONS.md section 3):
 from __future__ import annotations
 
 import re
+import threading
 import time
 import uuid
 from collections import defaultdict
@@ -42,7 +43,7 @@ from prometheus_client.core import (
     GaugeMetricFamily,
     HistogramMetricFamily,
 )
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from qurylys.core import heartbeat, telemetry
@@ -51,6 +52,7 @@ from qurylys.core.logging import bind_context, clear_context
 from qurylys.db.models import Document, ProcessingJob
 from qurylys.db.research_models import LlmCallLedger
 from qurylys.db.session import SessionLocal
+from qurylys.storage.capacity import capacity
 
 log = structlog.get_logger("qurylys.http")
 
@@ -71,6 +73,8 @@ HTTP_LATENCY = Histogram(
 
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _QUIET_PATHS = ("/health", "/metrics")
+_KNOWN_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
+SCRAPE_STATEMENT_TIMEOUT_MS = 3000  # a scrape must never hold a DB connection for long
 
 
 class ObservabilityMiddleware:
@@ -108,7 +112,8 @@ class ObservabilityMiddleware:
         finally:
             elapsed = time.perf_counter() - started
             route = getattr(scope.get("route"), "path", None) or "unmatched"
-            method = scope["method"]
+            raw_method = str(scope["method"]).upper()
+            method = raw_method if raw_method in _KNOWN_METHODS else "OTHER"  # bounded cardinality
             HTTP_REQUESTS.labels(method, route, str(status)).inc()
             HTTP_LATENCY.labels(method, route).observe(elapsed)
             path = scope["path"]
@@ -125,12 +130,16 @@ class ObservabilityMiddleware:
 
 # ---- scrape-time collector ---------------------------------------------------------------------
 
-_cache: dict[str, Any] = {"at": 0.0, "families": []}
+_cache: dict[str, Any] = {"at": 0.0, "families": [], "by_source": {}}
+_refresh_lock = threading.Lock()
 
 
 def _db_families() -> list[Any]:
     out: list[Any] = []
     with SessionLocal() as s:
+        # Deadline for every aggregate below (the ledger is unbounded): on timeout the source
+        # fails and the collector keeps serving the last good families.
+        s.execute(text(f"SET LOCAL statement_timeout = {int(SCRAPE_STATEMENT_TIMEOUT_MS)}"))
         jobs = GaugeMetricFamily(
             "qurylys_jobs", "Processing jobs by current status", labels=["status"]
         )
@@ -279,27 +288,57 @@ def _telemetry_families(fields: dict[str, float]) -> list[Any]:
     return out
 
 
+def _storage_families() -> list[Any]:
+    settings = get_settings()
+    state = capacity(settings.storage_root)
+    values = {
+        "free_bytes": state.free_bytes,
+        "used_bytes": state.used_bytes,
+        "min_free_bytes": state.min_free_bytes,
+        "max_bytes": state.max_storage_bytes,
+        "admission_available": int(state.allows(settings.max_upload_bytes)),
+    }
+    return [
+        GaugeMetricFamily("qurylys_storage_" + key, "Local storage " + key, value=value)
+        for key, value in values.items()
+    ]
+
+
 class _ScrapeCollector:
     def collect(self) -> Iterable[Any]:
         ttl = get_settings().metrics_cache_ttl_s
-        now = time.monotonic()
-        if now - _cache["at"] < ttl and _cache["families"]:
-            yield from _cache["families"]
-            return
-        families: list[Any] = []
+        if not self._fresh(ttl):
+            # Serialized refresh: concurrent cache misses wait for the one in flight and then
+            # reuse its result instead of repeating the aggregate queries.
+            with _refresh_lock:
+                if not self._fresh(ttl):
+                    self._refresh()
+        yield from _cache["families"]
+
+    @staticmethod
+    def _fresh(ttl: float) -> bool:
+        return bool(time.monotonic() - _cache["at"] < ttl and _cache["families"])
+
+    @staticmethod
+    def _refresh() -> None:
+        by_source: dict[str, list[Any]] = dict(_cache.get("by_source") or {})
         errors = GaugeMetricFamily(
             "qurylys_metrics_source_errors", "1 when a scrape-time source failed", labels=["source"]
         )
-        for source, fn in (("database", _db_families), ("redis", _redis_families)):
+        for source, fn in (
+            ("database", _db_families),
+            ("redis", _redis_families),
+            ("storage", _storage_families),
+        ):
             try:
-                families += fn()
+                by_source[source] = fn()
                 errors.add_metric([source], 0)
             except Exception as exc:
+                # keep the last good families of this source (stale beats a hole in the series)
                 log.warning("metrics.source_failed", source=source, error=type(exc).__name__)
                 errors.add_metric([source], 1)
-        families.append(errors)
-        _cache.update(at=now, families=families)
-        yield from families
+        families = [f for fams in by_source.values() for f in fams] + [errors]
+        _cache.update(at=time.monotonic(), families=families, by_source=by_source)
 
 
 REGISTRY.register(_ScrapeCollector())

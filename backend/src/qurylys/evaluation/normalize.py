@@ -22,11 +22,13 @@ from decimal import Decimal, InvalidOperation
 
 from qurylys.evaluation import codehash
 
-NORMALIZATION_VERSION = "1.2.0"
+NORMALIZATION_VERSION = "1.3.0"
 # 1.1.0: idempotent party canonical form, structured party input.
 # 1.2.0: dates/deadlines must be one complete value (every digit inside the matched date or
 #        duration; ranges and date+duration mixes stay raw); English duration words;
 #        party accepted-core comparison (8.3); hash covers this file's source (15.2).
+# 1.3.0: decimal canonicalization preserves every digit independent of Decimal context;
+#        reject malformed thousands grouping instead of merging it into another value.
 
 # --- rule tables (hashed) -----------------------------------------------------------------
 
@@ -344,22 +346,45 @@ _DEC_OK = re.compile(r"^-?\d+(?:\.\d+)?$")
 def _format_decimal(d: Decimal) -> str:
     if d == 0:
         return "0"
-    return format(d.normalize(), "f")
+    text = format(d, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
+def _integer_digits(raw: str) -> str | None:
+    if re.fullmatch(r"\d+", raw):
+        return raw
+    separators = {char for char in raw if not char.isdecimal()}
+    if len(separators) != 1:
+        return None
+    separator = separators.pop()
+    if separator not in " .,'":
+        return None
+    if not re.fullmatch(rf"\d{{1,3}}(?:{re.escape(separator)}\d{{3}})+", raw):
+        return None
+    return raw.replace(separator, "")
 
 
 def parse_decimal(raw: str) -> str | None:
     """Canonical decimal string, or ``None`` if ``raw`` is not a plain number (§8.1)."""
     s = fold_text(raw)
-    s = _CUR_STRIP.sub("", s)
-    s = re.sub(r"[ '’]", "", s)
+    s = _CUR_STRIP.sub("", s).strip().replace("’", "'")
+    s = re.sub(r"\s*([.,'])\s*", r"\1", s)
+    sign = "-" if s.startswith("-") else ""
+    s = s.removeprefix("-")
+    decimal_mark = ""
     if "," in s and "." in s:
-        dec = "," if s.rfind(",") > s.rfind(".") else "."
-        thou = "." if dec == "," else ","
-        s = s.replace(thou, "").replace(dec, ".")
-    elif "," in s:
-        s = s.replace(",", ".") if s.count(",") == 1 else s.replace(",", "")
-    elif s.count(".") > 1:
-        s = s.replace(".", "")
+        decimal_mark = "," if s.rfind(",") > s.rfind(".") else "."
+        if s.count(decimal_mark) != 1:
+            return None
+    elif s.count(",") == 1:
+        decimal_mark = ","
+    elif s.count(".") == 1:
+        decimal_mark = "."
+    integer, fraction = s.split(decimal_mark) if decimal_mark else (s, None)
+    digits = _integer_digits(integer)
+    if digits is None or (fraction is not None and not re.fullmatch(r"\d+", fraction)):
+        return None
+    s = sign + digits + ("." + fraction if fraction is not None else "")
     if not _DEC_OK.match(s):
         return None
     try:

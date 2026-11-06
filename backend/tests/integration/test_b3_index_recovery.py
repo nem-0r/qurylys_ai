@@ -94,3 +94,85 @@ def test_rebuild_all_from_originals(
     assert calls == [(doc_id, run)]
     with session_factory() as s:
         assert s.get_one(Document, doc_id).index_status == "not_indexed"
+
+
+@pytest.mark.parametrize("version", [None, "obsolete-version"])
+def test_failed_version_mismatch_is_not_automatically_republished(
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+    index: QdrantIndex,
+    version: str | None,
+) -> None:
+    doc_id, _run = _indexed_doc(client, session_factory, storage, index)
+    _age(session_factory, doc_id, index_status="failed", index_version=version)
+    published: list[tuple[uuid.UUID, uuid.UUID]] = []
+    assert indexing.find_unindexed(session_factory) == []
+    assert indexing.sweep_unindexed(session_factory, lambda d, r: published.append((d, r))) == 0
+    assert published == []
+
+
+@pytest.mark.parametrize("has_error", [True, False])
+def test_ocr_failure_preserves_existing_index_generation(
+    client: TestClient,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+    index: QdrantIndex,
+    monkeypatch: pytest.MonkeyPatch,
+    has_error: bool,
+) -> None:
+    from qurylys.document_processing import pipeline
+    from qurylys.retrieval.page_text import pdf_page_texts
+
+    doc_id, old_run = _indexed_doc(client, session_factory, storage, index)
+    count = index.count(indexing.Corpus.PROJECT_DOCS)
+    assert count > 0
+    receipt = client.post(f"/api/v1/documents/{doc_id}/reprocess", json={"methods": ["rule"]})
+    assert receipt.status_code == 202
+    run = process(session_factory, storage, uuid.UUID(receipt.json()["id"]))
+    assert run != old_run
+    result = pipeline.PipelineResult(
+        status=pipeline.PipelineStatus.PARTIALLY_COMPLETED
+        if has_error
+        else pipeline.PipelineStatus.COMPLETED,
+        pages=[pipeline.PageBlocks(page_no=1, blocks=[])],
+        errors=[
+            pipeline.StageError(
+                stage="ocr", page_no=1, error_type="ocr_unavailable", message="private"
+            )
+        ]
+        if has_error
+        else [],
+    )
+    monkeypatch.setattr(pipeline, "run", lambda *_a, **_kw: result)
+    if not has_error:
+        outcome = do_index(
+            session_factory,
+            storage,
+            index,
+            doc_id,
+            run,
+            lambda path, ocr: pdf_page_texts(path, ocr=ocr),
+        )
+        assert outcome.status == "indexed" and outcome.chunks == 0
+        assert index.count(indexing.Corpus.PROJECT_DOCS) == 0
+        with session_factory() as s:
+            doc = s.get_one(Document, doc_id)
+            assert doc.index_status == "indexed"
+            assert doc.indexed_run_id == run and doc.indexed_chunk_count == 0
+        return
+    with pytest.raises(RuntimeError, match="text extraction incomplete"):
+        do_index(
+            session_factory,
+            storage,
+            index,
+            doc_id,
+            run,
+            lambda path, ocr: pdf_page_texts(path, ocr=ocr),
+        )
+    assert index.count(indexing.Corpus.PROJECT_DOCS) == count
+    with session_factory() as s:
+        doc = s.get_one(Document, doc_id)
+        assert doc.index_status == "failed"
+        assert doc.indexed_run_id == old_run and doc.indexed_chunk_count == count
+        assert "private" not in (doc.index_error or "")

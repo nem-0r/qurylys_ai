@@ -83,15 +83,26 @@ def test_readiness_503_when_database_down(monkeypatch: pytest.MonkeyPatch) -> No
         def connect(self) -> None:
             raise OperationalError("SELECT 1", {}, Exception("down"))
 
-    monkeypatch.setattr(main, "engine", _Boom())
+    monkeypatch.setattr(main, "database_state", lambda: "unavailable")
     monkeypatch.setattr(main, "_redis_ok", lambda: True)
+    monkeypatch.setattr(main, "storage_state", lambda: "ok")
+    monkeypatch.setattr(main, "qdrant_state", lambda: "disabled")
     r = TestClient(app).get("/health/ready")
     assert r.status_code == 503
-    assert r.json() == {"status": "degraded", "database": "unavailable", "redis": "ok"}
+    assert r.json() == {
+        "status": "degraded",
+        "database": "unavailable",
+        "redis": "ok",
+        "storage": "ok",
+        "qdrant": "disabled",
+    }
 
 
 def test_readiness_503_when_redis_down(monkeypatch: pytest.MonkeyPatch) -> None:
     import qurylys.api.main as main
+
+    monkeypatch.setattr(main, "storage_state", lambda: "ok")
+    monkeypatch.setattr(main, "qdrant_state", lambda: "disabled")
 
     class _Conn:
         def __enter__(self) -> "_Conn":
@@ -107,7 +118,7 @@ def test_readiness_503_when_redis_down(monkeypatch: pytest.MonkeyPatch) -> None:
         def connect(self) -> _Conn:
             return _Conn()
 
-    monkeypatch.setattr(main, "engine", _Eng())
+    monkeypatch.setattr(main, "database_state", lambda: "ok")
     monkeypatch.setattr(main, "_redis_ok", lambda: False)
     r = TestClient(app).get("/health/ready")
     assert r.status_code == 503 and r.json()["redis"] == "unavailable"
@@ -116,6 +127,9 @@ def test_readiness_503_when_redis_down(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_readiness_200_when_all_ok(monkeypatch: pytest.MonkeyPatch) -> None:
     import qurylys.api.main as main
 
+    monkeypatch.setattr(main, "storage_state", lambda: "ok")
+    monkeypatch.setattr(main, "qdrant_state", lambda: "disabled")
+
     class _Conn:
         def __enter__(self) -> "_Conn":
             return self
@@ -130,7 +144,7 @@ def test_readiness_200_when_all_ok(monkeypatch: pytest.MonkeyPatch) -> None:
         def connect(self) -> _Conn:
             return _Conn()
 
-    monkeypatch.setattr(main, "engine", _Eng())
+    monkeypatch.setattr(main, "database_state", lambda: "ok")
     monkeypatch.setattr(main, "_redis_ok", lambda: True)
     monkeypatch.setattr(main, "_worker_liveness", lambda: {"workers": "ok", "beat": "ok"})
     r = TestClient(app).get("/health/ready")

@@ -1,7 +1,7 @@
 # ruff: noqa: RUF001
 """System prompt. Versioned: the version is part of the audit trail."""
 
-PROMPT_VERSION = "assistant-v3"
+PROMPT_VERSION = "assistant-v4"
 
 SYSTEM_PROMPT = """\
 Ты — ассистент по строительной документации проекта (Қазақстан, RU/KZ). \
@@ -34,7 +34,7 @@ Routing (choose the tool BEFORE answering; the question language does not change
 If NO document id is given, do not guess one: use search_documents(query) instead.
 - "Where / which page is this value taken from", source, bbox (где указано, на какой странице; \
 дереккөз, қай бетте) -> retrieve_source_evidence(document_id, field_name) with the field name \
-from get_extracted_fields (e.g. contract_date, contract_amount).
+from get_extracted_fields (e.g. contract_date, total_amount).
 - Document type, language, pages, status (тип, язык, страниц, статус; түрі, тілі, бет саны) \
 -> get_document_metadata(document_id).
 - Free-text question about project documents without a field (условия, штраф, гарантия, оплата; \

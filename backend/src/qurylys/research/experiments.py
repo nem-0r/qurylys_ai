@@ -17,6 +17,7 @@ from qurylys.db.research_models import (
     ResearchSample,
     SampleVariant,
 )
+from qurylys.research.claim_lock import claim_lock_key
 from qurylys.research.dataset import load_variant_refs
 from qurylys.research.errors import (
     InvalidTransitionError,
@@ -25,6 +26,8 @@ from qurylys.research.errors import (
     RunRefusedError,
 )
 from qurylys.research.freeze import verify_frozen
+from qurylys.research.limits import DEFAULT_LEASE_S as DEFAULT_LEASE_S
+from qurylys.research.limits import validate_lease
 from qurylys.research.plan import (
     PlannedCall,
     build_call_plan,
@@ -110,6 +113,11 @@ def create_run(session: Session, config_id: Any, dataset_id: Any, kind: str) -> 
     dataset = session.get(ResearchDataset, dataset_id)
     if config is None or dataset is None:
         raise NotFoundError("config or dataset not found")
+    if config.path != "A":
+        raise RunRefusedError(
+            "This runner accepts Path A verified-text inputs only; "
+            "Path B requires a dedicated PDF/OCR/VLM protocol"
+        )
     if kind not in ("pilot", "final"):
         raise RunRefusedError(f"unknown run kind {kind!r}")
     allowed = {"pilot": ("pilot", "synthetic"), "final": ("final", "synthetic")}[kind]
@@ -255,15 +263,20 @@ ORPHAN_NOTE = (
 )
 
 
-def recover_orphans(session: Session, run_id: Any, *, older_than_s: float = 0.0) -> int:
+def recover_orphans(
+    session: Session, run_id: Any, *, older_than_s: float = 0.0, force: bool = False
+) -> int:
     """Return calls whose claim lease expired (worker died) to 'pending'.
 
     Attempts are persisted before each request, so an orphan's attempts stay counted (the
     retry budget is never reset). Attempts without a ledger row (lost between request and
     commit) get an explicit `infra_failure` ledger row, so every attempt is accounted for.
+    Normal recovery skips live advisory locks even beyond the timestamp lease. ``force``
+    bypasses that protection: the operator assumes the worker is gone and accepts possible
+    duplicated remote work/billing if that assumption is wrong. Claim tokens still fence writes.
     """
     rows = session.execute(
-        select(ModelCall.id, ModelCall.attempts)
+        select(ModelCall.id, ModelCall.attempts, ModelCall.claim_token)
         .where(
             ModelCall.experiment_run_id == run_id,
             ModelCall.status == "started",
@@ -275,7 +288,19 @@ def recover_orphans(session: Session, run_id: Any, *, older_than_s: float = 0.0)
         return 0
     run = session.get(ExperimentRun, run_id)
     config = session.get(ExperimentConfig, run.config_id) if run else None
-    for call_id, attempts in rows:
+    recoverable: list[Any] = []
+    for call_id, attempts, claim_token in rows:
+        # The age alone cannot distinguish a dead worker from a live slow HTTP
+        # response. This transaction owns both the lock check and fenced reset.
+        if (
+            not force
+            and claim_token is not None
+            and not session.scalar(
+                select(func.pg_try_advisory_xact_lock(claim_lock_key(claim_token)))
+            )
+        ):
+            continue
+        recoverable.append(call_id)
         recorded = (
             session.scalar(
                 select(func.count())
@@ -305,13 +330,10 @@ def recover_orphans(session: Session, run_id: Any, *, older_than_s: float = 0.0)
             )
     result = session.execute(
         update(ModelCall)
-        .where(ModelCall.id.in_([r[0] for r in rows]), ModelCall.status == "started")
+        .where(ModelCall.id.in_(recoverable), ModelCall.status == "started")
         .values(status="pending")
     )
     return int(result.rowcount)  # type: ignore[attr-defined]
-
-
-DEFAULT_LEASE_S = 1900.0  # claim lease; > celery task_time_limit (runner.RunnerSettings)
 
 
 def resume_run(
@@ -319,9 +341,12 @@ def resume_run(
 ) -> ExperimentRun:
     """Resume a run. Only claims whose lease has expired are returned to 'pending': a live
     worker's call is never re-issued (it would be a second billed request). `force=True` is the
-    explicit operator override that assumes no worker is alive (every 'started' call = orphan)."""
+    explicit operator override that assumes no worker is alive (every 'started' call = orphan),
+    bypassing the live advisory lock as well; it cannot promise at-most-once remote billing."""
+    if not force:
+        validate_lease(lease_s)
     run = _transition(session, run_id, ("paused", "incomplete", "in_progress"), "in_progress")
-    recover_orphans(session, run_id, older_than_s=0.0 if force else lease_s)
+    recover_orphans(session, run_id, older_than_s=0.0 if force else lease_s, force=force)
     return run
 
 

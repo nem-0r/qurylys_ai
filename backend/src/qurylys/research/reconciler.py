@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from qurylys.db.dispatch import DEFAULT_DISPATCH_LEASE_S, claim_dispatch, release_dispatch
 from qurylys.db.research_models import ExperimentRun, ModelCall
 from qurylys.research.experiments import DEFAULT_LEASE_S
 
@@ -60,7 +61,11 @@ def _idle_runs(session: Session, idle_s: float) -> list[Any]:
             .where(
                 ExperimentRun.status == "in_progress",
                 idle,
-                (last_call.c.pending > 0) | ((last_call.c.started > 0) & lease_over),
+                (last_call.c.pending > 0)
+                | ((last_call.c.started > 0) & lease_over)
+                # Last call may commit before worker death loses finalization.
+                # execute_run finalizes without repeating any terminal call.
+                | ((last_call.c.pending == 0) & (last_call.c.started == 0)),
             )
             .order_by(ExperimentRun.created_at)
         ).scalars()
@@ -72,6 +77,7 @@ def reconcile_runs(
     enqueue: Callable[[uuid.UUID], None],
     *,
     idle_s: float = DEFAULT_IDLE_S,
+    dispatch_lease_s: float = DEFAULT_DISPATCH_LEASE_S,
 ) -> list[uuid.UUID]:
     """Republish idle in-progress runs; returns the ids that were published. An enqueue failure
     leaves the run eligible for the next pass."""
@@ -79,9 +85,13 @@ def reconcile_runs(
         candidates = _idle_runs(s, idle_s)
     published: list[uuid.UUID] = []
     for run_id in candidates:
+        token = claim_dispatch(session_factory, "research", run_id, lease_s=dispatch_lease_s)
+        if token is None:
+            continue
         try:
             enqueue(run_id)
         except Exception:
+            release_dispatch(session_factory, "research", run_id, token)
             log.exception("research reconciler: cannot publish run %s", run_id)
             continue
         published.append(run_id)

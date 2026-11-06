@@ -8,20 +8,29 @@ import redis
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import text
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import OperationalError
 
 from qurylys import __version__
 from qurylys.api.auth import ApiTokenMiddleware, warn_if_unauthenticated
+from qurylys.api.capabilities import database_state, qdrant_state, storage_state
 from qurylys.api.errors import ApiProblem, install_error_handlers
 from qurylys.api.metrics import ObservabilityMiddleware
 from qurylys.api.metrics import router as metrics_router
 from qurylys.api.upload_limit import UploadSizeLimitMiddleware
-from qurylys.api.v1 import chat, documents, findings, jobs, projects, research, reviews
+from qurylys.api.v1 import (
+    audit,
+    chat,
+    documents,
+    findings,
+    jobs,
+    packages,
+    projects,
+    research,
+    reviews,
+)
 from qurylys.core import heartbeat
 from qurylys.core.config import get_settings
 from qurylys.core.logging import configure_logging
-from qurylys.db.session import engine
 
 configure_logging()  # JSON (prod) / console (dev) for structlog AND uvicorn/celery stdlib records
 
@@ -76,7 +85,15 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["Location", "ETag", "X-Request-ID"],
 )
-for _router in (projects.router, documents.router, jobs.router, research.router, chat.router):
+for _router in (
+    projects.router,
+    documents.router,
+    jobs.router,
+    research.router,
+    chat.router,
+    audit.router,
+    packages.router,
+):
     app.include_router(_router, prefix="/api/v1")
 app.include_router(findings.router, prefix="/api/v1")
 app.include_router(reviews.router, prefix="/api/v1")
@@ -142,20 +159,17 @@ def _worker_liveness() -> dict[str, str]:
 
 @app.get("/health/ready", tags=["system"], response_model=None)
 def readiness() -> JSONResponse:
-    """Readiness. Database / Redis / embedder failures are HTTP 503 (probes act on the code).
+    """Database / Redis / storage / embedder failures are HTTP 503.
 
     Worker and beat liveness (Redis heartbeats) are reported as extra keys; when absent the status
     is ``degraded`` but the code stays 200 unless ``QURYLYS_HEALTH_REQUIRE_WORKERS`` is true
-    (production), in which case it is 503 too.
+    (production), in which case it is 503 too. Qdrant is optional: an outage explicitly
+    degrades retrieval without taking unrelated project APIs out of service.
     """
     checks: dict[str, str] = {}
-    try:
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
-        checks["database"] = "ok"
-    except SQLAlchemyError:
-        checks["database"] = "unavailable"
+    checks["database"] = database_state()
     checks["redis"] = "ok" if _redis_ok() else "unavailable"
+    checks["storage"] = storage_state()
     if _warm_enabled():  # chat configured: not ready while E5 is loading or failed to load
         from qurylys.api.v1.chat import _embedder
 
@@ -167,7 +181,14 @@ def readiness() -> JSONResponse:
         soft = _worker_liveness()
     soft_ok = all(v == "ok" for v in soft.values())
     ready = hard_ok and (soft_ok or not get_settings().health_require_workers)
-    body = {"status": "ok" if (hard_ok and soft_ok) else "degraded", **checks, **soft}
+    qdrant = qdrant_state()
+    capabilities_ok = qdrant in ("ok", "disabled")
+    body = {
+        "status": "ok" if (hard_ok and soft_ok and capabilities_ok) else "degraded",
+        **checks,
+        **soft,
+        "qdrant": qdrant,
+    }
     return JSONResponse(body, status_code=200 if ready else 503)
 
 

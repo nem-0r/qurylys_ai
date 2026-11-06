@@ -22,6 +22,10 @@ EVALUATION_CODE_GLOBS: tuple[str, ...] = (
     "qurylys/research/gold.py",
     "qurylys/research/scoring_stage.py",
     "qurylys/research/analysis.py",
+    "qurylys/research/invocation.py",
+    "qurylys/research/runner.py",
+    "qurylys/research/limits.py",
+    "qurylys/research/claim_lock.py",
 )
 # Files behind the two named hashes stored on experiment_config.
 NORMALIZATION_FILES: tuple[str, ...] = ("qurylys/evaluation/normalize.py",)

@@ -51,8 +51,10 @@ ALLOWED: dict[str, set[str]] = {
         "inference",
     },
     "agents": {"core", "db", "documents", "inference", "retrieval", "validation"},
+    "packages": {"core", "db", "storage", "jobs"},
     "projects": set(),
     "api": {
+        "packages",
         "core",
         "db",
         "storage",
@@ -104,6 +106,7 @@ VENDOR: dict[str, set[str]] = {
     "fitz": {"document_processing", "documents", "jobs"},
     # DB access belongs to persistence/service layers, not to pure domain code.
     "sqlalchemy": {
+        "packages",
         "core",
         "db",
         "documents",

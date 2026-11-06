@@ -226,12 +226,26 @@ class QdrantIndex:
             wait=True,
         )
 
-    def count(self, corpus: Corpus, *, doc_id: str | None = None) -> int:
-        flt = None
-        if doc_id is not None:
-            flt = models.Filter(
-                must=[models.FieldCondition(key="doc_id", match=models.MatchValue(value=doc_id))]
+    def count(
+        self,
+        corpus: Corpus,
+        *,
+        doc_id: str | None = None,
+        project_id: str | None = None,
+        index_version: str | None = None,
+        extraction_run_id: str | None = None,
+    ) -> int:
+        must: list[models.Condition] = [
+            models.FieldCondition(key=key, match=models.MatchValue(value=value))
+            for key, value in (
+                ("doc_id", doc_id),
+                ("project_id", project_id),
+                ("index_version", index_version),
+                ("extraction_run_id", extraction_run_id),
             )
+            if value is not None
+        ]
+        flt = models.Filter(must=must) if must else None
         return self._client.count(
             collection_name(corpus, self._prefix), count_filter=flt, exact=True
         ).count

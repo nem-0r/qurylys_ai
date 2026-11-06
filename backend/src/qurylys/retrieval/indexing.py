@@ -32,10 +32,11 @@ import structlog
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from qdrant_client.http.exceptions import UnexpectedResponse
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from qurylys.core.config import get_settings
+from qurylys.db.dispatch import claim_dispatch, release_dispatch
 from qurylys.db.models import Document, DocumentPage, ExtractionRun
 from qurylys.retrieval.chunking import Chunk, Corpus, chunk_plain_pages
 from qurylys.retrieval.embedder import E5_DIM, E5_REVISION, E5Embedder, Embedder
@@ -62,6 +63,7 @@ class IndexSettings(BaseSettings):
     e5_revision: str = E5_REVISION  # pinned HF commit of multilingual-e5-small
     warm_embedder: bool = True  # API lifespan warms E5 only if chat is also configured
     sweep_grace_s: int = Field(default=120, ge=0)
+    dispatch_lease_s: int = Field(default=600, ge=1)
     sweep_batch: int = Field(default=50, ge=1)
     verify_batch: int = Field(default=20, ge=0)  # indexed docs whose Qdrant count is sampled/sweep
 
@@ -194,6 +196,27 @@ def index_document(
         if latest_run_id(s, document_id) != run_id:
             return IndexResult("superseded")  # a newer run owns the index
         project_id, title, key = doc.project_id, doc.filename_original, doc.storage_key
+        version = current_index_version()
+        if (
+            doc.index_status == "indexed"
+            and doc.index_version == version
+            and doc.indexed_run_id == run_id
+            and doc.indexed_chunk_count is not None
+        ):
+            try:
+                found = index.count(
+                    Corpus.PROJECT_DOCS,
+                    doc_id=str(document_id),
+                    project_id=str(project_id),
+                    index_version=version,
+                    extraction_run_id=str(run_id),
+                )
+            except UnexpectedResponse as exc:
+                if exc.status_code != 404:
+                    raise
+            else:
+                if found == doc.indexed_chunk_count:
+                    return IndexResult("indexed", found, total_s=time.perf_counter() - t0)
         needs_ocr = bool(
             s.scalar(
                 select(DocumentPage.id)
@@ -201,7 +224,6 @@ def index_document(
                 .limit(1)
             )
         )
-        version = current_index_version()
         doc.index_status = "pending"
         doc.index_error = None
         s.commit()
@@ -304,7 +326,8 @@ def find_unindexed(session_factory: SessionFactory) -> list[tuple[uuid.UUID, uui
     Selected: ``not_indexed`` / ``pending`` past the grace period; an ``index_version`` other
     than the current one; and ``indexed`` documents whose ``indexed_run_id`` is not the latest
     extraction run (a reprocess whose enqueue was lost). ``failed`` documents are not retried
-    blindly (that would loop on a permanent error)."""
+    blindly, including on version mismatch (that would loop on a permanent error).
+    Explicit reprocessing/rebuild can request another attempt."""
     cfg = get_index_settings()
     cutoff = datetime.now(UTC) - timedelta(seconds=cfg.sweep_grace_s)
     out: list[tuple[uuid.UUID, uuid.UUID]] = []
@@ -314,6 +337,9 @@ def find_unindexed(session_factory: SessionFactory) -> list[tuple[uuid.UUID, uui
             .where(
                 Document.status == "PROCESSED",
                 Document.updated_at < cutoff,
+                # A fresh task resets Celery's retry counter. Version mismatch
+                # must not bypass the failed-state policy and retry forever.
+                Document.index_status != "failed",
                 Document.index_status.in_(("not_indexed", "pending"))
                 | (Document.index_version.is_distinct_from(cfg.project_index_version))
                 | (
@@ -343,7 +369,13 @@ def _missing_in_index(
     lost: list[tuple[uuid.UUID, uuid.UUID]] = []
     with session_factory() as s:
         sample = s.execute(
-            select(Document.id, Document.indexed_chunk_count)
+            select(
+                Document.id,
+                Document.indexed_chunk_count,
+                Document.project_id,
+                Document.index_version,
+                Document.indexed_run_id,
+            )
             .where(
                 Document.status == "PROCESSED",
                 Document.index_status == "indexed",
@@ -353,10 +385,16 @@ def _missing_in_index(
             .order_by(func.random())
             .limit(cfg.verify_batch)
         ).all()
-        runs = {doc_id: latest_run_id(s, doc_id) for doc_id, _ in sample}
-    for doc_id, expected in sample:
+        runs = {row.id: latest_run_id(s, row.id) for row in sample}
+    for doc_id, expected, project_id, version, generation in sample:
         try:
-            found = index.count(Corpus.PROJECT_DOCS, doc_id=str(doc_id))
+            found = index.count(
+                Corpus.PROJECT_DOCS,
+                doc_id=str(doc_id),
+                project_id=str(project_id),
+                index_version=version,
+                extraction_run_id=str(generation) if generation else None,
+            )
         except UnexpectedResponse as exc:
             if exc.status_code != 404:  # 404 = collection is gone
                 log.warning("index.verify_unavailable", status=exc.status_code)
@@ -368,8 +406,22 @@ def _missing_in_index(
         run = runs[doc_id]
         if found != (expected or 0) and run is not None:
             log.warning("index.lost_points", document_id=str(doc_id), found=found)
-            _set_state(session_factory, doc_id, index_status="pending")
-            lost.append((doc_id, run))
+            # Do not overwrite a concurrent completion using this old snapshot.
+            with session_factory() as session, session.begin():
+                changed = session.scalar(
+                    update(Document)
+                    .where(
+                        Document.id == doc_id,
+                        Document.index_status == "indexed",
+                        Document.index_version.is_not_distinct_from(version),
+                        Document.indexed_run_id.is_not_distinct_from(generation),
+                        Document.indexed_chunk_count.is_not_distinct_from(expected),
+                    )
+                    .values(index_status="pending")
+                    .returning(Document.id)
+                )
+            if changed is not None:
+                lost.append((doc_id, run))
     return lost
 
 
@@ -388,11 +440,20 @@ def sweep_unindexed(
         except Exception as exc:  # verification is best effort; never block the sweep
             log.warning("index.verify_failed", exc_type=type(exc).__name__)
     n = 0
-    for doc_id, run_id in todo:
+    for doc_id, run_id in dict.fromkeys(todo):
+        token = claim_dispatch(
+            session_factory,
+            "index",
+            run_id,
+            lease_s=get_index_settings().dispatch_lease_s,
+        )
+        if token is None:
+            continue
         try:
             enqueue(doc_id, run_id)
             n += 1
         except Exception as exc:
+            release_dispatch(session_factory, "index", run_id, token)
             log.error("index.sweep_enqueue_failed", document_id=str(doc_id), error=str(exc))
     return n
 

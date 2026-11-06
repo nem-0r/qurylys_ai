@@ -9,7 +9,7 @@ import pytest
 from qurylys.core.config import ModelPrice
 from qurylys.extraction.llm.prompt import build_request
 from qurylys.extraction.rules.text import PageText
-from qurylys.inference.base import LlmCallError, ModelConfig, StructuredRequest
+from qurylys.inference.base import BudgetExceededError, LlmCallError, ModelConfig, StructuredRequest
 from qurylys.inference.budget import (
     BudgetGuard,
     InMemoryLedger,
@@ -155,10 +155,29 @@ def test_estimate_is_an_upper_bound_of_measured_input_tokens(
     assert est >= actual_cost
 
 
-def test_estimate_is_capped_by_the_model_context_window() -> None:
+def test_context_window_never_lowers_the_reservation() -> None:
+    """B3 round-3 #9: an advisory window must not shrink what is reserved while the adapter
+    still sends the whole payload."""
+    req = StructuredRequest(system="s", user="я" * 9000, json_schema={"type": "object"})
+    with_window = _guard(max_out=100, extra={"context_tokens": 8000}).estimate_cost_usd(req)
+    without = _guard(max_out=100).estimate_cost_usd(req)
+    assert with_window == without
+    assert with_window * Decimal(1_000_000) > 8000 + 100
+
+
+def test_request_that_cannot_fit_the_window_is_refused_before_sending() -> None:
     req = StructuredRequest(system="s", user="я" * 500_000, json_schema={"type": "object"})
-    capped = _guard(max_out=100, extra={"context_tokens": 8000}).estimate_cost_usd(req)
-    assert capped == (Decimal(8000) + 100) / Decimal(1_000_000)
+    inner = MockLlm(
+        ModelConfig(provider="mock", model_id="m", extra={"context_tokens": 8000}),
+        is_hosted=True,
+        default={"a": 1},
+    )
+    ledger = InMemoryLedger()
+    guard = BudgetGuard(inner, ledger, hosted_enabled=True, budget_usd=10, prices=PRICES)
+    with pytest.raises(BudgetExceededError, match="context window"):
+        guard.complete_structured(req)
+    assert not inner.calls  # nothing was sent
+    assert [e.outcome for e in ledger.entries] == ["budget_refused"]
 
 
 def test_json_schema_text_counts_toward_the_estimate() -> None:
@@ -168,3 +187,38 @@ def test_json_schema_text_counts_toward_the_estimate() -> None:
     g = _guard()
     assert g.estimate_cost_usd(big) > g.estimate_cost_usd(small)
     assert len(json.dumps(schema)) > 1000
+
+
+def test_astral_heavy_document_fits_the_window_including_surcharges() -> None:
+    """Round-3 #8: the 'text' budget used to ignore the 3-token surcharge of astral chars
+    (reproduced: ~30k estimated tokens for an 8 192-token window)."""
+    body = "🏗️👷✅ " * 12000
+    pg = [PageText(page_no=1, width=595.0, height=842.0, text=body)]
+    req, truncated = build_request(["contract_number"], pg, 100_000)
+    assert truncated is True
+    assert _tokens_fit(req) + 64 + 512 <= CTX
+
+
+def test_output_allowance_follows_the_configured_limit() -> None:
+    req, _ = build_request(["contract_number"], pages(30000), 30000, output_tokens=2048)
+    assert _tokens_fit(req) + 64 + 2048 <= CTX
+
+
+def test_impossible_fixed_overhead_is_rejected_not_sent() -> None:
+    from qurylys.extraction.llm.prompt import PromptOverheadError
+
+    with pytest.raises(PromptOverheadError):
+        build_request(["contract_number"], pages(600), 30000, context_tokens=300)
+
+
+def test_stage_reports_prompt_too_large_without_calling_the_model() -> None:
+    from qurylys.extraction.llm.stage import run_llm_stage
+
+    llm = MockLlm(
+        ModelConfig(provider="mock", model_id="m", extra={"context_tokens": 300}),
+        is_hosted=False,
+        default={"contract_number": "1"},
+    )
+    res = run_llm_stage([("contract_number", "string")], pages(600), llm)
+    assert res.error and res.error.startswith("prompt_too_large") and not res.called
+    assert not llm.calls
