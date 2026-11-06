@@ -75,7 +75,6 @@ def test_ruled_two_row_header_with_merged_group_cell() -> None:
 @pytest.mark.parametrize(
     ("name", "schema"),
     [
-        ("rp_summary_table.pdf", "summary"),
         ("rp_resource_table.pdf", "resource"),
         ("rp_prose_table.pdf", "unrelated"),
     ],
@@ -84,6 +83,19 @@ def test_non_item_tables_are_classified_and_yield_no_lines(name: str, schema: st
     result = extract_tables(RP / name)
     assert [t.schema for t in result.tables] == [schema]
     assert build_boq_lines(result.tables) == []
+
+
+def test_summary_table_yields_summary_rows_never_items() -> None:
+    result = extract_tables(RP / "rp_summary_table.pdf")
+    assert [t.schema for t in result.tables] == ["summary"]
+    got = build_boq_lines(result.tables)
+    assert [ln.row_kind for ln in got] == ["subtotal", "subtotal", "subtotal", "total"]
+    assert [ln.line_total for ln in got] == [
+        Decimal("1200.5"), Decimal("55000.0"), Decimal("2000.0"), Decimal("58200.5"),
+    ]  # fmt: skip
+    assert all(ln.quantity is None and ln.unit_price is None for ln in got)
+    assert all("table_schema:summary" in ln.flags for ln in got)
+    assert all("cost_unit:thousand" in ln.flags for ln in got)  # "тыс. тенге" in the header
 
 
 def test_item_lines_carry_schema_and_confidence_flags() -> None:

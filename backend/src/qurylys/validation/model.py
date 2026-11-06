@@ -39,12 +39,24 @@ class LineIn:
         return self.item_code or f"#{self.row_index}"
 
 
+SUMMARY_SCHEMA_FLAG = "table_schema:summary"
+
+
 @dataclass(frozen=True)
 class BoqDoc:
     document_id: uuid.UUID
     name: str
     lines: tuple[LineIn, ...]
     page_dims: dict[int, tuple[float, float]] = field(default_factory=dict)
+
+    def without_summary_rows(self) -> BoqDoc:
+        """The document minus rows read from cost-summary tables (сводный сметный расчет,
+        объектная смета). Their totals are chapter / object sums in other units (often thousand
+        tenge), so they never take part in item-sum, subtotal, VAT or contract comparisons."""
+        kept = tuple(ln for ln in self.lines if SUMMARY_SCHEMA_FLAG not in ln.flags)
+        if len(kept) == len(self.lines):
+            return self
+        return BoqDoc(self.document_id, self.name, kept, self.page_dims)
 
 
 @dataclass(frozen=True)

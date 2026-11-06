@@ -471,6 +471,7 @@ def _vat_chain(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
 
 
 def boq_findings(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
+    doc = doc.without_summary_rows()
     if not _items(doc):
         return [
             FindingDraft(
@@ -583,6 +584,7 @@ def _boq_values(boq: BoqDoc) -> tuple[Decimal | None, Decimal | None, Decimal | 
 def compare_findings(
     contract: ContractDoc, boq: BoqDoc, cfg: ValidationConfig
 ) -> list[FindingDraft]:
+    boq = boq.without_summary_rows()
     key = f"compare.contract_boq_total:{contract.document_id}:{boq.document_id}"
     rid = "compare.contract_boq_total.v1"
     docs = contract.document_id

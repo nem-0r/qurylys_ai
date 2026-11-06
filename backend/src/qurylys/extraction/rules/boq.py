@@ -24,7 +24,7 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
 
-from qurylys.document_processing.tables.extract import BBox, ExtractedTable, TableRow
+from qurylys.document_processing.tables.extract import BBox, Cell, ExtractedTable, TableRow
 from qurylys.document_processing.tables.numbers import (
     NUMERIC_PRECISION,
     fits_numeric,
@@ -35,8 +35,11 @@ from qurylys.document_processing.tables.units import normalize_unit
 from qurylys.document_processing.tables.vocab import (
     classify_label,
     header_role,
+    is_cost_summary,
     is_header_roles,
     is_section_label,
+    is_thousand_unit,
+    norm_header,
 )
 
 ROW_KINDS = ("item", "section", "subtotal", "total", "vat", "total_with_vat")
@@ -60,6 +63,56 @@ def _is_text_quantity(text: str) -> bool:
         and any(ch.isalpha() for ch in text)
         and parse_number(text).value is None
     )
+
+
+_LETTERS = re.compile(r"[^\W\d_]{2,}")
+
+
+_ROW_NUMBER = re.compile(r"^\d{1,5}(?:[.\-]\d{1,3})*\.?$")
+
+
+def _row_no(d: _Draft) -> str:
+    """The printed item number, or "" when the cell holds something else (a note's first word)."""
+    text = d.texts["row_no"]
+    return text if _ROW_NUMBER.match(text) else ""
+
+
+def _has_number(d: _Draft) -> bool:
+    return any(parse_number(d.texts[r]).value is not None for r in _NUMERIC_ROLES)
+
+
+def _has_unreadable_number(d: _Draft) -> bool:
+    """A numeric cell with digits that does not parse (two values glued together, split groups)."""
+    return any(
+        re.search(r"\d", d.texts[r]) and parse_number(d.texts[r]).value is None
+        for r in _NUMERIC_ROLES
+    )
+
+
+def _is_note_tail(t: dict[str, str]) -> bool:
+    """A line without a number, a code with digits or a capitalised heading: the end of a note
+    ("... применяется к строкам ниже.") rather than the start of an item."""
+    code, description = t["code"], t["description"]
+    if code:
+        return not any(ch.isdigit() for ch in code)
+    return bool(description) and description[:1].islower()
+
+
+def _is_prose_row(d: _Draft) -> bool:
+    """A note paragraph that runs across the table (coefficients, remarks): words in at least two
+    of the unit / quantity / price / total cells and no number anywhere."""
+    words = sum(
+        1
+        for r in ("unit", *_NUMERIC_ROLES)
+        if _LETTERS.search(d.texts[r]) and parse_number(d.texts[r]).value is None
+    )
+    return words >= PROSE_ROW_MIN_TEXT_CELLS and not _has_number(d)
+
+
+PROSE_ROW_MIN_TEXT_CELLS = 2
+# A table with at least this many numbered rows numbers its items: a row without a number is
+# then a line of the item above, a note or a cost breakdown, never an item of its own.
+NUMBERED_TABLE_MIN_ITEMS = 3
 
 
 @dataclass(frozen=True)
@@ -186,6 +239,9 @@ class _Builder:
         self.pending: _Draft | None = None
         self.last_item: _Draft | None = None  # draft of the last emitted item (mergeable)
         self.last_was_item = False
+        self.has_row_no = False  # the table numbers its items: wrapped-item rules apply
+        self.cur_rn = ""  # number of the item being read
+        self.qty_two_columns = False  # quantity header has "per unit" and "per project" parts
 
     # -- emit ----------------------------------------------------------------------------
     def _emit(self, d: _Draft, kind: str) -> None:
@@ -274,6 +330,12 @@ class _Builder:
         d = _draft(row, roles, mode, schema_flags)
         if _is_column_number_row(d, row):
             return
+        if self.has_row_no:
+            self._mark_subline(d)
+        if self.qty_two_columns:
+            self._project_quantity(d)
+        if "resource_subline" in d.schema_flags and _has_unreadable_number(d):
+            return  # a resource line with glued or broken numbers adds nothing to its item
         if (
             _is_text_quantity(d.texts["quantity"])
             and parse_number(d.texts["unit_price"]).value is None
@@ -283,6 +345,21 @@ class _Builder:
             self._flush_pending()
             return
         no_qty_price = not d.texts["quantity"] and not d.texts["unit_price"]
+
+        if self.has_row_no and not _row_no(d) and self._wrapped_row(d, row):
+            return
+
+        if (
+            self.has_row_no
+            and _row_no(d)
+            and not _has_number(d)
+            and d.texts["unit"]
+            and (d.texts["code"] or d.texts["description"])
+        ):
+            # head line of a wrapped item: words in the unit cell are overflow of the description
+            d.texts["description"] = f"{d.texts['description']} {d.texts['unit']}".strip()
+            d.texts["unit"] = ""
+            d.cells.pop("unit", None)
 
         if self.pending is not None:
             if not d.texts["code"] and not d.texts["description"] and _has_values(d):
@@ -324,6 +401,85 @@ class _Builder:
         self._emit(d, "item")
         self.last_was_item = True
 
+    def _mark_subline(self, d: _Draft) -> None:
+        """Resource lines under an item (numbered 1.1, 1.1.1 under item 1) stay visible but are
+        flagged: they break the item's cost down instead of adding to it."""
+        rn = _row_no(d)
+        if not rn:
+            return
+        if self.cur_rn and rn.startswith(f"{self.cur_rn}."):
+            d.schema_flags = (*d.schema_flags, "resource_subline")
+        else:
+            self.cur_rn = rn
+
+    def _project_quantity(self, d: _Draft) -> None:
+        """A quantity column split into "per unit" and "per project" holds both numbers in one
+        cell on resource lines ("2,48 66,46"): the project quantity is the second one."""
+        found = _AMOUNT.findall(d.texts["quantity"])
+        if len(found) == 2 and len(" ".join(found)) >= len(d.texts["quantity"].strip()) - 2:
+            d.texts["quantity"] = found[1]
+            d.flags.append("quantity_project_of_two")
+
+    def _wrapped_row(self, d: _Draft, row: TableRow) -> bool:
+        """Rows without a row number in a table that numbers its items: lines of an item that
+        wraps over several printed lines. True when the row was consumed."""
+        t = d.texts
+        if not _has_number(d):
+            full = " ".join(c.text for c in row.cells if c.text.strip())
+            if is_section_label(" ".join(full.split())):
+                self._flush_pending()
+                d.texts["description"] = " ".join(full.split())
+                for role in ("code", "unit", *_NUMERIC_ROLES):
+                    d.texts[role] = ""
+                self.section = d.texts["description"]
+                self._emit(d, "section")
+                self.last_was_item = False
+                return True
+            if _is_prose_row(d):
+                self._flush_pending()
+                return True
+            if (
+                self.pending is not None
+                and _row_no(self.pending)
+                and (t["code"] or t["description"])
+            ):
+                self.pending.absorb(d, join_description=True)
+                self.pending.flags.append("multiline_item_merged")
+                return True
+            if not t["code"] and not t["description"]:
+                return True  # page footer, dashes, stray cell: nothing to keep
+            if (
+                self.pending is None
+                and _is_note_tail(t)
+                and (t["code"] or not self.last_was_item)  # else: a wrapped line of the item above
+            ):
+                return True  # last line of a note paragraph across the table
+            # "СП - 8%" line under an item (dashes only): not an item itself
+            return (
+                self.last_was_item
+                and not t["code"]
+                and not t["unit"]
+                and any(t[r] for r in _NUMERIC_ROLES)
+            )
+        if _TOTAL_START.match(" ".join(c.text for c in row.cells if c.text.strip())):
+            return False  # totals keep their own handling
+        if (
+            self.pending is not None
+            and _row_no(self.pending)
+            and (t["unit"] or t["quantity"])
+            and (t["code"] or t["description"])
+        ):
+            self.pending.absorb(d, join_description=True)
+            self.pending.flags.append("multiline_item_merged")
+            p, self.pending = self.pending, None
+            self._emit(p, "item")
+            self.last_was_item = True
+            return True
+        if self.last_was_item and not t["code"] and not t["unit"] and not t["quantity"]:
+            return True  # overhead / profit breakdown line under an item: not an item itself
+        # section cost breakdown (materials, overheads, labour): not items
+        return not t["quantity"] and not _TOTAL_START.match(_label(d))
+
     def _set_total_value(self, d: _Draft) -> None:
         """Totals may sit in any right-hand cell of a merged row: take the rightmost number."""
         if d.texts["line_total"] and parse_number(d.texts["line_total"]).value is not None:
@@ -338,13 +494,237 @@ class _Builder:
         self._flush_pending()
 
 
+# --- cost summaries (сводный сметный расчет, объектная смета) --------------------------------
+
+_AMOUNT = re.compile(
+    r"(?<![\d.,])(?:\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,3}(?:[ \u00a0]\d{3})+(?:[.,]\d+)?"
+    r"|\d+(?:[.,]\d+)?)(?!\d)"
+)
+_TRAILING_AMOUNTS = re.compile(
+    r"(?:\s+(?:[-–—]{1,3}|\d{1,3}(?:,\d{3})+\.\d+|\d{1,3}(?:[ \u00a0]\d{3})*[.,]\d+"
+    r"|\d+[.,]\d+))+\s*$"
+)
+_SUMMARY_SECTION = re.compile(
+    r"^\s*(?:(?:часть|глава|раздел|этап|бөлім|тарау)\b|\d+[-\s]*(?:бөлім|тарау))", re.IGNORECASE
+)
+_TOTAL_COLUMN = re.compile(r"(всего|итого|общ)")
+_NUMBERING_SCAN_ROWS = 8
+_NOT_MONEY = re.compile(r"трудоемк|чел[-.\s]*ч", re.IGNORECASE)
+_PAGE_FOOTER = re.compile(r"\s*страниц\w*\s*[-–:]?\s*\d+\s*$", re.IGNORECASE)
+
+
+def _is_numbering_tokens(tokens: list[str]) -> bool:
+    if len(tokens) < 3 or not all(t.isdigit() and len(t) <= 2 for t in tokens):
+        return False
+    nums = [int(t) for t in tokens]
+    return nums[0] <= 2 and nums == list(range(nums[0], nums[0] + len(nums)))
+
+
+def _summary_total_col(table: ExtractedTable) -> int | None:
+    """Column of the total: the last column whose header says всего / итого / общая, else the
+    column mapped to ``line_total``."""
+    cands = [
+        i for i, t in sorted(table.header_texts.items()) if _TOTAL_COLUMN.search(norm_header(t))
+    ]
+    if cands:
+        return cands[-1]
+    return next((i for i, r in table.roles.items() if r == "line_total"), None)
+
+
+class _SummaryBuilder:
+    """Rows of a cost summary as ``section`` / ``subtotal`` / ``total`` lines: description and
+    the stated total (the last amount of the total column) with evidence; never quantity or unit
+    price, never items. Amounts are kept as printed (thousands stay thousands)."""
+
+    def __init__(self, records: list[BoqLineRecord]) -> None:
+        self.records = records
+        self.section: str | None = None
+        self.last: int | None = None  # index in records of the line a wrapped row continues
+
+    def table(self, table: ExtractedTable) -> None:
+        total_col = _summary_total_col(table)
+        desc_col = next((i for i, r in table.roles.items() if r == "description"), None)
+        if desc_col is None:
+            return
+        texts = list(table.header_texts.values())
+        flags: list[str] = [
+            "table_schema:summary",
+            f"column_confidence:{table.confidence:.2f}",
+        ]
+        if is_thousand_unit(texts):
+            flags.append("cost_unit:thousand")
+        rows = table.rows
+        for n, row in enumerate(rows[:_NUMBERING_SCAN_ROWS]):
+            if _is_numbering_tokens(" ".join(c.text for c in row.cells).split()):
+                rows = rows[n + 1 :]  # header remnants above the column-number row
+                break
+        self.last = None
+        for row in rows:
+            self._row(row, table, desc_col, total_col, tuple(flags))
+
+    def _row(
+        self,
+        row: TableRow,
+        table: ExtractedTable,
+        desc_col: int,
+        total_col: int | None,
+        flags: tuple[str, ...],
+    ) -> None:
+        cells = row.cells
+        if not any(c.text.strip() for c in cells):
+            return
+        if _is_numbering_tokens(" ".join(c.text for c in cells).split()):
+            return
+        desc_cell = cells[desc_col] if desc_col < len(cells) else None
+        label = _PAGE_FOOTER.sub("", " ".join((desc_cell.text if desc_cell else "").split()))
+        if not any(ch.isalpha() for ch in label) or _NOT_MONEY.search(label):
+            return  # page number, stamp, labour-hours memo line: not a summary cost row
+        total_cell = cells[total_col] if total_col is not None and total_col < len(cells) else None
+        amounts = _AMOUNT.findall(total_cell.text) if total_cell else []
+        from_description = False
+        if not amounts and (m := _TRAILING_AMOUNTS.search(label)):
+            amounts = _AMOUNT.findall(m.group(0))
+            from_description = True
+        if (m := _TRAILING_AMOUNTS.search(label)) is not None:
+            label = label[: m.start()].strip()
+        value: Decimal | None = None
+        raw: str | None = None
+        if amounts:
+            raw = amounts[-1].strip()
+            value = parse_number(raw).value
+        if value is None:
+            self._without_total(row, table, label, flags, desc_cell)
+            return
+        row_flags = list(flags)
+        if len(amounts) > 1:
+            row_flags.append("summary_total_rightmost")
+        if from_description:
+            row_flags.append("summary_total_from_description")
+        if parse_number(raw).ambiguous:
+            row_flags.append("ambiguous:line_total")
+        if not in_numeric_range(value, *NUMERIC_PRECISION["line_total"]):
+            row_flags += ["unparseable:line_total", "numeric_out_of_range:line_total"]
+            value = None
+        kind = classify_label(label) or "subtotal"
+        refs: dict[str, CellRef] = {}
+        if desc_cell is not None:
+            refs["description"] = CellRef(label, desc_cell.bbox, row.page_no)
+        evidence = total_cell if total_cell is not None and total_cell.text.strip() else desc_cell
+        if evidence is not None:
+            refs["line_total"] = CellRef(
+                " ".join(evidence.text.split()), evidence.bbox, row.page_no
+            )
+        self._append(
+            BoqLineRecord(
+                row_index=len(self.records),
+                row_kind=kind,
+                page_no=row.page_no,
+                table_mode=table.mode,
+                item_code=None,
+                description=label or None,
+                unit_raw=None,
+                unit_normalized=None,
+                quantity=None,
+                unit_price=None,
+                line_total=value,
+                quantity_raw=None,
+                unit_price_raw=None,
+                line_total_raw=raw,
+                section=self.section,
+                flags=tuple(dict.fromkeys(row_flags)),
+                row_bbox=row.bbox,
+                cells=refs,
+            )
+        )
+
+    def _without_total(
+        self,
+        row: TableRow,
+        table: ExtractedTable,
+        label: str,
+        flags: tuple[str, ...],
+        desc_cell: Cell | None,
+    ) -> None:
+        if not label:
+            return
+        if _SUMMARY_SECTION.match(label) and not _TOTAL_START.match(label):
+            self.section = label
+            self._append(
+                BoqLineRecord(
+                    row_index=len(self.records),
+                    row_kind="section",
+                    page_no=row.page_no,
+                    table_mode=table.mode,
+                    item_code=None,
+                    description=label,
+                    unit_raw=None,
+                    unit_normalized=None,
+                    quantity=None,
+                    unit_price=None,
+                    line_total=None,
+                    quantity_raw=None,
+                    unit_price_raw=None,
+                    line_total_raw=None,
+                    section=None,
+                    flags=flags,
+                    row_bbox=row.bbox,
+                    cells={"description": CellRef(label, desc_cell.bbox, row.page_no)}
+                    if desc_cell is not None
+                    else {},
+                )
+            )
+            return
+        if self.last is not None and not label[:1].isupper():  # a wrapped line of the row above
+            prev = self.records[self.last]
+            merged_flags = tuple(dict.fromkeys((*prev.flags, "continuation_merged")))
+            self.records[self.last] = replace(
+                prev,
+                description=f"{prev.description or ''} {label}".strip(),
+                flags=merged_flags,
+                row_bbox=_union(prev.row_bbox, row.bbox) or prev.row_bbox,
+            )
+            if prev.row_kind == "section":
+                self.section = self.records[self.last].description
+
+    def _append(self, rec: BoqLineRecord) -> None:
+        self.records.append(rec)
+        self.last = len(self.records) - 1
+
+
+def _quantity_split(table: ExtractedTable) -> bool:
+    col = next((i for i, r in table.roles.items() if r == "quantity"), None)
+    text = norm_header(table.header_texts.get(col, "")) if col is not None else ""
+    ru = "проект" in text and bool(re.search(r"на(?:ед|единиц)", text))
+    kk = "жоба" in text and "бірлік" in text
+    return ru or kk
+
+
+def _numbers_items(table: ExtractedTable) -> bool:
+    col = next((i for i, r in table.roles.items() if r == "row_no"), None)
+    if col is None:
+        return False
+    numbered = sum(
+        1
+        for row in table.rows
+        if col < len(row.cells) and _ROW_NUMBER.match(" ".join(row.cells[col].text.split()))
+    )
+    return numbered >= NUMBERED_TABLE_MIN_ITEMS
+
+
 def build_boq_lines(tables: Sequence[ExtractedTable]) -> list[BoqLineRecord]:
     """Structured BoQ lines from the extracted tables, in document order."""
     b = _Builder()
+    summary = _SummaryBuilder(b.records)
     for table in tables:
+        if table.schema == "summary" and is_cost_summary(list(table.header_texts.values())):
+            summary.table(table)
+            b.last_item = None  # a wrapped item never continues across a summary table
+            continue
         if table.schema not in LINE_SCHEMAS:
             continue
         b.last_was_item = False
+        b.has_row_no = _numbers_items(table)
+        b.qty_two_columns = _quantity_split(table)
         schema_flags = (f"table_schema:{table.schema}", f"column_confidence:{table.confidence:.2f}")
         for row in table.rows:
             b.row(row, table.roles, table.mode, schema_flags)

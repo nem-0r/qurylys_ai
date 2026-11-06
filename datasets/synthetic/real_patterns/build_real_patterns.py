@@ -127,7 +127,7 @@ def multiline_header_item_table() -> None:
             "2 501 000,00",
         ],
         ["2", "АБ-01-002", "Засыпка траншей", "м3", "80", "350,25", "28 020,00"],
-        ["3", "", "Вывоз мусора", "т", "12,5", "1 000,00", "12 500,00"],
+        ["3", "", "Вывоз мусора", "т", "12,5", "1000,00", "12 500,00"],
         ["", "", "Итого по смете", "", "", "", "2 541 520,00"],
     ]
     for r in rows:
@@ -338,7 +338,7 @@ def ruled_two_row_header() -> None:
     for i in range(7):
         cell(i, 2, str(i + 1))
     data = [
-        ["1", "РР-1", "Монтаж панелей", "м2", "10,5", "1 000,00", "10 500,00"],
+        ["1", "РР-1", "Монтаж панелей", "м2", "10,5", "1000,00", "10 500,00"],
         ["2", "РР-2", "Покраска", "м2", "20", "250,00", "5 000,00"],
     ]
     for k, r in enumerate(data):
@@ -348,8 +348,307 @@ def ruled_two_row_header() -> None:
     doc.save(OUT / "rp_ruled_two_row_header.pdf", garbage=4, deflate=True)
 
 
+# --- RD4: the multi-level local estimate form (resource / index method) ------------------------
+# 13 printed columns: number, code, description, unit, quantity (per unit | per project), cost per
+# unit (total, machines), total cost (total, machines, materials), overheads, total with overheads.
+FORM_COLS = [
+    (30.0, 52.0),
+    (54.0, 126.0),
+    (130.0, 296.0),
+    (300.0, 346.0),
+    (350.0, 424.0),
+    (428.0, 470.0),
+    (472.0, 512.0),
+    (516.0, 562.0),
+    (564.0, 604.0),
+    (606.0, 650.0),
+    (652.0, 696.0),
+    (698.0, 752.0),
+]
+FORM_SIZE = 7.0
+
+
+class Form:
+    """Landscape sheet; every text is placed by absolute x so wrapped cells and staggered
+    multi-level header lines look like the printed form. All content is invented."""
+
+    def __init__(self) -> None:
+        self.doc = pymupdf.open()  # type: ignore[no-untyped-call]
+        self.font = pymupdf.Font(fontfile=font_path())
+        self.y = 40.0
+        self.page = self._new_page()
+
+    def _new_page(self) -> pymupdf.Page:
+        page = self.doc.new_page(width=842, height=595)
+        page.insert_font(fontname="F0", fontfile=font_path())
+        self.y = 40.0
+        return page
+
+    def new_page(self) -> None:
+        self.page = self._new_page()
+
+    def put(self, col: int, text: str, align: str = "l", span: int = 1) -> None:
+        left, right = FORM_COLS[col][0], FORM_COLS[col + span - 1][1]
+        w = self.font.text_length(text, fontsize=FORM_SIZE)
+        x = {"l": left, "r": right - w, "c": (left + right) / 2 - w / 2}[align]
+        self.page.insert_text((x, self.y), text, fontname="F0", fontsize=FORM_SIZE)
+
+    def at(self, x: float, text: str) -> None:
+        self.page.insert_text((x, self.y), text, fontname="F0", fontsize=FORM_SIZE)
+
+    def line(self, pitch: float = 9.0) -> None:
+        self.y += pitch
+
+    def save(self, name: str) -> None:
+        self.doc.subset_fonts()
+        self.doc.save(OUT / name, garbage=4, deflate=True)
+
+
+def _form_header(f: Form, lang: str) -> None:
+    ru = lang == "ru"
+    top = [  # (column, span, text)
+        (4, 1, "Количество" if ru else "Саны"),
+        (5, 2, "Стоимость единицы, тенге" if ru else "Бірлік құны, теңге"),
+        (7, 3, "Общая стоимость, тенге" if ru else "Жалпы құны, теңге"),
+        (10, 1, "Накладные" if ru else "Үстеме"),
+        (11, 1, "Всего" if ru else "Барлығы"),
+    ]
+    second = [
+        (0, "№" if ru else "№ р/с"),
+        (1, "Шифр норм," if ru else "Нормалар шифры,"),
+        (2, "Наименование работ" if ru else "Жұмыстар мен шығындардың"),
+        (3, "Единица" if ru else "Өлшем"),
+        (5, "Всего" if ru else "Барлығы"),
+        (6, "эксплуатация" if ru else "пайдалану"),
+        (7, "Всего" if ru else "Барлығы"),
+        (8, "эксплуатация" if ru else "пайдалану"),
+        (9, "материалы" if ru else "материалдар"),
+        (10, "расходы, тенге" if ru else "шығындар, теңге"),
+        (11, "стоимость с" if ru else "құны"),
+    ]
+    third = [
+        (0, "п/п" if ru else ""),
+        (1, "код ресурса" if ru else "ресурс коды"),
+        (2, "и затрат" if ru else "атауы"),
+        (3, "измерения" if ru else "бірлігі"),
+        (5, "зарплата" if ru else "жалақы"),
+        (6, "машин" if ru else "машиналар"),
+        (7, "зарплата" if ru else "жалақы"),
+        (8, "машин" if ru else "машиналар"),
+        (9, "оборудование," if ru else "жабдық,"),
+        (11, "накладными" if ru else "үстемемен"),
+    ]
+    for col, span, text in top:
+        f.put(col, text, "c", span)
+    f.line()
+    for col, text in second:
+        f.put(col, text, "c")
+    f.at(350, "на единицу" if ru else "бірлікке")
+    f.line()
+    for col, text in third:
+        f.put(col, text, "c")
+    f.at(386, "по проекту" if ru else "жоба бойынша")
+    f.line()
+    f.put(5, "рабочих-" if ru else "жұмысшы-", "c")
+    f.put(7, "рабочих-" if ru else "жұмысшы-", "c")
+    f.put(9, "мебель" if ru else "жиһаз", "c")
+    f.put(10, "Сметная" if ru else "Сметалық", "c")
+    f.put(11, "расходами и" if ru else "пайдамен", "c")
+    f.line()
+    f.put(5, "строителей" if ru else "құрылысшы", "c")
+    f.put(7, "строителей" if ru else "құрылысшы", "c")
+    f.put(9, "инвентарь" if ru else "мүкәммал", "c")
+    f.put(10, "прибыль" if ru else "пайда", "c")
+    f.put(11, "прибылью, тенге" if ru else "теңге", "c")
+    f.line(12.0)
+    for i in range(12):
+        f.put(i, str(i + 1), "c")
+    f.line(14.0)
+
+
+def _form_item(f: Form, lang: str, no: str, code: str, descr: list[str], values: list[str]) -> None:
+    """Head line (number, code, description), wrapped lines, then the values line."""
+    f.put(0, no, "c")
+    f.put(1, code)
+    f.put(2, descr[0])
+    f.line()
+    for extra in descr[1:]:
+        f.put(2, extra)
+        f.line()
+    f.put(1, "РСНБ РК 2022" if lang == "ru" else "ҚР ЕНБ 2022")
+    f.line()
+    unit, qty, price, price_m, total, total_m, mat, over, grand = values
+    f.put(1, "Кзтр и Кэм=1,06")
+    f.put(3, unit)
+    f.put(4, qty, "r")
+    for col, v in zip(
+        range(5, 12), (price, price_m, total, total_m, mat, over, grand), strict=True
+    ):
+        f.put(col, v, "r")
+    f.line()
+    f.put(2, "НР - 94%; СП - 8%" if lang == "ru" else "ҮШ - 94%; СП - 8%")
+    f.put(5, price, "r")
+    f.put(7, total, "r")
+    f.line(12.0)
+
+
+def local_estimate_form(lang: str) -> None:
+    """Three-level header (group captions over per-unit and total cost columns), column-number
+    row, a coefficient note across the table, section heading, wrapped items (number + code +
+    description lines, values on a later line), an overhead sub-row, a priced resource item,
+    a section subtotal and a second page with a repeated stamp and number row."""
+    ru = lang == "ru"
+    f = Form()
+    f.at(40, "Локальная смета (вымышленный пример)" if ru else "Жергілікті смета (ойдан құралған)")
+    f.line(14.0)
+    f.at(
+        40,
+        "Составлена в текущих ценах 1 квартала 2022 года"
+        if ru
+        else "2022 жылғы 1 тоқсан бағасымен",
+    )
+    f.line(11.0)
+    f.at(560, "Сметная стоимость" if ru else "Сметалық құны")
+    f.at(700, "2603,430 тыс.тенге" if ru else "2603,430 мың теңге")
+    f.line(16.0)
+    _form_header(f, lang)
+    note = (
+        "Коэффициент 1,55 к нормам затрат труда, времени эксплуатации машин для работ в стесненных "
+        "условиях (вымышленное примечание к форме). Применяется к строкам ниже."
+        if ru
+        else "Тар жағдайдағы жұмыстар үшін еңбек шығынының нормасына 1,55 коэффициент (ойдан "
+        "құралған ескерту). Төмендегі жолдарға қолданылады."
+    )
+    f.at(30, note[:110])
+    f.line()
+    f.at(30, note[110:])
+    f.line(12.0)
+    f.at(
+        300,
+        "РАЗДЕЛ 1. Помещение 101 (вымышленное)" if ru else "1-бөлім. 101-бөлме (ойдан құралған)",
+    )
+    f.line(12.0)
+    _form_item(
+        f, lang, "1", "Е99-000101-0001",
+        ["Устройство покрытия из плиток", "на клее из сухих смесей"] if ru
+        else ["Тақтайшадан жабын төсеу", "құрғақ қоспа желіміне"],
+        ["м2 покрытия", "5,1", "3849,88", "41,76", "19634,39", "213", "275", "18085", "40736"],
+    )  # fmt: skip
+    f.put(0, "2", "c")
+    f.put(1, "Стоимость" if ru else "Құны")
+    f.put(2, "Плитка керамическая" if ru else "Керамикалық тақтайша")
+    f.line()
+    f.put(1, "СТ-ПЛИТКА")
+    f.line()
+    f.put(3, "м2")
+    f.put(4, "5,202", "r")
+    f.put(5, "3125,00", "r")
+    f.put(7, "16256,25", "r")
+    f.put(9, "16256", "r")
+    f.put(11, "17557", "r")
+    f.line()
+    f.put(2, "СП - 8%")
+    f.put(5, "--", "r")
+    f.put(7, "--", "r")
+    f.line(12.0)
+    _form_item(
+        f, lang, "3", "Е99-000202-0002",
+        ["Грунтовка поверхностей" if ru else "Беттерді грунттау"],
+        ["м2", "26", "150,09", "4,75", "3902,34", "123", "--", "2619", "7042"],
+    )  # fmt: skip
+    f.put(2, "ИТОГО ПО РАЗДЕЛУ 1" if ru else "Жиыны: 1-бөлім бойынша")
+    f.put(7, "39792,98", "r")
+    f.line()
+    f.new_page()
+    f.at(40, "Программный комплекс (вымышленный)")
+    f.at(780, "2")
+    f.line(10.0)
+    for i in range(12):
+        f.put(i, str(i + 1), "c")
+    f.line(14.0)
+    _form_item(
+        f, lang, "4", "Е99-000303-0003",
+        ["Разборка перегородок" if ru else "Бөлгіштерді бұзу"],
+        ["м2", "12,5", "220,00", "--", "2750,00", "--", "--", "2750", "3000"],
+    )  # fmt: skip
+    f.put(0, "4.1", "c")
+    f.put(1, "1")
+    f.put(2, "Затраты труда рабочих" if ru else "Жұмысшылар еңбегі")
+    f.put(3, "чел-ч")
+    f.put(4, "0,25  3,125", "r")
+    f.put(5, "880,00", "r")
+    f.put(7, "2750,00", "r")
+    f.line(12.0)
+    _form_item(
+        f, lang, "5", "Е99-000404-0004",
+        ["Устройство основания" if ru else "Негіз құрылғысы"],
+        ["м3", "3,2", "1000,00", "--", "3200,00", "--", "--", "3200", "3500"],
+    )  # fmt: skip
+    _form_item(
+        f, lang, "6", "Е99-000505-0005",
+        ["Окраска стен" if ru else "Қабырғаларды бояу"],
+        ["м2", "40", "310,00", "--", "12400,00", "--", "--", "12400", "13500"],
+    )  # fmt: skip
+    f.save("rp_local_estimate_form.pdf" if ru else "rp_local_estimate_form_kk.pdf")
+
+
+# --- RD4: cost summaries (сводный сметный расчет / объектная смета) ----------------------------
+
+
+def cost_summary(lang: str) -> None:
+    """Chapters, objects, wrapped names, three cost columns (construction / equipment / other) and
+    a total column in thousand tenge; the chapter total rows and the grand total."""
+    ru = lang == "ru"
+    left = [40.0, 80.0, 360.0, 420.0, 480.0, 540.0]
+    right = [76.0, 356.0, 416.0, 476.0, 536.0, 596.0]
+    s = Sheet(left, right, ["l", "l", "r", "r", "r", "r"])
+    s.row(
+        [
+            "№ п/п" if ru else "№ р/с",
+            "Наименование глав, объектов," if ru else "Тараулардың, объектілердің,",
+            "строительных" if ru else "құрылыс",
+            "оборудования," if ru else "жабдық,",
+            "прочих" if ru else "өзге",
+            "Всего" if ru else "Барлығы құны,",
+        ],
+        ["l", "l", "r", "r", "r", "r"],
+    )
+    s.row(
+        [
+            "",
+            "работ и затрат" if ru else "жұмыстар мен шығындардың атауы",
+            "работ" if ru else "жұмыстар",
+            "мебели" if ru else "жиһаз",
+            "затрат" if ru else "шығындар",
+            "стоимость, тыс. тенге" if ru else "мың теңге",
+        ],
+        ["l", "l", "r", "r", "r", "r"],
+    )
+    s.row([str(i + 1) for i in range(6)], ["c"] * 6)
+    rows = [
+        ["", "Глава 1. Подготовка территории" if ru else "1-тарау. Аумақты дайындау", "", "", "", ""],
+        ["1", "Подготовительные работы" if ru else "Дайындық жұмыстары", "5 043,897", "--", "--", "5 043,897"],
+        ["", "Итого по главе 1" if ru else "1-тарау бойынша жиыны", "5 043,897", "--", "--", "5 043,897"],
+        ["", "Глава 2. Основные объекты" if ru else "2-тарау. Негізгі объектілер", "", "", "", ""],
+        [
+            "2",
+            "Строительство здания" if ru else "Ғимарат құрылысы",
+            "3 809 682,110",
+            "478 454,794",
+            "--",
+            "4 288 136,904",
+        ],
+        ["", "Итого по главе 2" if ru else "2-тарау бойынша жиыны", "3 809 682,110", "478 454,794", "--", "4 288 136,904"],
+        ["", "ИТОГО ПО ГЛАВАМ 1-2" if ru else "1-2 ТАРАУЛАР БОЙЫНША ЖИЫНЫ", "3 814 726,007", "478 454,794", "--", "4 293 180,801"],
+    ]  # fmt: skip
+    for r in rows:
+        s.row(r)
+    s.save("rp_cost_summary.pdf" if ru else "rp_cost_summary_kk.pdf")
+
+
 def main() -> None:
-    for fn in (
+    """Regenerate every fixture, or only the named ones: ``... build_real_patterns.py rd4``."""
+    old = (
         multiline_header_item_table,
         group_header_item_table,
         summary_table,
@@ -358,7 +657,15 @@ def main() -> None:
         prose_table,
         prose_quantity_rows,
         ruled_two_row_header,
-    ):
+    )
+    rd4 = (
+        lambda: local_estimate_form("ru"),
+        lambda: local_estimate_form("kk"),
+        lambda: cost_summary("ru"),
+        lambda: cost_summary("kk"),
+    )
+    only_new = sys.argv[1:] == ["rd4"]
+    for fn in rd4 if only_new else (*old, *rd4):
         fn()
     print("written to", OUT, file=sys.stderr)
 

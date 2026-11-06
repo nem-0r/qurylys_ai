@@ -16,6 +16,7 @@ _TOTAL_WORD = re.compile(r"(всего|общ|итого|барлығ|жалпы
 _UNIT = re.compile(r"^(едизм|едмер|ед$|единица|едизмер|өлшбір|өлшембір|өлш)")
 _UNIT_ANY = re.compile(r"(едизм|единицаизмер|өлшембірл|өлшбір)")
 _QUANTITY = re.compile(r"(колво|количеств|колич|^кол$|саны|көлем|объем|объём)")
+_QUANTITY_FIRST = re.compile(r"^(колво|количеств|саны|көлем)")
 _CODE = re.compile(r"(шифр|обоснован|^код|код[аы]?ресурс|кодресурс|^рс|негіздем|нормативн)")
 _ROW_NO = re.compile(r"^(№|n$|no$|номер|пп|поз|нөмір|нп|реттік)|^п/?п")
 _ROW_NO_ONLY = re.compile(r"^(№|n|no|пп|нп|номер|номерпопорядку|нөмір|поз|позиция|т/?б)+$")
@@ -31,13 +32,15 @@ def norm_header(text: str) -> str:
 def header_role(text: str) -> str | None:
     """Column role of a header text (one or several joined header lines)."""
     t = norm_header(text)
-    t = t.replace("сметная", "").replace("сметные", "").replace("сметн", "")
+    t = t.replace("сметная", "").replace("сметные", "").replace("сметн", "").replace("сметалық", "")
     if not t:
         return None
     cost = bool(_COST.search(t))
     if _DESCRIPTION.search(t) and not (cost and _COST.match(t)):
         return "description"
-    if cost and _PER_UNIT.search(t) and "общ" not in t:
+    if _QUANTITY_FIRST.match(t):  # "Количество" with a group caption glued behind it
+        return "quantity"
+    if cost and _PER_UNIT.search(t) and "общ" not in t and "жалпы" not in t:
         return "unit_price"
     if cost and _TOTAL_WORD.search(t):
         return "line_total"
@@ -79,6 +82,32 @@ def header_kind(texts: list[str]) -> str:
     return "quantity_statement"
 
 
+_SUMMARY_SUBJECT = re.compile(r"(глав|объект|частей|сводн|номерасмет|сметирасчет|тарау|нысан)")
+_NOT_A_COST_SUMMARY = re.compile(r"(ресурс|шифр|обоснован|единиц|измер|колич|колво)")
+_THOUSAND = re.compile(r"(тыс|мың)")
+_CURRENCY = re.compile(r"(тенге|теңге|тнг|тг)")
+
+
+def is_cost_summary(texts: list[str]) -> bool:
+    """A cost summary (сводный сметный расчет, объектная смета): chapters / objects / estimates
+    with cost columns and no codes, units or quantities. Resource statements are not."""
+    joined = norm_header(" ".join(texts))
+    roles = {header_role(t) for t in texts}
+    return (
+        "description" in roles
+        and bool(roles & {"line_total", "unit_price"} or _COST.search(joined))
+        and bool(_SUMMARY_SUBJECT.search(joined))
+        and not _NOT_A_COST_SUMMARY.search(joined)
+    )
+
+
+def is_thousand_unit(texts: list[str]) -> bool:
+    """The header states the amounts in thousands of tenge (``тыс. тенге``). The values are
+    never rescaled; the flag tells the reader what the number means."""
+    joined = norm_header(" ".join(texts))
+    return bool(_THOUSAND.search(joined) and _CURRENCY.search(joined))
+
+
 def is_header_roles(roles: set[str]) -> bool:
     """A header needs at least three distinct roles, one of them quantity or line_total."""
     return len(roles) >= 3 and bool(roles & {"quantity", "line_total"})
@@ -89,7 +118,9 @@ def is_header_roles(roles: set[str]) -> bool:
 _VAT = re.compile(r"ндс|ққс")
 _TOTAL = re.compile(r"итого|всего|барлығы|жиыны|жиын|жалпы")
 _WITHOUT_VAT = re.compile(r"без\s*ндс|ққс[\s-]*сыз")
-_SECTION_TOTAL = re.compile(r"по\s+разделу|раздел\w*\s+бойынша|бөлім\s+бойынша|по\s+главе")
+_SECTION_TOTAL = re.compile(
+    r"по\s+разделу|раздел\w*\s+бойынша|бөлім\s+бойынша|тарау\s+бойынша|по\s+главе"
+)
 SECTION_RE = re.compile(
     r"^\s*(?:раздел|глава|этап|\d+[-\s]*(?:бөлім|бөлімі)|бөлім)\b", re.IGNORECASE
 )

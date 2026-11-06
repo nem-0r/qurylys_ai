@@ -21,6 +21,7 @@ import re
 import statistics
 import time
 from dataclasses import dataclass, field
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -205,6 +206,9 @@ _HEADER_NOISE = re.compile(
 
 MIN_ROWS_FOR_GATE = 4
 MIN_NUMERIC_SHARE = 0.25
+MIN_ARITHMETIC_ROWS_RESCUE = 3
+ARITHMETIC_TOLERANCE = Decimal("0.01")
+MIN_ARITHMETIC_SHARE = 0.8
 
 
 # A table whose header mapped poorly (column_confidence below LOW_CONFIDENCE) must prove itself
@@ -219,6 +223,25 @@ def _parses(row: TableRow, col: int | None) -> bool:
         and col < len(row.cells)
         and parse_number(row.cells[col].text).value is not None
     )
+
+
+def _arithmetic_rows(rows: list[TableRow], col: dict[str, int]) -> tuple[int, int]:
+    """(rows whose quantity x unit price equals the total, rows with all three numbers)."""
+    qty, price, total = col.get("quantity"), col.get("unit_price"), col.get("line_total")
+    if qty is None or price is None or total is None:
+        return 0, 0
+    ok = complete = 0
+    for r in rows:
+        if max(qty, price, total) >= len(r.cells):
+            continue
+        q, p, t = (parse_number(r.cells[i].text).value for i in (qty, price, total))
+        if q is None or p is None or t is None:
+            continue
+        complete += 1
+        product = q * p
+        if product and abs(product - t) <= ARITHMETIC_TOLERANCE * max(abs(product), abs(t)):
+            ok += 1
+    return ok, complete
 
 
 def _gate_schema(
@@ -251,6 +274,12 @@ def _gate_schema(
         for r in filled
         if qty_col < len(r.cells) and parse_number(r.cells[qty_col].text).value is not None
     )
+    # Wrapped real estimates are mostly description lines, so quantities sit in a minority of
+    # rows. Such a table proves itself by arithmetic: several rows whose quantity x unit price
+    # equals the total are an item table, never running text.
+    ok_rows, complete_rows = _arithmetic_rows(filled, col)
+    if ok_rows >= MIN_ARITHMETIC_ROWS_RESCUE and ok_rows >= MIN_ARITHMETIC_SHARE * complete_rows:
+        return schema
     if filled and numeric / len(filled) < MIN_NUMERIC_SHARE:
         return "unrelated"
     return schema
@@ -431,11 +460,31 @@ def _band_of(
     return best
 
 
+# Header captions are cut into phrases at gaps wider than this share of the text height; a tighter
+# second pass separates captions printed close together (unit and quantity captions side by side).
+PHRASE_GAP_FACTORS = (0.8, 0.4)
+CAPTION_LINES_BELOW = 3
+
+
 def _borderless_by_header(
     lines: list[list[Word]], words: list[Word], page_no: int, carry: Carry | None
 ) -> ExtractedTable | None:
+    for factor in PHRASE_GAP_FACTORS:
+        table = _borderless_by_header_gap(lines, words, page_no, carry, factor)
+        if table is not None:
+            return table
+    return None
+
+
+def _borderless_by_header_gap(
+    lines: list[list[Word]],
+    words: list[Word],
+    page_no: int,
+    carry: Carry | None,
+    gap_factor: float,
+) -> ExtractedTable | None:
     heights = [w.bbox[3] - w.bbox[1] for w in words]
-    gap = max(5.0, 0.8 * statistics.median(heights))
+    gap = max(3.0 if gap_factor < 0.8 else 5.0, gap_factor * statistics.median(heights))
     line_phrases = [_phrases(ln, gap) for ln in lines]
 
     header_idx: int | None = None
@@ -467,6 +516,14 @@ def _borderless_by_header(
         schema = header_kind([p.text for _, p in uniq])
         bands = tuple(_bands(uniq))
         start = header_idx + 1
+        # caption lines under the header ("тыс. тенге", "работ и затрат") belong to the column
+        # texts; roles and schema above were decided on the header line alone
+        for ph_line in line_phrases[start : start + CAPTION_LINES_BELOW]:
+            if any(re.search(r"\d", p.text) for p in ph_line):
+                break
+            for p in ph_line:
+                k = _band_of(p, bands)
+                texts[k] = f"{texts[k]} {p.text}"
         header_row = TableRow(
             page_no,
             tuple(Cell(p.text, p.bbox) for _, p in uniq),
@@ -513,23 +570,54 @@ def _borderless_by_header(
     )  # fmt: skip
 
 
-def _separators(centres: list[float], data_words: list[Word]) -> tuple[tuple[float, float], ...]:
+def _separators(
+    centres: list[float], data_lines: list[list[Word]]
+) -> tuple[tuple[float, float], ...]:
     """Column bands around the column-number centres. Between two neighbouring centres the cut
-    goes through the widest whitespace gap left by the data words (midpoint when none)."""
+    goes through the widest stretch covered by the fewest data lines: a clean gap is covered by
+    none, and a few full-width note lines (coefficients, remarks) cannot hide it. Midpoint when
+    there is no stretch at all."""
     cuts: list[float] = []
     for lo, hi in itertools.pairwise(centres):
-        spans = sorted(
-            (max(w.bbox[0], lo), min(w.bbox[2], hi))
-            for w in data_words
-            if w.bbox[2] > lo and w.bbox[0] < hi
-        )
-        best, best_w, cursor = (lo + hi) / 2, 0.0, lo
-        for a, b in spans:
-            if a - cursor > best_w:
-                best, best_w = (cursor + a) / 2, a - cursor
-            cursor = max(cursor, b)
-        if hi - cursor > best_w:
-            best = (cursor + hi) / 2
+        events: list[tuple[float, int]] = []
+        for ln in data_lines:
+            cur_a: float | None = None
+            cur_b = 0.0
+            for a, b in sorted(
+                (max(w.bbox[0], lo), min(w.bbox[2], hi))
+                for w in ln
+                if w.bbox[2] > lo and w.bbox[0] < hi
+            ):  # one count per line: overlapping spans of a line are merged
+                if cur_a is not None and a <= cur_b:
+                    cur_b = max(cur_b, b)
+                    continue
+                if cur_a is not None:
+                    events += [(cur_a, 1), (cur_b, -1)]
+                cur_a, cur_b = a, b
+            if cur_a is not None:
+                events += [(cur_a, 1), (cur_b, -1)]
+        events.sort()
+        points = [lo, *(x for x, _ in events), hi]
+        counts = [0]
+        for _, delta in events:
+            counts.append(counts[-1] + delta)
+        counts.append(0)
+        # segment k spans points[k]..points[k + 1] with coverage counts[k]
+        low = min(counts[k] for k in range(len(points) - 1) if points[k + 1] > points[k])
+        best, best_w = (lo + hi) / 2, 0.0
+        run_start: float | None = None
+        for k in range(len(points) - 1):
+            width = points[k + 1] - points[k]
+            if width <= 0:
+                continue
+            if counts[k] == low:
+                if run_start is None:
+                    run_start = points[k]
+                if points[k + 1] - run_start > best_w:
+                    best_w = points[k + 1] - run_start
+                    best = (run_start + points[k + 1]) / 2
+            else:
+                run_start = None
         cuts.append(best)
     edges = [float("-inf"), *cuts, float("inf")]
     return tuple(itertools.pairwise(edges))
@@ -541,6 +629,34 @@ def _band_of_word(w: Word, bands: tuple[tuple[float, float], ...]) -> int:
         if lo <= x < hi:
             return i
     return len(bands) - 1
+
+
+# Multi-level headers (group headers over per-unit / total cost columns, wrapped three or four
+# lines deep and vertically staggered) span more than eight text lines. Up to PLAIN_HEADER_LINES
+# lines are taken as they are; deeper lines must look like header text, so the form title,
+# "compiled in prices of ..." and the summary figures above the table do not leak in.
+PLAIN_HEADER_LINES = 8
+MAX_HEADER_LINES = 16
+NUMBER_ROW_PADDING = 2.0
+REPEATED_NUMBERING_SCAN_LINES = 8
+HEADER_PHRASE_MAX_WORDS = 5
+_DECIMAL_TOKEN = re.compile(r"^\d+[.,]\d+$")
+
+
+_NOT_A_CAPTION = re.compile(r"составлен|\d{1,2}\.\d{1,2}\.\d{4}", re.IGNORECASE)
+
+
+def _looks_like_header_line(line: list[Word], height: float, *, deep: bool) -> bool:
+    """False for a line that is not a column caption: a figure, the "compiled in prices of ..."
+    line, a date. Deep lines (beyond PLAIN_HEADER_LINES) also must not hold a long sentence."""
+    if any(_DECIMAL_TOKEN.match(w.text) for w in line):
+        return False
+    if _NOT_A_CAPTION.search(" ".join(w.text for w in line)):
+        return False
+    if not deep:
+        return True
+    gap = max(5.0, 0.8 * height)
+    return all(len(ph) <= HEADER_PHRASE_MAX_WORDS for ph in _split_phrases(line, gap))
 
 
 def _numbered_table(
@@ -558,19 +674,22 @@ def _numbered_table(
     height = statistics.median(w.bbox[3] - w.bbox[1] for w in all_words)
     # header block: lines directly above the number row, stopped by a larger vertical gap
     top = num_at
-    while top > 0 and num_at - top < 8:
+    while top > 0 and num_at - top < MAX_HEADER_LINES:
         above, below = lines[top - 1], lines[top]
         gap = min(w.bbox[1] for w in below) - max(w.bbox[3] for w in above)
-        if gap > height:
+        # cell padding between the caption block and the column-number row is wider than the
+        # line pitch inside the caption
+        if gap > (NUMBER_ROW_PADDING * height if top == num_at else height):
             break
+        if not _looks_like_header_line(above, height, deep=num_at - top >= PLAIN_HEADER_LINES):
+            break  # the block ends at the first line that is not a column caption
         top -= 1
     header_lines = lines[top:num_at]
     if not header_lines:
         return None
     centres = [(w.bbox[0] + w.bbox[2]) / 2 for w in lines[num_at]]
     data_lines = lines[num_at + 1 :]
-    data_words = [w for ln in data_lines[:80] for w in ln]
-    bands = _separators(centres, data_words)
+    bands = _separators(centres, data_lines[:80])
     gap_tol = max(5.0, 0.8 * height)
     parts: dict[int, list[str]] = {k: [] for k in range(len(bands))}
     boxes: dict[int, list[BBox]] = {k: [] for k in range(len(bands))}
@@ -655,6 +774,17 @@ def _borderless_table(
         legacy = _borderless_by_header(lines, words, page_no, None)
         if legacy is not None:
             return legacy
+        # a repeated column-number row ends the page header (program stamp, page number)
+        again = next(
+            (
+                i
+                for i, ln in enumerate(lines[:REPEATED_NUMBERING_SCAN_LINES])
+                if _is_numbering([w.text for w in ln])
+            ),
+            None,
+        )
+        if again is not None:
+            lines = lines[again + 1 :]
         rows = _borderless_rows(lines, carry.bands, page_no)
         if not rows:
             return None
