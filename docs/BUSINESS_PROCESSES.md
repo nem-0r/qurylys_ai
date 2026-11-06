@@ -486,7 +486,7 @@ flowchart TD
   6. Execution order: randomized by the stored seed (documents x conditions x repetitions shuffled), so condition effects are not confounded with time/provider drift.
   7. For each planned call: check ledger (call key `(experiment_id, item_id, condition, repetition)` unique); if it has a terminal record skip; else check budget; call provider; store raw response immutably with latency, tokens, cost; parse; store parse result; commit.
   8. When all planned calls have a record: score (batch, deterministic, from stored raw outputs) -> status `completed`.
-  9. Analysis: per-field/per-condition accuracy; contrasts in percentage points, always the first-named level minus the second (C1 pooled VARIANT minus STANDARD; C2 KZ_S minus RU_S; C3 MIX_S minus RU_S; see ANALYSIS_PLAN), 95% CI via 2000 document-level bootstrap; error category counts; export CSV/JSON.
+  9. Analysis: per-field/per-condition accuracy; contrasts in percentage points, always the first-named level minus the second (primary: S1 RU_V minus RU_S, S2 KZ_V minus KZ_S, S3 MIX_V minus MIX_S; secondary: C1 pooled VARIANT minus STANDARD, C2 KZ_S minus RU_S, C3 MIX_S minus RU_S; see ANALYSIS_PLAN), 95% CI via 2000 document-level bootstrap; error category counts; export CSV/JSON.
   10. Raw prediction inspector lets Researcher open any call with raw output, parsed value, gold value, normalized comparison, category.
 - **Alternative flows**
   - A1 Provider returns text that is not JSON: call recorded with category `invalid_json`; counts as failure for every field of that item (scored as failure, not dropped).

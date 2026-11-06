@@ -491,7 +491,9 @@ def validate_dataset(
         if s_labels:
             report.issues.extend(
                 Issue(code, msg, ref)
-                for code, msg in gold_unit_issues(s.doc_type, s_labels, line_keys)
+                for code, msg in gold_unit_issues(
+                    s.doc_type, s_labels, line_keys, {v.id: v.condition for v in variants}
+                )
             )
             units, _ = resolve_labels(s_labels)
             sg = SampleGold(s.id, ref, s.doc_type, units, [(lk, "") for lk in line_keys])

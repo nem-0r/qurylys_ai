@@ -200,7 +200,7 @@ downloads do not start analysis, model calls or freeze operations.
 
 Run statuses: `planned`, `in_progress`, `paused`, `completed`, `incomplete`, `failed`, `cancelled`. Call statuses: `pending`, `started`, `terminal`; call outcomes: `ok`, `invalid_json`, `schema_error`, `infra_failure`.
 
-**Planned, not mounted** (use the CLI): `GET /research/datasets`. The analysis output (CLI `analyze`/`export`) contains condition accuracy with bootstrap CIs and contrasts. Contrast sign convention is fixed in code: C1 = pooled **VARIANT minus STANDARD**, C2 = KZ_S minus RU_S, C3 = MIX_S minus RU_S, all in percentage points. `GET /research/runs/{id}/analysis` exposes the same `contrast_id` rows (there is no `standard_minus_variant` field).
+**Planned, not mounted** (use the CLI): `GET /research/datasets`. The analysis output (CLI `analyze`/`export`) contains condition accuracy with bootstrap CIs and contrasts. Contrast sign convention is fixed in code: the primary contrasts are S1 = RU_V minus RU_S, S2 = KZ_V minus KZ_S, S3 = MIX_V minus MIX_S (D12/D32); secondary: C1 = pooled **VARIANT minus STANDARD**, C2 = KZ_S minus RU_S, C3 = MIX_S minus RU_S; all in percentage points. `family` is `primary`, `secondary`, `exploratory` or `sensitivity` (BoQ 5-field macro, `analysis_variant` `ALL_BOQ5` / `EXCL_INFRA_BOQ5`). `GET /research/runs/{id}/analysis` exposes the same `contrast_id` rows (there is no `standard_minus_variant` field).
 
 ## System endpoints (Implemented)
 

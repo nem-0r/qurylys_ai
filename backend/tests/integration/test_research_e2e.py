@@ -300,11 +300,25 @@ def test_pilot_end_to_end(
     assert cell("ALL", "contract", "KZ_V") == pytest.approx(2 / 3, abs=1e-9)
     # EXCL_INFRA drops only the infra call: doc0 = (0 + 1)/2 -> mean 0.75
     assert cell("EXCL_INFRA", "contract", "KZ_V") == pytest.approx(0.75, abs=1e-9)
-    # BoQ (5 primary fields): RU_V quantities all missing -> (4 + 0)/5 = 0.8
-    assert cell("ALL", "boq", "RU_V") == pytest.approx(0.8, abs=1e-9)
-    # KZ_S: one of five quantities wrong -> quantity 0.8, others 1 -> 4.8/5 = 0.96
-    assert cell("ALL", "boq", "KZ_S") == pytest.approx(0.96, abs=1e-9)
+    # BoQ (6 primary fields incl. description, D32): RU_V quantities all missing -> 5/6
+    assert cell("ALL", "boq", "RU_V") == pytest.approx(5 / 6, abs=1e-9)
+    # KZ_S: one of five quantities wrong -> quantity 0.8, other five fields 1 -> 5.8/6
+    assert cell("ALL", "boq", "KZ_S") == pytest.approx(5.8 / 6, abs=1e-9)
     assert cell("ALL", "boq", "RU_S") == 1.0
+    assert cell("ALL", "boq", "RU_V", "description") == 1.0
+    # Sensitivity (description-excluded 5-field macro): RU_V (4 + 0)/5 ; KZ_S 4.8/5
+    assert cell("ALL_BOQ5", "boq", "RU_V") == pytest.approx(0.8, abs=1e-9)
+    assert cell("ALL_BOQ5", "boq", "KZ_S") == pytest.approx(0.96, abs=1e-9)
+    assert cell("ALL_BOQ5", "boq", "RU_S") == 1.0
+    assert ("ALL_BOQ5", "contract", "RU_S", "__macro__") not in acc  # BoQ only
+    assert ("ALL_BOQ5", "boq", "RU_V", "quantity") not in acc  # macro layer only
+    fam = {
+        (r["analysis_variant"], r["contrast_id"]): r["family"]
+        for r in read_csv(out1 / "contrasts.csv")
+        if r["doc_type"] == "boq" and r["field_name"] == "__macro__"
+    }
+    assert fam[("ALL", "S1")] == "primary" and fam[("ALL", "C1")] == "secondary"
+    assert fam[("ALL_BOQ5", "S1")] == "sensitivity" and fam[("ALL", "X1")] == "exploratory"
 
     cat = [
         r for r in read_csv(out1 / "error_categories.csv")

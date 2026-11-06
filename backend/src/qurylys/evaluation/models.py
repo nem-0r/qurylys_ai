@@ -23,7 +23,6 @@ CONTRACT_FIELDS: tuple[str, ...] = (
     "currency",
     "completion_deadline",
 )
-BOQ_PRIMARY_FIELDS: tuple[str, ...] = ("item_code", "unit", "quantity", "unit_price", "line_total")
 BOQ_ALL_FIELDS: tuple[str, ...] = (
     "item_code",
     "description",
@@ -32,11 +31,18 @@ BOQ_ALL_FIELDS: tuple[str, ...] = (
     "unit_price",
     "line_total",
 )
-# ANALYSIS_PLAN §1: F_T (description is exploratory, §7)
+# D18 (aligned to A6, D32, 2026-11-06): `description` is a primary BoQ field (6 fields),
+# scored against condition-specific gold. Caveat: its gold text differs across conditions, so
+# its paired difference partly reflects the gold-text change.
+BOQ_PRIMARY_FIELDS: tuple[str, ...] = BOQ_ALL_FIELDS
+# Sensitivity analysis (ANALYSIS_PLAN §7): BoQ macro without the condition-specific description.
+BOQ_SENSITIVITY_FIELDS: tuple[str, ...] = tuple(f for f in BOQ_ALL_FIELDS if f != "description")
+# ANALYSIS_PLAN §1: F_T
 PRIMARY_FIELDS: Mapping[str, tuple[str, ...]] = {
     "contract": CONTRACT_FIELDS,
     "boq": BOQ_PRIMARY_FIELDS,
 }
+CONDITION_SPECIFIC_FIELDS: frozenset[str] = frozenset({"description"})
 
 # ANALYSIS_PLAN §1: K, in this fixed order (column order of every condition matrix).
 CONDITIONS: tuple[str, ...] = ("RU_S", "RU_V", "KZ_S", "KZ_V", "MIX_S", "MIX_V")

@@ -64,7 +64,7 @@ def _field_rows() -> list[FieldScoreRow]:
     rows = []
     for d in ("d1", "d2"):
         for k in CONDITIONS:
-            for f in ("item_code", "unit", "quantity", "unit_price", "line_total"):
+            for f in ("item_code", "description", "unit", "quantity", "unit_price", "line_total"):
                 ok = not (d == "d1" and k == "KZ_V")
                 rows.append(
                     FieldScoreRow(
@@ -85,7 +85,7 @@ def _field_rows() -> list[FieldScoreRow]:
                         True,
                         ok,
                         "none" if ok else "incorrect",
-                        "1.0.0",
+                        "1.2.0",
                     )
                 )
     return rows
@@ -141,11 +141,15 @@ def test_write_all_headers_counts_manifest_and_bytes(tmp_path: Path) -> None:
         assert first == ",".join(cols)
     counts = m["row_counts"]
     assert isinstance(counts, dict)
-    assert counts["calls.csv"] == 1 and counts["field_scores.csv"] == 60
-    # 2 docs x 6 conds x (macro + 5 fields) ; 6 conds x 6 fields x 2 variants
-    assert counts["doc_condition_accuracy.csv"] == 2 * 2 * 6 * 6
-    assert counts["condition_accuracy.csv"] == 2 * 6 * 6
-    assert counts["contrasts.csv"] == 2 * 10 * 6
+    assert counts["calls.csv"] == 1 and counts["field_scores.csv"] == 2 * 6 * 6
+    # per variant (ALL, EXCL_INFRA): main = macro + 6 BoQ fields (7 layers); sensitivity
+    # (variants ALL_BOQ5, EXCL_INFRA_BOQ5, D32) = macro layer only (1 layer).
+    assert counts["doc_condition_accuracy.csv"] == 2 * (2 * 6 * 7 + 2 * 6 * 1)
+    assert counts["condition_accuracy.csv"] == 2 * (6 * 7 + 6 * 1)
+    assert counts["contrasts.csv"] == 2 * (10 * 7 + 10 * 1)
+    versions = m["versions"]
+    assert isinstance(versions, dict)
+    assert versions["analysis_version"] == "2.0.0" and versions["scoring_version"] == "1.2.0"
     assert m["analysis_plan_sha256"] == hashlib.sha256(PLAN.read_bytes()).hexdigest()
     assert m["generated_at"] == "2026-01-01T00:00:00Z"
     # all files have as many lines as rows + header
@@ -161,11 +165,18 @@ def test_write_all_headers_counts_manifest_and_bytes(tmp_path: Path) -> None:
 def test_contrast_csv_content(tmp_path: Path) -> None:
     _write(tmp_path)
     text = (tmp_path / "contrasts.csv").read_text(encoding="utf-8")
-    line = next(ln for ln in text.splitlines() if ln.startswith("ALL,boq,C1,primary,__macro__,"))
+    line = next(ln for ln in text.splitlines() if ln.startswith("ALL,boq,S2,primary,__macro__,"))
     cells = line.split(",")
     assert cells[8] == "100" and cells[9] == "77"  # B, bootstrap_seed
     assert cells[12] in {"supported", "contradicted", "not_supported"}
     assert "," not in cells[5] and "e" not in cells[5].lower()  # plain '.' decimals
+    # d1 KZ_V wrong in every field -> macro KZ_V = 0.5 over 2 docs: S2 = -50 pp
+    assert float(cells[5]) == -50.0
+    # a secondary contrast carries no decision; the sensitivity row is labelled, undecided
+    c2 = next(ln for ln in text.splitlines() if ln.startswith("ALL,boq,C2,secondary,__macro__,"))
+    assert c2.split(",")[11:13] == ["", ""]
+    sens = next(ln for ln in text.splitlines() if ln.startswith("ALL_BOQ5,boq,S2,sensitivity,"))
+    assert sens.split(",")[11:13] == ["", ""]
 
 
 def test_row_with_wrong_shape_is_refused(tmp_path: Path) -> None:

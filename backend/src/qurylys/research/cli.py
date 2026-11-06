@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session, sessionmaker
 import qurylys.db.models  # noqa: F401  (full metadata before any mapper is used)
 from qurylys.core.config import Settings, get_settings
 from qurylys.db.research_models import ExperimentConfig, ResearchDataset, SampleVariant
+from qurylys.evaluation.aggregate import ANALYSIS_VERSION
 from qurylys.evaluation.normalize import NORMALIZATION_VERSION
 from qurylys.evaluation.scoring import SCORING_VERSION
 from qurylys.inference.base import ModelConfig
@@ -141,6 +142,7 @@ def software_versions() -> dict[str, Any]:
         "numpy": numpy.__version__,
         "normalization_version": NORMALIZATION_VERSION,
         "scoring_version": SCORING_VERSION,
+        "analysis_version": ANALYSIS_VERSION,
     }
 
 

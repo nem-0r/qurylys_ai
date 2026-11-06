@@ -42,7 +42,9 @@ from qurylys.evaluation.schema import validate_instance
 # 1.1.0: outputs validated against the frozen output schema before scoring (§10 row 2);
 #        numbers parsed exactly (parse_float=Decimal); party accepted cores (§8.3);
 #        normaliser 1.2.0; hash covers the scoring source files.
-SCORING_VERSION = "1.1.0"
+# 1.2.0: primary BoQ field set now includes `description` (D18/D32, aligned to A6,
+#        2026-11-06); unit-level scoring rules unchanged, stored 1.1.0 scores are not reused.
+SCORING_VERSION = "1.2.0"
 
 
 class ErrorCategory(StrEnum):

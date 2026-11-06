@@ -21,6 +21,7 @@ import pytest
 
 from qurylys.evaluation.aggregate import (
     CONTRASTS,
+    EXPECTED_SIGN,
     PRIMARY_IDS,
     analyze,
     build_stratum_table,
@@ -172,13 +173,23 @@ def test_per_field_contrast_and_family_labels() -> None:
     ca = _c(res, "ALL", "C2", "a")
     assert ca.estimate_pp == pytest.approx(-25.0)
     assert ca.family == "secondary" and ca.p_holm is None and ca.decision == ""
-    assert _c(res, "ALL", "C2").family == "primary"
+    # field a, S1 RU_V - RU_S: d1 1-0.5 = 0.5 ; d2 0-1 = -1 -> -0.25 -> -25 pp
+    sa = _c(res, "ALL", "S1", "a")
+    assert sa.estimate_pp == pytest.approx(-25.0)
+    assert sa.family == "secondary"  # per-field versions of a primary contrast are secondary
+    # D12/D32: per-language terminology effects are primary, pooled/language contrasts secondary
+    assert [_c(res, "ALL", c).family for c in ("S1", "S2", "S3")] == ["primary"] * 3
+    assert [_c(res, "ALL", c).family for c in ("C1", "C2", "C3")] == ["secondary"] * 3
     assert _c(res, "ALL", "X1").family == "exploratory"
+    for cid in ("C1", "C2", "C3", "X1"):  # no confirmatory decision outside the primary family
+        r = _c(res, "ALL", cid)
+        assert r.p_holm is None and r.decision == ""
 
 
 def test_contrast_weights_sum_to_zero_and_ids() -> None:
-    assert [c.id for c in CONTRASTS] == ["C1", "C2", "C3", "S1", "S2", "S3", "X1", "X2", "X3", "X4"]
-    assert PRIMARY_IDS == ("C1", "C2", "C3")
+    assert [c.id for c in CONTRASTS] == ["S1", "S2", "S3", "C1", "C2", "C3", "X1", "X2", "X3", "X4"]
+    assert PRIMARY_IDS == ("S1", "S2", "S3")
+    assert EXPECTED_SIGN == {"S1": -1, "S2": -1, "S3": -1}
     assert all(sum(c.weights.values()) == 0 for c in CONTRASTS)
 
 
@@ -260,46 +271,142 @@ def _effect_dataset(deltas: dict[str, float]) -> list[FieldScoreRow]:
 
 def test_decisions_supported_not_supported_contradicted() -> None:
     fields = {"contract": ("a",)}
-    # all VARIANT lower by .25, KZ_S lower than RU_S by .5, MIX_S equal to RU_S
-    lower = {"RU_V": 0.25, "KZ_V": 0.25, "MIX_V": 0.25, "KZ_S": 0.5}
+    # within-language terminology effects: RU_V lower than RU_S by .25, KZ_V lower than KZ_S by
+    # .5, MIX_V equal to MIX_S
+    lower = {"RU_V": 0.25, "KZ_V": 0.5}
     res = analyze(_effect_dataset(lower), 5, 400, fields, variants=("ALL",))
-    c1, c2, c3 = (_c(res, "ALL", c) for c in PRIMARY_IDS)
-    # C1: V - S = -(.25 .25 .25) + ... KZ_V drops .25 vs KZ_S .5 -> RU -.25, KZ +.25, MIX -.25
-    assert c1.estimate_pp == pytest.approx(-25 / 3)
-    assert c2.estimate_pp == pytest.approx(-50.0)
-    assert c3.estimate_pp == pytest.approx(0.0)
+    s1, s2, s3 = (_c(res, "ALL", c) for c in PRIMARY_IDS)
+    assert s1.estimate_pp == pytest.approx(-25.0)
+    assert s2.estimate_pp == pytest.approx(-50.0)
+    assert s3.estimate_pp == pytest.approx(0.0)
     # constant effects: degenerate CI = point; p_boot = 2/(B+1) (or 1 for zero effect)
-    assert c2.ci_low_pp == c2.ci_high_pp == c2.estimate_pp
-    assert c2.p_boot == pytest.approx(2 / 401)
-    assert c3.p_boot == 1.0
+    assert s2.ci_low_pp == s2.ci_high_pp == s2.estimate_pp
+    assert s2.p_boot == pytest.approx(2 / 401)
+    assert s3.p_boot == 1.0
     # Holm over m = 3 primary tests: sorted p = [2/401, 2/401, 1] -> 3p, 2p->max, 1
-    assert c2.p_holm == pytest.approx(3 * 2 / 401)
-    assert c1.p_holm == pytest.approx(3 * 2 / 401)
-    assert c3.p_holm == 1.0
-    assert (c1.decision, c2.decision, c3.decision) == ("supported", "supported", "not_supported")
-    assert c2.n_neg == 15 and c2.n_pos == 0
+    assert s1.p_holm == pytest.approx(3 * 2 / 401)
+    assert s2.p_holm == pytest.approx(3 * 2 / 401)
+    assert s3.p_holm == 1.0
+    assert (s1.decision, s2.decision, s3.decision) == ("supported", "supported", "not_supported")
+    assert s2.n_neg == 15 and s2.n_pos == 0
+    # secondary contrasts: estimate and CI only, never a decision
+    c1 = _c(res, "ALL", "C1")  # (-25 - 50 + 0)/3 pp
+    assert c1.estimate_pp == pytest.approx(-25.0) and c1.family == "secondary"
+    assert c1.p_holm is None and c1.decision == ""
+    # C2 KZ_S - RU_S = 0 and C3 = 0 here (STANDARD conditions untouched)
+    assert _c(res, "ALL", "C2").estimate_pp == pytest.approx(0.0)
 
-    higher = {"RU_S": 0.5}  # KZ_S, MIX_S higher than RU_S; RU_V == RU_S ... C2/C3 positive
+    # RU_S and KZ_S lower than their VARIANTs: both terminology effects are positive = opposite
+    # to H1's direction -> "contradicted"; MIX unchanged
+    higher = {"RU_S": 0.5, "KZ_S": 0.25}
     res2 = analyze(_effect_dataset(higher), 5, 400, fields, variants=("ALL",))
-    assert _c(res2, "ALL", "C2").estimate_pp == pytest.approx(50.0)
-    assert _c(res2, "ALL", "C2").decision == "contradicted"
-    assert _c(res2, "ALL", "C3").decision == "contradicted"
+    assert _c(res2, "ALL", "S1").estimate_pp == pytest.approx(50.0)
+    assert _c(res2, "ALL", "S2").estimate_pp == pytest.approx(25.0)
+    assert (
+        _c(res2, "ALL", "S1").decision,
+        _c(res2, "ALL", "S2").decision,
+        _c(res2, "ALL", "S3").decision,
+    ) == ("contradicted", "contradicted", "not_supported")
+    # the language-difference contrasts are secondary now: no decision even when large
+    # C2 KZ_S - RU_S = 0.75 - 0.5 = +25 pp
+    assert _c(res2, "ALL", "C2").estimate_pp == pytest.approx(25.0)
+    assert _c(res2, "ALL", "C2").decision == ""
 
 
 def test_holm_family_spans_both_strata() -> None:
     fields = {"contract": ("a",), "boq": ("a",)}
-    lower = {"KZ_S": 0.5}
+    lower = {"KZ_V": 0.5}
     rows = _effect_dataset(lower) + [
         dataclasses.replace(r, doc_type="boq", sample_id="b" + r.sample_id)
         for r in _effect_dataset(lower)
     ]
     res = analyze(rows, 5, 400, fields, variants=("ALL",))
-    ps = sorted(r.p_boot for r in res.contrasts if r.family == "primary" and r.field_name == MACRO)
-    assert len(ps) == 6
-    # six tests: C2 x2 significant (p=2/401), C1 x2 ... holm multiplier up to 6
-    holm = {(r.doc_type, r.contrast_id): r.p_holm for r in res.contrasts if r.family == "primary"}
-    assert holm[("contract", "C2")] == pytest.approx(6 * 2 / 401)
-    assert holm[("boq", "C2")] == pytest.approx(6 * 2 / 401)
+    prim = [r for r in res.contrasts if r.family == "primary"]
+    assert len(prim) == 6 and all(r.field_name == MACRO for r in prim)
+    assert {r.contrast_id for r in prim} == {"S1", "S2", "S3"}
+    assert {r.doc_type for r in prim} == {"contract", "boq"}
+    # six tests: S2 x2 significant (p = 2/401), four zero effects (p = 1); Holm multiplier 6
+    holm = {(r.doc_type, r.contrast_id): r.p_holm for r in prim}
+    assert holm[("contract", "S2")] == pytest.approx(6 * 2 / 401)
+    assert holm[("boq", "S2")] == pytest.approx(6 * 2 / 401)
+    assert holm[("contract", "S1")] == 1.0 and holm[("boq", "S3")] == 1.0
+
+
+# --- BoQ description: primary macro + 5-field sensitivity --------------------------------------
+
+BOQ_FIELDS = {"boq": ("a", "description")}
+
+
+def _boq_rows(
+    desc_wrong: set[tuple[str, str]], docs: tuple[str, ...] = ("d1", "d2")
+) -> list[FieldScoreRow]:
+    """Two BoQ excerpts, 1 rep; `a` always correct, `description` (1 unit) wrong where listed."""
+    out: list[FieldScoreRow] = []
+    for d in docs:
+        for k in CONDITIONS:
+            for fname in ("a", "description"):
+                ok = not (fname == "description" and (d, k) in desc_wrong)
+                out.append(
+                    FieldScoreRow(
+                        f"{d}-{k}", d, "boq", k, "RU", "STANDARD", 0, fname, "L1", "order",
+                        "x", False, "x", "x", True, ok, "none" if ok else "incorrect", "1.2.0",
+                    )
+                )  # fmt: skip
+    return out
+
+
+def test_description_in_primary_macro_with_five_field_sensitivity() -> None:
+    # description wrong in RU_V for d1 and d2, and in KZ_V for d1 only
+    wrong = {("d1", "RU_V"), ("d2", "RU_V"), ("d1", "KZ_V")}
+    res = analyze(
+        _boq_rows(wrong), 3, 200, BOQ_FIELDS, variants=("ALL",), expected_units=None, repetitions=1
+    )
+    # 6-field-style macro (here fields a + description): A(RU_V) = (1 + 0)/2 = 0.5 per excerpt
+    s1 = _c(res, "ALL", "S1", MACRO, "boq")
+    assert s1.estimate_pp == pytest.approx(-50.0) and s1.family == "primary"
+    # S2: d1 KZ_V = 0.5 vs KZ_S 1 -> -0.5 ; d2 0 -> mean -0.25 -> -25 pp
+    assert _c(res, "ALL", "S2", MACRO, "boq").estimate_pp == pytest.approx(-25.0)
+    # the description field alone: S1 = -100 pp
+    assert _c(res, "ALL", "S1", "description", "boq").estimate_pp == pytest.approx(-100.0)
+    # sensitivity variant: macro over `a` only -> description errors vanish, all effects 0
+    for cid in ("S1", "S2", "S3", "C1", "C2", "C3", "X1"):
+        r = _c(res, "ALL_BOQ5", cid, MACRO, "boq")
+        assert r.estimate_pp == pytest.approx(0.0)
+        assert r.family == "sensitivity" and r.p_holm is None and r.decision == ""
+    sens = [r for r in res.contrasts if r.analysis_variant == "ALL_BOQ5"]
+    assert {r.field_name for r in sens} == {MACRO}  # macro-only: no duplicated per-field rows
+    assert {r.field_name for r in res.doc_condition if r.analysis_variant == "ALL_BOQ5"} == {MACRO}
+    # sensitivity rows never enter the Holm family: still exactly S1-S3 x boq
+    assert len([r for r in res.contrasts if r.family == "primary"]) == 3
+
+
+def test_sensitivity_requires_description_and_is_paired_with_main_resampling() -> None:
+    # without `description` among the analysed fields there is nothing to drop: no extra variant
+    res = analyze(_boq_rows(set()), 3, 200, {"boq": ("a",)}, variants=("ALL",), repetitions=1)
+    assert {r.analysis_variant for r in res.contrasts} == {"ALL"}
+    # same seed/stratum -> the sensitivity macro on `a`-only equals the main `a` field statistics
+    res2 = analyze(
+        _boq_rows({("d1", "RU_V")}), 3, 200, BOQ_FIELDS, variants=("ALL",), repetitions=1
+    )
+    main_a = _c(res2, "ALL", "S1", "a", "boq")
+    sens = _c(res2, "ALL_BOQ5", "S1", MACRO, "boq")
+    assert (sens.estimate_pp, sens.ci_low_pp, sens.ci_high_pp, sens.p_boot) == (
+        main_a.estimate_pp, main_a.ci_low_pp, main_a.ci_high_pp, main_a.p_boot
+    )  # fmt: skip
+
+
+def test_default_boq_primary_fields_and_sensitivity_set() -> None:
+    from qurylys.evaluation.models import (
+        BOQ_ALL_FIELDS,
+        BOQ_SENSITIVITY_FIELDS,
+        CONTRACT_FIELDS,
+        PRIMARY_FIELDS,
+    )
+
+    assert PRIMARY_FIELDS["boq"] == BOQ_ALL_FIELDS and len(BOQ_ALL_FIELDS) == 6
+    assert "description" in PRIMARY_FIELDS["boq"]
+    assert BOQ_SENSITIVITY_FIELDS == ("item_code", "unit", "quantity", "unit_price", "line_total")
+    assert PRIMARY_FIELDS["contract"] == CONTRACT_FIELDS and len(CONTRACT_FIELDS) == 7
 
 
 # --- error categories --------------------------------------------------------------------------

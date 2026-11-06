@@ -1,7 +1,7 @@
 # Research Design — Terminology Variation and LLM Field Extraction (Path A)
 
-Status: Draft v1 for supervisor review (2026-11-03). Becomes binding at **freeze** (section 15); after freeze only the deviations log (section 15.3) may change.
-Companion spec: [ANALYSIS_PLAN.md](ANALYSIS_PLAN.md) (formulas, bootstrap, exports). Storage: [DATA_MODEL.md](DATA_MODEL.md) research section. Decisions: [DECISIONS.md](DECISIONS.md) D11–D28.
+Status: Draft v2 for supervisor review (2026-11-06; v1 2026-11-03). v2 aligns hypotheses, primary contrasts, BoQ fields and model roles with the owner's approved methodology document A6 (D32); the plan was not frozen at that time. Remaining differences from A6 are listed in [RESEARCH_DEVIATIONS_FROM_A6.md](RESEARCH_DEVIATIONS_FROM_A6.md). Becomes binding at **freeze** (section 15); after freeze only the deviations log (section 15.3) may change.
+Companion spec: [ANALYSIS_PLAN.md](ANALYSIS_PLAN.md) (formulas, bootstrap, exports). Storage: [DATA_MODEL.md](DATA_MODEL.md) research section. Decisions: [DECISIONS.md](DECISIONS.md) D11–D32.
 
 ## 1. Research question
 
@@ -11,18 +11,20 @@ Design: quantitative, paired, controlled benchmark. Each base excerpt is present
 
 ## 2. Hypotheses
 
-All tests are two-sided; the expected direction is stated for interpretation. Each hypothesis is evaluated **separately for contracts and for BoQ** (no pooled headline, section 11).
+All tests are two-sided; the expected direction is stated for interpretation. Each hypothesis is evaluated **separately for contracts and for BoQ** (no pooled headline, section 11). Primary contrasts are the paired terminology effects **within** each language condition, as in A6 (D12, D32).
 
 | ID | Statement | Contrast (per doc type) | Status |
 |---|---|---|---|
-| H1 | VARIANT terminology lowers field accuracy relative to STANDARD terminology. | Δ_TERM = mean over L ∈ {RU, KZ, MIXED} of (L_VARIANT − L_STANDARD) | Primary |
-| H2a | Kazakh text yields lower field accuracy than Russian text. | KZ_STANDARD − RU_STANDARD | Primary |
-| H2b | Mixed RU/KZ text yields lower field accuracy than Russian text. | MIXED_STANDARD − RU_STANDARD | Primary |
-| H3 | The terminology effect is larger in KZ and MIXED than in RU (interaction). | (KZ_V − KZ_S) − (RU_V − RU_S); (MIX_V − MIX_S) − (RU_V − RU_S) | **Exploratory** |
+| H1 | Within a language condition, VARIANT terminology lowers field accuracy relative to STANDARD terminology (negative Δ expected). Tested separately for RU (H1-RU), KZ (H1-KZ) and MIXED (H1-MIX). | S1 TERM_RU = RU_V − RU_S; S2 TERM_KZ = KZ_V − KZ_S; S3 TERM_MIX = MIX_V − MIX_S | Primary (3 × 2 strata = 6 tests, Holm) |
+| H2a | Kazakh text yields lower field accuracy than Russian text (STANDARD terminology). | C2 = KZ_S − RU_S | Secondary (CI only) |
+| H2b | Mixed RU/KZ text yields lower field accuracy than Russian text (STANDARD terminology). | C3 = MIX_S − RU_S | Secondary (CI only) |
+| H3 | The terminology effect is larger in KZ and MIXED than in RU (interaction). | X1 = (KZ_V − KZ_S) − (RU_V − RU_S); X2 = (MIX_V − MIX_S) − (RU_V − RU_S) | **Exploratory** |
 
-Why H3 is exploratory: with n = 15 excerpts per doc type an interaction contrast has roughly twice the variance of a main contrast; it is reported with intervals but no confirmatory claim is made.
+Why H3 is exploratory: with n = 15 excerpts per doc type an interaction contrast has roughly twice the variance of a main contrast; it is reported with intervals but no confirmatory claim is made. H2a/H2b were primary in v1 and are secondary since D32: they are language comparisons on different texts (translation artefacts, section 16), not the paired terminology manipulation the research question is about.
 
-Secondary (descriptive, CI, no multiplicity adjustment): per-language terminology effects (RU_V − RU_S, KZ_V − KZ_S, MIX_V − MIX_S); per-field versions of every primary contrast; language marginals averaged over terminology.
+Secondary (descriptive, CI, no multiplicity adjustment, no confirmatory decision): C1 = pooled terminology effect (mean of the three per-language effects); C2, C3 (H2a/H2b); per-field versions of every contrast; language marginals averaged over terminology.
+
+Sensitivity: BoQ contrasts recomputed on the 5-field macro without `description` (section 3.1; ANALYSIS_PLAN §7).
 
 ## 3. Units of analysis
 
@@ -35,14 +37,14 @@ Secondary (descriptive, CI, no multiplicity adjustment): per-language terminolog
 
 Repetitions are technical replicates nested in (excerpt, condition) and are averaged **before** bootstrap; they never increase n.
 
-Two experiments, each with its own frozen config and its own 540-call run: E1 = one low-cost hosted model, E2 = local Qwen3 via Ollama. Results are reported per experiment; E1 vs E2 is a descriptive comparison only (two models do not support claims about model families).
+Two experiments, each with its own frozen config and its own 540-call run (2 × 540 = 1,080 final calls): **E1 = one hosted model (primary experiment, as in A6: one hosted LLM API, 540 calls)**, **E2 = local `qwen3:4b-instruct-2507` via Ollama (secondary comparison, not part of A6)** (D7, D31, D32). Hosted key and budget are a later human gate; until E1 has run, no A6-conforming result exists. Results are reported per experiment; E1 vs E2 is a descriptive comparison only (two models do not support claims about model families).
 
 ### 3.1 Extraction schema
 
-Contract (7 fields, one value each): `contract_number`, `contract_date`, `customer`, `contractor`, `total_amount`, `currency`, `completion_deadline`.
+Contract (7 fields, one value each): `contract_number`, `contract_date`, `customer`, `contractor`, `total_amount`, `currency`, `completion_deadline`. (A6 lists six; `currency` is kept as a seventh field by owner decision, D32 / deviations doc.)
 BoQ (per line, 6 fields): `item_code`, `description`, `unit`, `quantity`, `unit_price`, `line_total`.
 
-`description` is condition-dependent (the variant term may legitimately be part of it), so it has no language-invariant gold. It is scored against condition-specific gold and **excluded from the primary macro-average** (D18, NEEDS OWNER); the primary BoQ macro is over 5 fields.
+`description` is condition-dependent (the variant term may legitimately be part of it), so it has no language-invariant gold. It is scored against condition-specific gold and is **included in the primary BoQ macro-average (6 fields)**, as in A6 (D18, D32). **Caveat:** because the description gold text differs across conditions, its paired STANDARD→VARIANT difference partly reflects the change of gold text, not only model behaviour; the description-excluded 5-field macro (`item_code`, `unit`, `quantity`, `unit_price`, `line_total`) is therefore reported as a pre-specified sensitivity analysis (ANALYSIS_PLAN §7). Gold for `description` is required for every line in every condition text and must be excluded in all conditions or none (checked at freeze).
 
 ## 4. Dataset and excerpt selection
 
@@ -119,7 +121,7 @@ The same frozen normaliser `norm_f` is applied to gold and prediction. Global st
 | currency | ISO 4217 | `тенге`, `теңге`, `тг`, `₸`, `KZT` → `KZT`; `руб.` → `RUB`; `USD`, `$`, `доллар` → `USD` | — |
 | customer, contractor | `(legal_form_code, name_core)` | quotes `«» “” „ " '` removed; casefold; `ё → е`; legal form detected as abbreviation or full form, RU/KZ/Latin, prefix or suffix: ТОО = ЖШС = LLP; АО = АҚ = JSC; ИП = ЖК = IE; ГУ = ММ; РГП = РМК; ГКП = МКК; ГККП = МКҚК | Kazakh letters ә ғ қ ң ө ұ ү һ і are **not** folded to Russian lookalikes; no abbreviation expansion of the name itself; name core must equal an accepted form (8.3) |
 | unit | code from a frozen lexicon | `м3`, `м³`, `куб. м`, `м.куб`, `текше метр` → `m3`; `м2`, `м²`, `кв. м`, `шаршы метр` → `m2`; `м`, `п.м.`, `пог. м`, `метр`, `қума метр` → `m`; `т`, `тн`, `тонна` → `t`; `кг` → `kg`; `шт`, `дана` → `pcs`; `компл`, `жиынтық` → `set`; `чел.-ч`, `адам-сағ` → `man_h` | unit conversion (100 кг ≠ 0.1 т); `m` ≠ `m2`; unknown units kept as normalised raw text |
-| description (exploratory) | casefolded string | NFC, `ё → е`, whitespace, trailing punctuation | anything else; compared to condition-specific gold |
+| description (primary BoQ field, condition-specific gold) | casefolded string | NFC, `ё → е`, whitespace, trailing punctuation | anything else; compared to the gold of the same condition text |
 
 `total_amount` is the contract price figure as stated (guideline: the figure labelled as the total contract price, incl. VAT if so stated). The scorer never computes VAT (cf. product rule R38, which is a validation concern, not a scoring one).
 
@@ -164,7 +166,7 @@ Invalid outputs are failures; the denominator is always all planned scored units
 
 ## 11. Accuracy, aggregation and stratification
 
-Formulas are in ANALYSIS_PLAN §3. In words: unit scores → per-call field score (BoQ: mean over gold lines) → mean over the 3 repetitions → per-excerpt macro over fields → mean over the 15 excerpts of a doc type. Paired differences are computed per excerpt, then averaged; 95 % percentile CI from 2,000 excerpt-level bootstrap resamples with the pairing preserved (same resampled excerpts for every condition). **Contracts and BoQ are always reported separately; there is no pooled headline number.**
+Formulas are in ANALYSIS_PLAN §3. In words: unit scores → per-call field score (BoQ: mean over gold lines) → mean over the 3 repetitions → per-excerpt macro over fields → mean over the 15 excerpts of a doc type. The BoQ macro is over six fields including `description`; the 5-field macro is the sensitivity analysis. Paired differences are computed per excerpt, then averaged; 95 % percentile CI from 2,000 excerpt-level bootstrap resamples with the pairing preserved (same resampled excerpts for every condition). **Contracts and BoQ are always reported separately; there is no pooled headline number.**
 
 ## 12. Model configuration
 
@@ -195,7 +197,7 @@ Three independent seeds per config, derived before freeze from pre-registered st
 - **Data**: 5 pilot excerpts (2 contracts, 3 BoQ) × 6 × 3 = 90 calls per model; run for both candidate configs (E1 hosted, E2 local). Pilot excerpts are a separate dataset and are never part of the final analysis.
 - **Purpose**: end-to-end pipeline check (resume, ledger, budget stop); JSON validity rate; normaliser and unit-lexicon coverage; glossary feasibility and invariant checker; annotation guidelines and agreement procedure; token counts and cost (section 18); Ollama context/latency; hosted model choice.
 - **May change after pilot** (each change logged with its trigger): prompt wording and field descriptions; output schema descriptions; normalisation *formatting* mappings (8.2); glossary entries; annotation guidelines; max_tokens / num_ctx; retry/timeouts; excerpt length cap; choice of hosted model among candidates **by pre-stated criteria only**: (1) JSON validity ≥ 90 % on pilot, (2) supports T = 0 and a dated snapshot, (3) projected final cost within budget, (4) data-retention terms acceptable. Accuracy or effect size on the pilot is **not** a selection criterion.
-- **May not change**: RQ, hypotheses, primary contrasts and their family, the 6 conditions and construction rules, final excerpt selection rule and the selected 30, n, metric, error-category definitions (clarifications only), aggregation, B = 2,000, CI method, multiple-comparison policy.
+- **May not change**: RQ, hypotheses, primary contrasts (S1–S3) and their family, primary field sets (contract 7, BoQ 6 incl. `description`) and the 5-field sensitivity macro, the 6 conditions and construction rules, final excerpt selection rule and the selected 30, n, metric, error-category definitions (clarifications only), aggregation, B = 2,000, CI method, multiple-comparison policy.
 - **No model calls on final excerpts before freeze**, including smoke tests (use synthetic data).
 
 ## 15. Freeze
@@ -228,6 +230,8 @@ No edits; any change requires a new derived config and a new run, and both are r
 | MIXED rule is artificial | external | formal and documented; per-segment-language breakdown exploratory |
 | Annotator = author (if needed) | internal | disclosed; blind to outputs; third-person adjudication |
 | Excerpts vs full documents | external | results apply to excerpts ≤ cap; long-context effects out of scope |
+| `description` gold differs across conditions | measurement, construct | the BoQ primary macro includes it (A6); its paired difference mixes model behaviour with the change of gold text; 5-field description-excluded macro reported as pre-specified sensitivity analysis; per-field `description` contrast shown separately |
+| Primary family is within-language only | statistical conclusion | between-language differences (C2, C3) are descriptive; a language effect on terminology sensitivity is exploratory (X1, X2) |
 
 ## 17. Ethics, provenance, licensing
 

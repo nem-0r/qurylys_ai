@@ -7,6 +7,7 @@ Invalid-JSON, schema-error and infra-failure calls get one row per gold unit (sc
 denominators are always the complete planned gold units (RESEARCH_DESIGN 10).
 """
 
+from collections import defaultdict
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -41,7 +42,7 @@ from qurylys.evaluation.scoring import (
     scoring_sha256,
 )
 from qurylys.research.errors import NotFoundError, RunRefusedError
-from qurylys.research.gold import SampleGold, load_gold
+from qurylys.research.gold import SampleGold, UnresolvedGoldError, load_gold
 
 
 @dataclass(frozen=True)
@@ -95,7 +96,11 @@ def _gold_for_call(sample_gold: SampleGold, variant_id: Any) -> ContractGold | B
 
 def expected_units(session: Session, dataset_id: Any) -> dict[tuple[str, str], dict[str, int]]:
     """(doc_type, sample_ref) -> {primary field: number of non-excluded gold units}; the
-    coverage the analysis requires from every planned call (ANALYSIS_PLAN §1 G_{d,f})."""
+    coverage the analysis requires from every planned call (ANALYSIS_PLAN §1 G_{d,f}).
+
+    BoQ `description` gold is condition-specific: a line counts when it is not excluded, and it
+    must have the same exclusion decision in every condition (checked at freeze; a mismatch
+    here is refused rather than silently averaged)."""
     out: dict[tuple[str, str], dict[str, int]] = {}
     for sg in load_gold(session, dataset_id).values():
         gold = _gold_for_call(sg, None)
@@ -109,6 +114,17 @@ def expected_units(session: Session, dataset_id: Any) -> dict[tuple[str, str], d
                 for f, g in line.values.items():
                     if f in counts and not g.excluded:
                         counts[f] += 1
+            flags: dict[str, set[bool]] = defaultdict(set)
+            for (vid, fname, lkey), unit in sg.units.items():
+                if vid is not None and fname == "description":
+                    flags[lkey].add(unit.value.excluded)
+            if "description" in counts:
+                for lkey, seen in sorted(flags.items()):
+                    if len(seen) > 1:
+                        raise UnresolvedGoldError(
+                            f"{sg.ref}: description/{lkey} is excluded in some conditions only"
+                        )
+                counts["description"] = sum(1 for seen in flags.values() if seen == {False})
         out[(sg.doc_type, sg.ref)] = counts
     return out
 

@@ -21,7 +21,7 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from pathlib import Path
 
-from qurylys.evaluation.aggregate import AnalysisResult, ErrorCategoryRow
+from qurylys.evaluation.aggregate import ANALYSIS_VERSION, AnalysisResult, ErrorCategoryRow
 from qurylys.evaluation.models import (
     AgreementRow,
     CallRow,
@@ -144,6 +144,7 @@ def write_all(
         "generated_at": generated_at,
         "row_counts": counts,
         "versions": {
+            "analysis_version": ANALYSIS_VERSION,
             "normalization_version": NORMALIZATION_VERSION,
             "normalization_sha256": normalization_sha256(),
             "scoring_version": SCORING_VERSION,

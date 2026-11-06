@@ -36,6 +36,7 @@ from qurylys.evaluation.bootstrap import (
     percentile_ci,
 )
 from qurylys.evaluation.models import (
+    CONDITION_SPECIFIC_FIELDS,
     CONDITIONS,
     DOC_TYPES,
     MACRO,
@@ -45,7 +46,15 @@ from qurylys.evaluation.models import (
 
 Array = npt.NDArray[np.float64]
 
+# 2.0.0 (D32, aligned to A6, 2026-11-06): primary family = per-language terminology effects
+# S1-S3 x {contract, boq}; C1-C3 secondary; BoQ `description` in the primary macro; BoQ
+# 5-field sensitivity macro emitted as extra analysis variants (SENSITIVITY_VARIANTS).
+ANALYSIS_VERSION = "2.0.0"
+
 VARIANTS: tuple[str, ...] = ("ALL", "EXCL_INFRA")  # §2
+SENSITIVITY_SUFFIX = "_BOQ5"  # ANALYSIS_PLAN §7: BoQ macro without `description`
+SENSITIVITY_VARIANTS: tuple[str, ...] = tuple(v + SENSITIVITY_SUFFIX for v in VARIANTS)
+SENSITIVITY_FAMILY = "sensitivity"
 
 ERROR_CATEGORIES: tuple[str, ...] = (
     "infra_failure",
@@ -83,13 +92,13 @@ def _w(**kw: str) -> dict[str, Fraction]:
 _T = Fraction(1, 3)
 _H = Fraction(1, 2)
 CONTRASTS: tuple[ContrastSpec, ...] = (
-    ContrastSpec("C1", "TERM", "primary", {"RU_V": _T, "KZ_V": _T, "MIX_V": _T,
-                                           "RU_S": -_T, "KZ_S": -_T, "MIX_S": -_T}),
-    ContrastSpec("C2", "KZ-RU", "primary", _w(KZ_S="1", RU_S="-1")),
-    ContrastSpec("C3", "MIX-RU", "primary", _w(MIX_S="1", RU_S="-1")),
-    ContrastSpec("S1", "TERM_RU", "secondary", _w(RU_V="1", RU_S="-1")),
-    ContrastSpec("S2", "TERM_KZ", "secondary", _w(KZ_V="1", KZ_S="-1")),
-    ContrastSpec("S3", "TERM_MIX", "secondary", _w(MIX_V="1", MIX_S="-1")),
+    ContrastSpec("S1", "TERM_RU", "primary", _w(RU_V="1", RU_S="-1")),
+    ContrastSpec("S2", "TERM_KZ", "primary", _w(KZ_V="1", KZ_S="-1")),
+    ContrastSpec("S3", "TERM_MIX", "primary", _w(MIX_V="1", MIX_S="-1")),
+    ContrastSpec("C1", "TERM", "secondary", {"RU_V": _T, "KZ_V": _T, "MIX_V": _T,
+                                             "RU_S": -_T, "KZ_S": -_T, "MIX_S": -_T}),
+    ContrastSpec("C2", "KZ-RU", "secondary", _w(KZ_S="1", RU_S="-1")),
+    ContrastSpec("C3", "MIX-RU", "secondary", _w(MIX_S="1", RU_S="-1")),
     ContrastSpec("X1", "INT_KZ", "exploratory", _w(KZ_V="1", KZ_S="-1", RU_V="-1", RU_S="1")),
     ContrastSpec("X2", "INT_MIX", "exploratory", _w(MIX_V="1", MIX_S="-1", RU_V="-1", RU_S="1")),
     ContrastSpec("X3", "LANG_KZ_marg", "exploratory",
@@ -100,8 +109,8 @@ CONTRASTS: tuple[ContrastSpec, ...] = (
 for _c in CONTRASTS:
     assert sum(_c.weights.values()) == 0, _c.id
 PRIMARY_IDS: tuple[str, ...] = tuple(c.id for c in CONTRASTS if c.family == "primary")
-# §6: all three primary hypotheses predict a negative Δ (lower accuracy).
-EXPECTED_SIGN: Mapping[str, int] = {"C1": -1, "C2": -1, "C3": -1}
+# §6: H1 predicts a negative Δ (VARIANT lower than STANDARD) within each language.
+EXPECTED_SIGN: Mapping[str, int] = {"S1": -1, "S2": -1, "S3": -1}
 PILOT_DECISION = "pilot_not_confirmatory"
 
 # --- result rows (field order == ANALYSIS_PLAN §9 column order) ---------------------------
@@ -316,11 +325,12 @@ class _Stat:
     valid: tuple[int, ...]
 
 
-def _collect_stats(table: StratumTable) -> list[_Stat]:
+def _collect_stats(table: StratumTable, macro_only: bool = False) -> list[_Stat]:
     stats: list[_Stat] = []
     n = len(table.sample_ids)
     layers: list[tuple[str, Array]] = [(MACRO, table.M)]
-    layers += [(f, table.Mf[:, :, i]) for i, f in enumerate(table.fields)]
+    if not macro_only:
+        layers += [(f, table.Mf[:, :, i]) for i, f in enumerate(table.fields)]
     for field, mat in layers:
         for ki, cond in enumerate(CONDITIONS):
             col = mat[:, ki]
@@ -373,66 +383,82 @@ def analyze(
     contrasts: list[ContrastRow] = []
     present = [t for t in DOC_TYPES if any(r.doc_type == t for r in rows)]
 
+    def emit(
+        table: StratumTable, label: str, doc_type: str, stratum_index: int, sensitivity: bool
+    ) -> list[tuple[int, float]]:
+        """Append rows of one table under ``label``; returns primary (position, p_boot)."""
+        primary: list[tuple[int, float]] = []
+        for di, sid in enumerate(table.sample_ids):
+            for ki, cond in enumerate(CONDITIONS):
+                nrep = int(table.n_reps[di, ki])
+                vals = [(MACRO, table.M[di, ki])]
+                if not sensitivity:
+                    vals += [(f, table.Mf[di, ki, i]) for i, f in enumerate(table.fields)]
+                for f, v in vals:
+                    acc = None if np.isnan(v) else float(v)
+                    doc_cond.append(DocConditionRow(label, doc_type, sid, cond, f, nrep, acc))
+
+        stats = _collect_stats(table, macro_only=sensitivity)
+        boots = _bootstrap_stats(stats, bootstrap_seed, stratum_index, b)
+        for s, boot in zip(stats, boots, strict=True):
+            if s.kind == "acc":
+                if boot is None:
+                    cond_acc.append(
+                        ConditionAccuracyRow(label, doc_type, s.key, s.field, 0, None, None, None)
+                    )
+                    continue
+                est = float(np.mean(s.values[list(s.valid)]))
+                lo, hi = percentile_ci(boot, est)
+                cond_acc.append(
+                    ConditionAccuracyRow(label, doc_type, s.key, s.field, len(s.valid), est, lo, hi)
+                )
+                continue
+            spec = next(c for c in CONTRASTS if c.id == s.key)
+            family = spec.family
+            if sensitivity:
+                family = SENSITIVITY_FAMILY  # never part of the Holm family, no decision
+            elif family == "primary" and s.field != MACRO:
+                family = "secondary"  # §2 (design): per-field versions are secondary
+            if boot is None:
+                contrasts.append(
+                    ContrastRow(label, doc_type, s.key, family, s.field, None, None, None,
+                                b, bootstrap_seed, None, None, "", 0, 0, 0, 0)
+                )  # fmt: skip
+                continue
+            d = s.values[list(s.valid)]
+            est_pp = float(np.mean(d)) * 100.0
+            lo, hi = percentile_ci(boot * 100.0, est_pp)
+            snapped = np.round(d, SNAP_DECIMALS)
+            row = ContrastRow(
+                label, doc_type, s.key, family, s.field,
+                est_pp, lo, hi, b, bootstrap_seed, p_boot(boot), None, "",
+                len(d), int(np.sum(snapped < 0)), int(np.sum(snapped == 0)),
+                int(np.sum(snapped > 0)),
+            )  # fmt: skip
+            if family == "primary":
+                primary.append((len(contrasts), row.p_boot or 0.0))
+            contrasts.append(row)
+        return primary
+
     for variant in variants:
         primary: list[tuple[int, float]] = []  # (row position in ``contrasts``, p_boot)
+        sensitivity_tables: list[tuple[StratumTable, str, int]] = []
         for doc_type in present:
             stratum_index = DOC_TYPES.index(doc_type)
             f_t = None if fields is None else fields[doc_type]
             table = build_stratum_table(
                 rows, doc_type, variant, f_t, expected_units=expected_units, repetitions=repetitions
             )
-            for di, sid in enumerate(table.sample_ids):
-                for ki, cond in enumerate(CONDITIONS):
-                    nrep = int(table.n_reps[di, ki])
-                    vals = [(MACRO, table.M[di, ki])] + [
-                        (f, table.Mf[di, ki, i]) for i, f in enumerate(table.fields)
-                    ]
-                    for f, v in vals:
-                        acc = None if np.isnan(v) else float(v)
-                        doc_cond.append(DocConditionRow(variant, doc_type, sid, cond, f, nrep, acc))
-
-            stats = _collect_stats(table)
-            boots = _bootstrap_stats(stats, bootstrap_seed, stratum_index, b)
-            for s, boot in zip(stats, boots, strict=True):
-                if s.kind == "acc":
-                    if boot is None:
-                        cond_acc.append(
-                            ConditionAccuracyRow(
-                                variant, doc_type, s.key, s.field, 0, None, None, None
-                            )
-                        )
-                        continue
-                    est = float(np.mean(s.values[list(s.valid)]))
-                    lo, hi = percentile_ci(boot, est)
-                    cond_acc.append(
-                        ConditionAccuracyRow(
-                            variant, doc_type, s.key, s.field, len(s.valid), est, lo, hi
-                        )
-                    )
-                    continue
-                spec = next(c for c in CONTRASTS if c.id == s.key)
-                family = spec.family
-                if family == "primary" and s.field != MACRO:
-                    family = "secondary"  # §2 (design): per-field versions are secondary
-                if boot is None:
-                    contrasts.append(
-                        ContrastRow(variant, doc_type, s.key, family, s.field, None, None, None,
-                                    b, bootstrap_seed, None, None, "", 0, 0, 0, 0)
-                    )  # fmt: skip
-                    continue
-                d = s.values[list(s.valid)]
-                est_pp = float(np.mean(d)) * 100.0
-                lo, hi = percentile_ci(boot * 100.0, est_pp)
-                snapped = np.round(d, SNAP_DECIMALS)
-                row = ContrastRow(
-                    variant, doc_type, s.key, family, s.field,
-                    est_pp, lo, hi, b, bootstrap_seed, p_boot(boot), None, "",
-                    len(d), int(np.sum(snapped < 0)), int(np.sum(snapped == 0)),
-                    int(np.sum(snapped > 0)),
+            primary += emit(table, variant, doc_type, stratum_index, False)
+            if doc_type == "boq" and "description" in table.fields:
+                # §7 sensitivity: same excerpts, same resampling stream (seed, stratum), macro
+                # over the BoQ fields without the condition-specific `description`.
+                sens_fields = tuple(f for f in table.fields if f not in CONDITION_SPECIFIC_FIELDS)
+                sens = build_stratum_table(
+                    rows, doc_type, variant, sens_fields,
+                    expected_units=expected_units, repetitions=repetitions,
                 )  # fmt: skip
-                if family == "primary":
-                    primary.append((len(contrasts), row.p_boot or 0.0))
-                contrasts.append(row)
+                sensitivity_tables.append((sens, variant + SENSITIVITY_SUFFIX, stratum_index))
 
         # §6: Holm over the primary family (3 contrasts x strata present) within the variant.
         adj = holm_adjust([p for _, p in primary])
@@ -448,6 +474,8 @@ def analyze(
             else:
                 decision = "not_supported"
             contrasts[pos] = replace(r, p_holm=p_adj, decision=decision)
+        for sens, label, stratum_index in sensitivity_tables:
+            emit(sens, label, "boq", stratum_index, True)
 
     return AnalysisResult(tuple(doc_cond), tuple(cond_acc), tuple(contrasts))
 
@@ -459,7 +487,7 @@ def error_category_table(rows: Sequence[FieldScoreRow]) -> tuple[ErrorCategoryRo
     """Counts/proportions of all 7 categories (zeros shown) per doc_type x condition x field.
 
     Rows are emitted for every field present plus ``__all__`` (all scored units, so counts
-    sum to the planned total including exploratory ``description`` units).
+    sum to the planned total including the condition-specific ``description`` units).
     """
     counts: dict[tuple[str, str, str], dict[str, int]] = defaultdict(lambda: defaultdict(int))
     for r in rows:

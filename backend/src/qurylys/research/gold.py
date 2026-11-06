@@ -7,7 +7,7 @@ to an excluded unit that is not scored for any condition.
 """
 
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -18,7 +18,7 @@ from qurylys.db.research_models import GoldLabel, GoldLine, ResearchSample, Samp
 from qurylys.evaluation.grounding import GroundingIndex
 from qurylys.evaluation.models import (
     BOQ_ALL_FIELDS,
-    BOQ_PRIMARY_FIELDS,
+    CONDITION_SPECIFIC_FIELDS,
     CONTRACT_FIELDS,
     AgreementRow,
     GoldValue,
@@ -140,18 +140,28 @@ def load_gold(session: Session, dataset_id: Any) -> dict[Any, SampleGold]:
 
 
 def expected_units(doc_type: str, line_keys: Sequence[str]) -> set[tuple[str, str]]:
-    """The complete gold-unit matrix of one excerpt: (field, line_key) that must be resolved
-    (value, NOT_PRESENT or excluded) before freeze. BoQ `description` is condition-specific and
-    exploratory (D18), so it is validated when present but not required."""
+    """The complete condition-invariant gold-unit matrix of one excerpt: (field, line_key) that
+    must be resolved (value, NOT_PRESENT or excluded) before freeze. BoQ `description` is a
+    primary field (D18, aligned to A6 by D32) but condition-specific: it is required once per
+    condition text and checked separately in ``gold_unit_issues``."""
     if doc_type == "contract":
         return {(f, "") for f in CONTRACT_FIELDS}
-    return {(f, lk) for lk in line_keys for f in BOQ_PRIMARY_FIELDS}
+    return {
+        (f, lk) for lk in line_keys for f in BOQ_ALL_FIELDS if f not in CONDITION_SPECIFIC_FIELDS
+    }
 
 
 def gold_unit_issues(
-    doc_type: str, labels: Sequence[GoldLabel], line_keys: Sequence[str]
+    doc_type: str,
+    labels: Sequence[GoldLabel],
+    line_keys: Sequence[str],
+    variants: Mapping[Any, str] | None = None,
 ) -> list[tuple[str, str]]:
-    """(code, message) for an incomplete / unresolved / malformed gold matrix of one excerpt."""
+    """(code, message) for an incomplete / unresolved / malformed gold matrix of one excerpt.
+
+    ``variants`` ({sample_variant_id: condition}) enables the BoQ `description` checks: a
+    resolved label per line and condition, and the same exclusion decision in every condition
+    (excluded units are removed for all conditions, ANALYSIS_PLAN §1)."""
     out: list[tuple[str, str]] = []
     units, problems = resolve_labels(labels)
     out += [("unresolved_gold", p) for p in problems]
@@ -170,6 +180,24 @@ def gold_unit_issues(
     labelled |= {(lab.field_name, lab.line_key) for lab in labels if lab.sample_variant_id is None}
     for f, lk in sorted(expected_units(doc_type, line_keys) - labelled):
         out.append(("missing_gold_unit", f"no gold labels for {f}{'/' + lk if lk else ''}"))
+    if doc_type == "boq" and variants:
+        for lk in line_keys:
+            excluded_flags = []
+            for vid, cond in sorted(variants.items(), key=lambda kv: kv[1]):
+                unit = units.get((vid, "description", lk))
+                if unit is None:
+                    out.append(
+                        ("missing_gold_unit", f"no gold labels for description/{lk} in {cond}")
+                    )
+                else:
+                    excluded_flags.append(unit.value.excluded)
+            if len(set(excluded_flags)) > 1:
+                out.append(
+                    (
+                        "description_exclusion_inconsistent",
+                        f"description/{lk} is excluded in some conditions but not in all",
+                    )
+                )
     return sorted(set(out))
 
 
