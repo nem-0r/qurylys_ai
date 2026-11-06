@@ -66,13 +66,16 @@ export interface SessionReport {
   model_assisted_suggestions: (ModelSuggestion & { subject_key: string })[];
   notes: string[];
 }
+export type ReviewStatus = "starting" | "pending_decision" | "completed" | "failed" | "stalled";
 export interface ReviewSession {
   resumable?: boolean;
   session_id: string;
   project_id: string;
-  status: "awaiting_review" | "completed" | "stalled";
+  status: ReviewStatus;
+  /** Server error text; only present when status is failed. */
+  error?: string | null;
   pending: PendingReview | null;
-  progress: { iteration: number; decisions_made: number; decisions_applied: number; open_in_queue: number; validation_status: string | null };
+  progress: { stage?: string; iteration: number; decisions_made: number; decisions_applied: number; open_in_queue: number; validation_status: string | null };
   history: SessionHistoryEntry[];
   report: SessionReport | null;
 }

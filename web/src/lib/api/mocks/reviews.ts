@@ -14,6 +14,7 @@ async function advance(session: ReviewSession) {
   const data = await validationMock.findingsPage(session.project_id);
   const queue = data.items.filter((f) => f.status === "open" && ["error", "warning"].includes(f.severity));
   session.progress = {
+    stage: "load_project_data",
     iteration: session.progress.iteration + 1, decisions_made: session.history.length,
     decisions_applied: session.history.filter((e) => e.outcome === "applied").length,
     open_in_queue: queue.length, validation_status: data.run?.status ?? null,
@@ -26,7 +27,8 @@ async function advance(session: ReviewSession) {
     allowed_decisions: ["confirm", "dismiss"],
     progress: { decisions_made: session.history.length, open_in_queue: queue.length },
   } : null;
-  session.status = finding ? "awaiting_review" : "completed";
+  session.status = finding ? "pending_decision" : "completed";
+  session.progress.stage = finding ? "human_review" : "done";
   session.report = finding ? null : {
     session_id: session.session_id, project_id: session.project_id, generated_at: new Date().toISOString(),
     validation_run_id: data.run?.id ?? null, validation_status: data.run?.status ?? "unknown",
@@ -41,9 +43,9 @@ export const reviewMock = {
   async start(projectId: string): Promise<ReviewSession> {
     await validationMock.validate(projectId);
     const session: ReviewSession = {
-      session_id: crypto.randomUUID(), project_id: projectId, status: "awaiting_review",
+      session_id: crypto.randomUUID(), project_id: projectId, status: "starting",
       pending: null, report: null, history: [],
-      progress: { iteration: 0, decisions_made: 0, decisions_applied: 0, open_in_queue: 0, validation_status: null },
+      progress: { stage: "load_project_data", iteration: 0, decisions_made: 0, decisions_applied: 0, open_in_queue: 0, validation_status: null },
     };
     sessions.set(session.session_id, session);
     await advance(session);

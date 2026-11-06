@@ -34,6 +34,21 @@ function SessionWait() {
   return <p role="status" className="small muted">{locale === "kk" ? "Сервер сессияны дайындауда. Модельдің жауабын күту қажет болуы мүмкін." : "Сервер готовит сессию. Ответ модели может занять некоторое время."} {seconds} {locale === "kk" ? "с" : "с"}</p>;
 }
 
+export function SessionStarting({ stage }: { stage?: string }) {
+  const { t } = useI18n();
+  const text = t.reviewSession;
+  return <div role="status" className="review-starting">
+    <p className="small muted">{text.startingNote}</p>
+    <p>{stage ? enumLabel(text.stages, stage, t.ui.unknownStatus) : text.statuses.starting}</p>
+    <progress aria-label={text.statuses.starting} />
+  </div>;
+}
+
+/** Poll delay while a session is starting: 1 s backing off to 3 s, then steady. */
+export function startingPollDelay(attempt: number): number {
+  return Math.min(3000, 1000 + attempt * 500);
+}
+
 export function ReviewSuggestion({ suggestion }: { suggestion: ModelSuggestion }) {
   const { t } = useI18n();
   const text = t.reviewSession;
@@ -56,7 +71,7 @@ export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
   const publicReport = report ? { ...report, model_assisted_suggestions: report.model_assisted_suggestions.map((suggestion) => ({ ...suggestion, ...(suggestion.text !== undefined ? { text: publicAnswer(suggestion.text) } : {}) })) } : null;
   return <>
     <div className="review-session-status" role="status">
-      <h3><Badge tone={statusTone({ completed: "success", stalled: "danger", awaiting_review: "warning" }, session.status)}>{enumLabel(text.statuses, session.status, t.ui.unknownStatus)}</Badge></h3>
+      <h3><Badge tone={statusTone({ completed: "success", stalled: "danger", failed: "danger", starting: "warning", pending_decision: "warning" }, session.status)}>{enumLabel(text.statuses, session.status, t.ui.unknownStatus)}</Badge></h3>
       <dl className="review-progress">
         <div><dt>{text.decisionsMade}</dt><dd>{session.progress.decisions_made}</dd></div>
         <div><dt>{text.decisionsApplied}</dt><dd>{session.progress.decisions_applied}</dd></div>
@@ -64,6 +79,11 @@ export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
         <div><dt>{text.validation}</dt><dd>{session.progress.validation_status == null ? "—" : enumLabel(t.validation.runStatuses, session.progress.validation_status, t.ui.unknownStatus)}</dd></div>
       </dl>
     </div>
+    {session.status === "starting" && <SessionStarting stage={session.progress.stage} />}
+    {session.status === "failed" && <div role="alert" className="error">
+      <p>{text.failedNote}{session.error ? `: ${session.error}` : ""}</p>
+      {session.resumable && <p>{text.recoverFailed}</p>}
+    </div>}
     {session.status === "stalled" && <p role="alert" className="error">{session.resumable
       ? (locale === "kk" ? "Сессия үзілді. Сақталған бақылау нүктесінен қалпына келтіруге болады." : "Сессия прервана. Её можно восстановить с сохранённой контрольной точки.")
       : text.stalled}</p>}
@@ -163,9 +183,17 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
     return () => { mounted.current = false; };
   }, []);
   const queryKey = ["review-session", projectId, sessionId];
+  // One idempotency key per user click; kept across failed retries, dropped on success.
+  const startKey = useRef<string | null>(null);
   const query = useQuery({
     queryKey, queryFn: () => api.reviewSession(sessionId), enabled: !!sessionId,
     staleTime: 0, refetchOnWindowFocus: false, retry: false,
+    refetchIntervalInBackground: true,
+    refetchInterval: (q) => {
+      // Stateless backoff keyed on completed fetches, so repeated evaluations do not skip steps.
+      if (q.state.data?.status !== "starting") return false;
+      return startingPollDelay(Math.max(0, q.state.dataUpdateCount - 1));
+    },
   });
   const invalidateProject = async () => {
     // Refresh failures must not turn an accepted decision into a failed POST
@@ -178,8 +206,9 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
     ]);
   };
   const start = useMutation({
-    mutationFn: () => api.startReview(projectId), retry: false,
+    mutationFn: () => api.startReview(projectId, (startKey.current ??= crypto.randomUUID())), retry: false,
     onSuccess: async (session) => {
+      startKey.current = null;
       client.setQueryData(["review-session", projectId, session.session_id], session);
       if (mounted.current) router.push(sessionHref(projectId, session.session_id));
       await invalidateProject();
@@ -202,9 +231,9 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
     onSettled: () => { sending.current = false; },
   });
   const wrongProject = query.data && query.data.project_id !== projectId;
-  const active = (query.data?.status === "awaiting_review" && !wrongProject) || start.data?.status === "awaiting_review";
+  const active = (query.data?.status === "pending_decision" && !wrongProject) || start.data?.status === "pending_decision";
   const busy = start.isPending || resume.isPending || recover.isPending || query.isFetching;
-  const startBlocked = busy || !!active || (!!sessionId && (!query.data || query.isError));
+  const startBlocked = busy || !!active || query.data?.status === "starting" || start.data?.status === "starting" || (!!sessionId && (!query.data || query.isError));
   const linkedSessionId = sessionId || start.data?.session_id;
   return <section className="panel review-session" aria-label={text.title} aria-busy={busy}>
     <h2>{text.title}</h2><p>{text.description}</p><p className="small muted">{USE_MOCKS ? text.mockNote : text.startNote}</p>
@@ -228,7 +257,7 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
     {sessionId && (query.isPending ? <Loading /> : query.isError ? <ErrorState error={query.error} retry={query.refetch} /> : wrongProject ? <p role="alert" className="error">{text.wrongProject}</p> : query.data && <>
       <p className="small muted">{text.sessionId}: <code>{query.data.session_id}</code></p>
       <ReviewSessionSummary session={query.data} />
-      {query.data.status === "stalled" && query.data.resumable === true && <Button disabled={busy} onClick={() => {
+      {(query.data.status === "stalled" || query.data.status === "failed") && query.data.resumable === true && <Button disabled={busy} onClick={() => {
         if (sending.current || busy || wrongProject) return;
         sending.current = true;
         recover.mutate();
@@ -236,7 +265,7 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
       <ApiProblem error={recover.error} />
       <ApiProblem error={resume.error} />
       {resume.error && <p role="alert">{text.reloadError}</p>}
-      {query.data.pending && query.data.status === "awaiting_review" && <ReviewDecisionForm
+      {query.data.pending && query.data.status === "pending_decision" && <ReviewDecisionForm
         key={`${query.data.pending.finding.id}:${query.data.pending.finding.version}:${JSON.stringify(query.data.pending.finding.field_seqs)}:${query.data.history.length}`}
         pending={query.data.pending} projectId={projectId} busy={busy} submit={(input, snapshot) => {
           if (sending.current || busy || !active) return;

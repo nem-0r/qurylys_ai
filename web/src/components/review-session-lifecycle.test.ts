@@ -21,7 +21,7 @@ vi.mock("./providers", () => {
 import { ReviewSessionsPage } from "./review-session";
 
 const initial: ReviewSession = {
-  session_id: "session-a", project_id: "project-a", status: "awaiting_review", report: null, history: [],
+  session_id: "session-a", project_id: "project-a", status: "pending_decision", report: null, history: [],
   progress: { iteration: 1, decisions_made: 0, decisions_applied: 0, open_in_queue: 1, validation_status: "completed" },
   pending: {
     type: "finding_review", session_id: "session-a", evidence: [], model_suggestion: null,
@@ -77,6 +77,24 @@ describe("review session action lifecycle", () => {
     expect(container.querySelector(".review-pending")).not.toBeNull();
     expect(container.textContent).not.toContain("Восстановить сессию");
   });
+  it("offers recovery and shows the error for resumable failed sessions", async () => {
+    read.mockResolvedValue({ ...initial, status: "failed", pending: null, resumable: true, error: "model crashed" });
+    await show("project-a", "session-a");
+    expect(container.textContent).toContain("model crashed");
+    expect(button("Восстановить сессию")).toBeTruthy();
+  });
+  it("polls while starting and stops once the session leaves starting", async () => {
+    read.mockResolvedValueOnce({ ...initial, status: "starting", pending: null }).mockResolvedValue(initial);
+    await show("project-a", "session-a");
+    expect(container.querySelector("progress")).not.toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => { await new Promise((r) => setTimeout(r, 1200)); }); await flush();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(container.querySelector("progress")).toBeNull();
+    expect(container.querySelector(".review-pending")).not.toBeNull();
+    await act(async () => { await new Promise((r) => setTimeout(r, 3300)); });
+    expect(read).toHaveBeenCalledTimes(2);
+  }, 10000);
   it("does not offer recovery without a recoverable checkpoint", async () => {
     read.mockResolvedValue({ ...initial, status: "stalled", pending: null, resumable: false });
     await show("project-a", "session-a");
@@ -86,7 +104,7 @@ describe("review session action lifecycle", () => {
     const response = deferred<ReviewSession>(); start.mockReturnValue(response.promise);
     await show(); const trigger = button(dictionaries.ru.reviewSession.start);
     await act(async () => { trigger.click(); trigger.click(); }); await flush();
-    expect(start).toHaveBeenCalledExactlyOnceWith("project-a");
+    expect(start).toHaveBeenCalledExactlyOnceWith("project-a", expect.any(String));
     expect(container.querySelector(".review-session")?.getAttribute("aria-busy")).toBe("true");
     await act(async () => response.resolve(initial)); await flush();
   });

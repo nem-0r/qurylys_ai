@@ -44,10 +44,10 @@ describe("session decisions", () => {
 describe("review API transport", () => {
   it("recovers a stalled checkpoint with one explicit POST and no browser token", async () => {
     vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false");
-    const fetch = vi.fn().mockResolvedValue(Response.json({ session_id: "s", resumable: false, status: "awaiting_review" }));
+    const fetch = vi.fn().mockResolvedValue(Response.json({ session_id: "s", resumable: false, status: "pending_decision" }));
     vi.stubGlobal("fetch", fetch);
     const { api } = await import("./client");
-    expect((await api.recoverReview("s/a")).status).toBe("awaiting_review");
+    expect((await api.recoverReview("s/a")).status).toBe("pending_decision");
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch.mock.calls[0][0]).toBe("/api/v1/reviews/s%2Fa/recover");
     expect(fetch.mock.calls[0][1].method).toBe("POST");
@@ -57,10 +57,11 @@ describe("review API transport", () => {
     vi.stubEnv("NEXT_PUBLIC_USE_MOCKS", "false");
     vi.stubEnv("NEXT_PUBLIC_API_URL", "http://localhost:8001");
     vi.stubEnv("QURYLYS_API_TOKEN", "synthetic-token");
-    const fetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ session_id: "s", status: "awaiting_review" })));
+    const fetch = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ session_id: "s", status: "pending_decision" })));
     vi.stubGlobal("fetch", fetch);
     const { api } = await import("./client");
-    await api.startReview("p/a"); await api.reviewSession("s/a");
+    await api.startReview("p/a", "key-1"); await api.reviewSession("s/a");
+    expect(fetch.mock.calls[0][1].headers.get("Idempotency-Key")).toBe("key-1");
     const input = sessionDecision(pendingFixture, "correct", "По оригиналу", { fieldId: "field", value: "9007199254740993.02" });
     await api.resumeReview("s/a", input);
     expect(JSON.parse(fetch.mock.calls[2][1].body).expected_field_seq).toBe(0);
@@ -85,7 +86,7 @@ describe("synthetic session lifecycle", () => {
     const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
     const api = await mock();
     const started = await api.startReview("demo-project");
-    expect(started.status).toBe("awaiting_review"); expect(started.history).toEqual([]);
+    expect(started.status).toBe("pending_decision"); expect(started.history).toEqual([]);
     expect(started.pending?.model_suggestion).toBeNull();
     const done = await api.resumeReview(started.session_id, sessionDecision(started.pending!, "dismiss", "Синтетический пример"));
     expect(done.status).toBe("completed"); expect(done.progress.decisions_applied).toBe(1);
@@ -103,7 +104,7 @@ describe("synthetic session lifecycle", () => {
     input.expected_version = 999;
     await expect(api.resumeReview(s.session_id, input)).rejects.toMatchObject({ status: 409 });
     const fresh = await api.reviewSession(s.session_id);
-    expect(fresh.status).toBe("awaiting_review"); expect(fresh.history[0].outcome).toBe("rejected");
+    expect(fresh.status).toBe("pending_decision"); expect(fresh.history[0].outcome).toBe("rejected");
     expect(fresh.progress.decisions_applied).toBe(0);
     expect((await api.resumeReview(s.session_id, sessionDecision(fresh.pending!, "confirm", ""))).status).toBe("completed");
   });

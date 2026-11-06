@@ -3,13 +3,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PendingReview, ReviewSession } from "@/lib/api/review-types";
-import { ReviewDecisionForm, ReviewSessionSummary, ReviewSuggestion } from "./review-session";
+import { ReviewDecisionForm, ReviewSessionSummary, ReviewSuggestion, startingPollDelay } from "./review-session";
 import { ru } from "@/lib/i18n";
 import { LocalePreview } from "./i18n-provider";
 import { apiErrorCopy } from "@/lib/api-error-copy";
 
 const base: ReviewSession = {
-  session_id: "s", project_id: "p", status: "awaiting_review", pending: null, report: null, history: [],
+  session_id: "s", project_id: "p", status: "pending_decision", pending: null, report: null, history: [],
   progress: { iteration: 1, decisions_made: 0, decisions_applied: 0, open_in_queue: 2, validation_status: "completed" },
 };
 const report = { session_id: "s", project_id: "p", generated_at: "2026-01-01", validation_run_id: "v", validation_status: "completed", complete: true, truncated: false, counts: { total: 2, by_status: { confirmed: 1, open: 1 }, by_category: {} }, decision_counts: {}, decisions: [], remaining_open: [{ id: "f", subject_key: "k", rule_id: "r", category: "missing", severity: "info" }], model_assisted_suggestions: [], notes: [] };
@@ -19,6 +19,21 @@ describe("review session presentation", () => {
     const html = render({ ...base, status: "stalled", resumable: true });
     expect(html).toContain("можно восстановить");
     expect(html).not.toContain("Продолжение такой сессии через API недоступно");
+  });
+  it.each([["ru", "Детерминированные проверки"], ["kk", "Детерминделген тексерулер"]] as const)("shows localized stage and indeterminate progress while starting (%s)", (locale, label) => {
+    const session: ReviewSession = { ...base, status: "starting", progress: { ...base.progress, stage: "run_deterministic_checks" } };
+    const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(ReviewSessionSummary, { session })));
+    expect(html).toContain(label);
+    expect(html).toContain("<progress");
+    expect(html).not.toContain("value=");
+  });
+  it("shows the server error and recovery hint for failed resumable sessions", () => {
+    const html = render({ ...base, status: "failed", error: "boom", resumable: true });
+    expect(html).toContain("boom");
+    expect(html).toContain("можно восстановить");
+  });
+  it("backs off polling from 1 s to 3 s", () => {
+    expect([0, 1, 2, 3, 4, 10].map(startingPollDelay)).toEqual([1000, 1500, 2000, 2500, 3000, 3000]);
   });
   it.each(["ru", "kk"] as const)("localizes saved decision failures in %s", (locale) => {
     const session: ReviewSession = { ...base, history: [{ seq: 1, finding_id: "f", subject_key: "k", rule_id: "r", category: "missing", decision: "confirm", actor: "local", decided_at: "2026-11-04T00:00:00Z", comment: null, corrected_value: null, outcome: "rejected", problem: { status: 409, slug: "finding-conflict", detail: "Raw English server detail" }, model_suggestion_shown: false }] };

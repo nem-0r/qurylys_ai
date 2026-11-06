@@ -237,10 +237,11 @@ export const api = {
     USE_MOCKS
       ? (await mocks()).updateFinding(id, input)
       : request(`/findings/${key(id)}`, { method: "PATCH", body: JSON.stringify(input) }),
-  startReview: async (projectId: string): Promise<ReviewSession> =>
+  /** `idempotencyKey` is one per user click; reuse it when retrying the same click. */
+  startReview: async (projectId: string, idempotencyKey?: string): Promise<ReviewSession> =>
     USE_MOCKS
       ? (await import("./mocks/reviews")).reviewMock.start(projectId)
-      : request(`/projects/${key(projectId)}/reviews`, { method: "POST" }),
+      : request(`/projects/${key(projectId)}/reviews`, { method: "POST", ...(idempotencyKey ? { headers: { "Idempotency-Key": idempotencyKey } } : {}) }),
   reviewSession: async (id: string): Promise<ReviewSession> =>
     USE_MOCKS
       ? (await import("./mocks/reviews")).reviewMock.get(id)
