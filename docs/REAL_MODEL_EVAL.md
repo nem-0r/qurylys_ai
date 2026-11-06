@@ -239,3 +239,40 @@ Scope: `backend/src/qurylys/agents/**` only. Model `qwen3:4b-instruct-2507-q4_K_
 **Remaining misses (honest).** Dev `ru-evidence`: model calls `get_extracted_fields` instead of `retrieve_source_evidence` (answer still grounded; the harness counts the tool set strictly). Held-out `ho-kk-evidence`: same confusion in Kazakh. Dev `ru-unsupported-empty` (no document id, "гарантийный срок"): model calls `get_extracted_fields` (with an invalid/foreign id, so rejected/error) instead of `search_documents`; the added prompt sentence did not fix it. The gate does not address wrong-tool choices, only no-tool answers. n is 13+16 routing cases; one case is 3-8 points.
 
 **Tests.** `tests/unit/test_agent_gate.py` (scripted models): retry then success, unsupported claim replaced after failed retry, plain not-found preserved, refusals/questions exempt, no retry without spare iteration or when a tool ran, tool-name citation flagged, normalisation, unknown ref never a citation, held-out set shape and scripted run, not-exercised injection, deterministic injection delivery. Two existing tests that scripted a tool-less "не найдено" answer were changed to a legal-refusal answer (the gate legitimately retries the former). `pytest -q -k agent`: 61 passed; `-m integration -k agent`: 6 passed; ruff and `mypy src/qurylys/agents`: clean. Not run: a real-API end-to-end chat re-test (section 4.2 questions) and any norms-answer correctness check.
+
+## Pilot on methodology v2 (2026-11-06)
+
+**Purpose and status.** End-to-end plumbing/protocol check of the Path A pipeline after the methodology v2 alignment (analysis plan v2, D29/D33), on the real local model. Data are the **synthetic** pilot fixture (`backend/tests/fixtures/research/synthetic_pilot_v1`). **This is not thesis evidence**: every number below is `pilot_not_confirmatory` and says nothing about RU/KZ terminology effects.
+
+**Setup (all via `uv run qurylys-research`).**
+- Dataset: `synthetic_pilot_v1_v2plan_20261106` v1, id `01a1b10c-654d-7077-9c83-9d94cb63cea5` (copy of the fixture with only `manifest.name` changed; 5 excerpts: 2 contract, 3 BoQ; 3 projects, 3 templates). `validate --freeze`: ok, no issues. Annotator agreement 1.000 on every field except `contract_number` (1/2 = 0.500); kappa not computable (degenerate classes).
+- Config `pilot_v2plan_qwen3_4b_20261106` (id `01a1b10c-a955-72f7-b12c-1fdcb026166f`, freeze sha256 `4a5037718715e170a2d2db1cfb6b063bfe23e951ee6d3eee48d13fe686d9b2b0`): provider ollama, `qwen3:4b-instruct-2507-q4_K_M`, digest `0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0` (from `/api/tags`, verified per call), temperature 0, top_p 1, max_output_tokens 2048, output mode `json_schema` (`params.extra.response_mode`, frozen, one mode for all calls), context 8192, 3 repetitions with model seeds base+r, bootstrap 2000, analysis plan v2 (sha256 `cd896a2f...efac1`). Pilot datasets cannot be bound at freeze (CLI refuses), so the dataset was passed with `run --dataset`; the freeze manifest therefore has `dataset: null`.
+- Run `01a1b10c-bed5-7280-a34f-7d959ec31469`, kind pilot, 90 planned = 5 x 6 conditions x 3 reps. One run, no resume needed, nothing else using the model.
+
+**Throughput.** 90 calls in 1722 s wall = **3.1 calls/min**. Per-call latency mean 18.4 s, median 17.6 s, max 40.8 s (contract mean 9.3 s, 36 calls; BoQ mean 24.5 s, 54 calls; BoQ outputs ~310 tokens, contract ~99). Machine is a slow laptop; Ollama was unloaded by keep-alive afterwards (`ollama ps` empty). A final 540-call run would take roughly 3 h at this rate (extrapolation, excerpts there are longer).
+
+**Outcomes.** 90/90 `ok`, 0 infra failures, 0 invalid_json, all `finish_reason=stop`, 1 attempt each, 0 schema fallbacks (all `json_schema`). Hence no failure was excluded and ALL and EXCL_INFRA are identical here (the exclusion path itself was not exercised). `score`: 1872 field units written.
+
+**Per-condition accuracy (ALL, excerpt-macro; identical in all 6 conditions).**
+
+| Stratum | n docs | RU_S | RU_V | KZ_S | KZ_V | MIX_S | MIX_V |
+|---|---|---|---|---|---|---|---|
+| contract (7 fields) | 2 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 | 1.000 |
+| boq (6 fields, incl. description) | 3 | 0.833 | 0.833 | 0.833 | 0.833 | 0.833 | 0.833 |
+| boq 5-field sensitivity (`ALL_BOQ5`, no description) | 3 | 0.800 | 0.800 | 0.800 | 0.800 | 0.800 | 0.800 |
+
+Unit level: 1602/1872 correct. The only errors: BoQ `item_code`, 0/270 (error category `missing`, 270 units). The model returned `item_code: null` for every line (the fixture rows are "1. Тестовая работа 1; м2; ..." and the model did not treat the row number as an item code; gold = row number). This is genuine model/prompt behaviour on this synthetic format, not a pipeline fault (raw output inspected in `model_call.raw_text`). All other fields 100%.
+
+**Primary pilot estimates (S1-S3, macro, pp; decision label `pilot_not_confirmatory`).** Both variants, both strata: S1 = S2 = S3 = 0.0 pp, bootstrap (B = 2000) CI [0, 0], p_boot = p_holm = 1. Sensitivity BOQ5 rows (`ALL_BOQ5` / `EXCL_INFRA_BOQ5`, BoQ): S1, S2, S3, C1, C2, C3, X1, X2, X3, X4 all 0.0 pp with CI [0, 0]. These are degenerate because every condition gave exactly the same score.
+
+**Repetition consistency.** The 30 (excerpt, condition) groups: raw text hash identical across the 3 repetitions in 30/30; no predicted value or correctness differs across repetitions in any of the 624 units. Repetitions are individually identifiable (distinct model seeds ...995/...996/...997 recorded per call; `repetition` column in `calls.csv` and `field_scores.csv`). At T=0 identical repeats are expected, so this shows determinism of the serving stack for these inputs, not stability under real sampling.
+
+**Exports and verification.** `analyze --pilot` persisted two analysis_runs (ALL `01a1b127-3ce5-766d-9393-8e199470389f`, EXCL_INFRA `01a1b127-3cf2-7145-96dd-5c088bd41f54`); `export --pilot` rewrote the same files in `var/research_exports/01a1b10c-bed5-7280-a34f-7d959ec31469/` (calls 90 rows, field_scores 1872, doc_condition_accuracy 480, condition_accuracy 192, contrasts 320, error_categories 630, boq_spurious_lines 54, agreement 13, manifest.json). Via the API on 8001, `GET /api/v1/research/runs/{id}/analysis` returned 200, label "PILOT - not confirmatory", variants ALL and EXCL_INFRA, 10 export names. `GET .../exports/{file}` returned 200 for all 10 files; the SHA-256 of each of the 8 CSVs downloaded equals the sha256 in the persisted manifest (and equals the on-disk file). `analysis.json` and `manifest.json` served by the API are generated receipts, so their hashes differ from the on-disk `manifest.json` by design. Server-side export names are verified by the API against the recorded hashes.
+
+**Honest caveats and confounds.**
+1. Synthetic, tiny (2 contract / 3 BoQ excerpts); the six condition texts of an excerpt are glossary-style relabelings with identical numbers, so identical outputs across conditions are expected and carry no information. CIs of [0,0] are an artefact of n and zero variance; no inference is possible.
+2. BoQ numbers are driven by one systematic `item_code` miss (prompt/format interaction), identical in all conditions.
+3. Code commit: `git HEAD` was 7029159 at freeze and 4eb405c at analysis (another agent committed during the 29 min run). The hashed evaluation/research code files in the freeze manifest are byte-identical to the files at analysis time (checked), so the commit difference is informational only.
+4. Latency is single-machine, single-slot, and not a benchmark. Only one output mode (`json_schema`) and one model were run; `invalid_json`, infra-failure and fallback handling were not exercised on the real model.
+5. The pilot freeze records `dataset: null` (pilot datasets cannot be bound); dataset identity is in the run row, not the freeze hash.
+6. Test suite after the run: `uv run pytest -q` 1321 passed, 1 skipped. No backend code was changed.
