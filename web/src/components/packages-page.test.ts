@@ -78,6 +78,33 @@ describe.skipIf(USE_MOCKS).each(["ru", "kk"] as const)("%s package workflow", (l
     await act(async () => { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }); await flush();
     expect(decide).toHaveBeenCalledTimes(1); expect(host.querySelector('[role="alert"]')).toBeTruthy(); expect(packagesApi.run).toHaveBeenCalledWith("p", "run");
   });
+  it.each([false, true])("preserves drafts through failed readback, then reconciles committed=%s", async (committed) => {
+    const decide = vi.spyOn(packagesApi, "decide").mockRejectedValue(new TypeError("Lost response"));
+    vi.mocked(packagesApi.run).mockRejectedValue(new TypeError("Readback unavailable"));
+    await show(locale); await click(c.start);
+    const article = () => host.querySelector("article")!;
+    const draft = article().querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      draft.value = "Preserve uncertain decision";
+      draft.dispatchEvent(new Event("input", { bubbles: true }));
+      article().querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    }); await flush();
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect(article()).toBeTruthy();
+    expect(article().querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("Preserve uncertain decision");
+    expect(article().querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(true);
+    expect(host.textContent).toContain(c.decisionUncertain);
+    const recovered = structuredClone(run);
+    if (committed) recovered.current.requirements[0].review_seq = 1;
+    vi.mocked(packagesApi.run).mockResolvedValue(recovered);
+    const retry = host.querySelector<HTMLButtonElement>('.feedback.error button');
+    expect(retry).toBeTruthy();
+    await act(async () => retry!.click()); await flush();
+    expect(article().querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("Preserve uncertain decision");
+    expect(article().querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(committed);
+    if (committed) expect(article().querySelector('[role="alert"]')?.textContent).toBe(c.decisionChanged);
+    expect(decide).toHaveBeenCalledTimes(1);
+  });
   it("keeps a rejected draft and clears only the successfully saved row", async () => {
     const saved = structuredClone(run); saved.current.requirements[0].review_seq = 1;
     const decide = vi.spyOn(packagesApi, "decide")

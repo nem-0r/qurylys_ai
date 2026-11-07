@@ -45,6 +45,29 @@ describe("BoQ snapshot presentation", () => {
 import { LocalePreview } from "./i18n-provider";
 import { dictionaries } from "@/lib/locale-store";
 
+describe.each([
+  ["ru", "Строка извлечена из скана с помощью OCR", "Низкая уверенность OCR в числовых ячейках; сверьте значения со сканом"],
+  ["kk", "Жол сканнан OCR арқылы алынған", "Сандық ұяшықтардағы OCR сенімділігі төмен; мәндерді сканмен салыстырыңыз"],
+] as const)("%s OCR provenance", (locale, sourceLabel, warningLabel) => {
+  it.each([false, true])("localizes source and only shows an OCR warning when flagged: %s", (lowConfidence) => {
+    const t = dictionaries[locale];
+    const flags = lowConfidence ? ["source:ocr", "ocr_low_confidence"] : ["source:ocr"];
+    const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(BoqLineCard, {
+      line: { ...line, method: "ocr", parse_flags: flags }, pages, onSource: () => {},
+    })));
+    const host = new DOMParser().parseFromString(html, "text/html");
+    expect(host.querySelector(".field-heading .badge")?.textContent).toBe(t.analyzer.methods.ocr);
+    expect(host.querySelector(".boq-flags")?.textContent).toContain(sourceLabel);
+    expect(host.body.textContent?.includes(warningLabel)).toBe(lowConfidence);
+    expect(host.body.textContent).not.toContain(t.boq.unknownFlag);
+    expect(host.body.textContent).not.toContain("source:ocr");
+    expect(host.body.textContent).not.toContain("ocr_low_confidence");
+    expect(host.body.textContent).not.toContain("%");
+    expect(host.querySelectorAll(".boq-sources button")).toHaveLength(3);
+    expect(host.querySelectorAll(".boq-values dd")[2].textContent).toContain("9\u00a0007\u00a0199\u00a0254\u00a0740\u00a0993,0100");
+  });
+});
+
 describe.each(["ru", "kk"] as const)("%s numeric cell coverage", (locale) => {
   it("localizes unavailable numeric reasons next to the affected cell and preserves raw evidence", () => {
     const t = dictionaries[locale];

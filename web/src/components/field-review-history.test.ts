@@ -72,6 +72,50 @@ describe("Analyzer full field history", () => {
     await show({ ...field, review_seq: 2, reviews_truncated: false, reviews: [review(1), review(2)] }); await open();
     expect(page).not.toHaveBeenCalled(); expect(items()[0].textContent).toContain("Synthetic decision 2 <script>");
   });
+  it.each(["ru", "kk"] as const)("keeps keyboard focus in history when the final older page removes its button in %s", async (locale) => {
+    page.mockResolvedValueOnce({ items: field.reviews, next_cursor: "older" })
+      .mockResolvedValueOnce({ items: [review(3), review(2), review(1)], next_cursor: null });
+    await show(field, "doc", locale); await open();
+    const button = container.querySelector<HTMLButtonElement>("details button")!;
+    button.focus();
+    await click(dictionaries[locale].analyzer.olderReviews);
+    expect(items()).toHaveLength(23);
+    expect(document.activeElement).toBe(container.querySelector("details ol"));
+  });
+  it("does not steal focus if the user leaves history while an older page is loading", async () => {
+    const pending = deferred<CursorPage<Review>>();
+    page.mockResolvedValueOnce({ items: field.reviews, next_cursor: "older" }).mockReturnValueOnce(pending.promise);
+    await show(); await open();
+    container.querySelector<HTMLButtonElement>("details button")!.focus();
+    await click(dictionaries.ru.analyzer.olderReviews);
+    const summary = container.querySelector("summary")!;
+    summary.focus();
+    await act(async () => pending.resolve({ items: [review(3), review(2), review(1)], next_cursor: null })); await flush();
+    expect(document.activeElement).toBe(summary);
+  });
+  it.each(["ru", "kk"] as const)("restores focus after keyboard retry completes the history in %s", async (locale) => {
+    page.mockResolvedValueOnce({ items: field.reviews, next_cursor: "older" })
+      .mockRejectedValueOnce(new Error("Offline"))
+      .mockResolvedValueOnce({ items: [review(3), review(2), review(1)], next_cursor: null });
+    await show(field, "doc", locale); await open();
+    await click(dictionaries[locale].analyzer.olderReviews);
+    container.querySelector<HTMLButtonElement>("details button")!.focus();
+    await click(dictionaries[locale].common.retry);
+    expect(items()).toHaveLength(23);
+    expect(document.activeElement).toBe(container.querySelector("details ol"));
+  });
+  it.each(["ru", "kk"] as const)("preserves moved focus while a keyboard retry completes in %s", async (locale) => {
+    const pending = deferred<CursorPage<Review>>();
+    page.mockRejectedValueOnce(new Error("Offline")).mockReturnValueOnce(pending.promise);
+    await show(field, "doc", locale); await open();
+    container.querySelector<HTMLButtonElement>("details button")!.focus();
+    await click(dictionaries[locale].common.retry);
+    const summary = container.querySelector("summary")!;
+    summary.focus();
+    await act(async () => pending.resolve({ items: Array.from({ length: 23 }, (_, i) => review(23 - i)), next_cursor: null })); await flush();
+    expect(items()).toHaveLength(23);
+    expect(document.activeElement).toBe(summary);
+  });
   it("loads missing legacy history when the API omitted reviews_truncated", async () => {
     await show({ ...field, reviews_truncated: undefined }); await open(); expect(page).toHaveBeenCalledTimes(1);
   });

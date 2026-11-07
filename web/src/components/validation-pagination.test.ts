@@ -46,6 +46,37 @@ describe.each(["ru", "kk"] as const)("%s bounded validation", (language) => {
     expect(buttons(dictionaries[locale].ui.previousPage).every((button) => button.disabled)).toBe(true);
     expect(client.getQueryData<FindingsPage>(["findings", "p"])?.items[0].id).toBe("f-99999");
   });
+  it("moves focus to the loaded page when the navigation still owns it", async () => {
+    locale = language;
+    await show();
+    let resolve!: (value: FindingsPage) => void;
+    vi.mocked(api.findingsPage).mockReturnValueOnce(new Promise((yes) => { resolve = yes; }));
+    buttons(dictionaries[locale].ui.nextPage)[0].focus();
+    await click(dictionaries[locale].ui.nextPage);
+    await act(async () => resolve(page(50)));
+    await flush();
+    expect(document.activeElement).toBe(host.querySelector('[role="region"]'));
+    expect(host.textContent).toContain("51–100");
+  });
+  it.each(["success", "error"] as const)("preserves focus moved to a filter before a delayed %s", async (outcome) => {
+    locale = language;
+    await show();
+    let resolve!: (value: FindingsPage) => void;
+    let reject!: (error: Error) => void;
+    vi.mocked(api.findingsPage).mockReturnValueOnce(new Promise((yes, no) => { resolve = yes; reject = no; }));
+    buttons(dictionaries[locale].ui.nextPage)[0].focus();
+    await click(dictionaries[locale].ui.nextPage);
+    const category = host.querySelector<HTMLSelectElement>('select[name="finding_category"]')!;
+    category.focus();
+    await act(async () => {
+      if (outcome === "success") resolve(page(50));
+      else reject(new Error("Synthetic delayed read failure"));
+    });
+    await flush();
+    expect(document.activeElement).toBe(category);
+    if (outcome === "success") expect(host.textContent).toContain("51–100");
+    else expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  });
   it("traverses every item with pinned cursors, bounded cards, rapid-click fencing and focus", async () => {
     locale = language; await show(); const seen: string[] = [];
     for (let i = 0; i < 3; i++) {
@@ -129,6 +160,18 @@ describe.each(["ru", "kk"] as const)("%s whole-run filters", (language) => {
     await click(dictionaries[locale].validation.filterReset);
     expect(host.querySelectorAll(".finding")).toHaveLength(50);
     expect(host.textContent).toContain("1–50 / 121");
+  });
+  it("returns keyboard focus to the first filter after removing the reset button", async () => {
+    locale = language;
+    await show();
+    await filter("status", "open");
+    const reset = buttons(dictionaries[locale].validation.filterReset)[0];
+    reset.focus();
+    expect(document.activeElement).toBe(reset);
+    await click(dictionaries[locale].validation.filterReset);
+    expect(buttons(dictionaries[locale].validation.filterReset)).toHaveLength(0);
+    expect(document.activeElement).toBe(host.querySelector('select[name="finding_category"]'));
+    expect(host.querySelectorAll(".finding")).toHaveLength(50);
   });
   it("keeps empty matches distinct from no findings and preserves global counts", async () => {
     locale = language;

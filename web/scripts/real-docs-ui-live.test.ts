@@ -43,12 +43,17 @@ it.each(["ru", "kk"] as const)("renders real large BoQ metadata in %s", (locale)
 it.each(["ru", "kk"] as const)("paginates actual current findings and resolves a direct link in %s", async (locale) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const paths: string[] = [];
+  let releaseCursor!: () => void;
+  // Delay only delivery; the response still comes from a real GET-only snapshot.
+  const cursorGate = new Promise<void>((resolve) => { releaseCursor = resolve; });
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     expect(!init?.method || init.method === "GET").toBe(true);
     const path = String(input);
     expect(path.startsWith("/api/v1/")).toBe(true);
     paths.push(path);
-    return nativeFetch(`${base}${path}`, init);
+    const response = await nativeFetch(`${base}${path}`, init);
+    if (new URL(path, base).searchParams.has("cursor")) await cursorGate;
+    return response;
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
@@ -64,8 +69,13 @@ it.each(["ru", "kk"] as const)("paginates actual current findings and resolves a
     expect(host.textContent?.includes(formatNumber(first.counts.total))).toBe(true);
     expect(host.textContent?.includes(`1–50 / ${formatNumber(first.counts.total)}`)).toBe(true);
     const next = [...host.querySelectorAll("button")].find((b) => b.textContent === dictionaries[locale].ui.nextPage)!;
+    next.focus();
     await act(async () => next.click());
+    const category = host.querySelector<HTMLSelectElement>('select[name="finding_category"]')!;
+    category.focus();
+    releaseCursor();
     await settle(() => !!host.textContent?.includes("51–100"));
+    expect(document.activeElement === category).toBe(true);
     expect(paths.some((path) => path.includes("run_id=") && path.includes("cursor="))).toBe(true);
     const id = first.items[0].id;
     await show(id); await settle(() => host.querySelectorAll(".finding").length === 1);
@@ -112,8 +122,11 @@ it.each(["ru", "kk"] as const)("filters real findings across the whole snapshot 
       expect(paths.some((path) => { const p = new URL(path, base).searchParams; return p.get("severity") === severity && p.get("run_id") === first.run!.id && p.get("cursor") === expected.next_cursor; })).toBe(true);
     }
     const reset = [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === dictionaries[locale].validation.filterReset)!;
+    reset.focus();
+    expect(document.activeElement === reset).toBe(true);
     await act(async () => reset.click());
     await settle(() => !!host.textContent?.includes(`1–50 / ${formatNumber(first.counts.total)}`));
+    expect(document.activeElement === host.querySelector('select[name="finding_category"]')).toBe(true);
   } finally { await act(async () => root.unmount()); client.clear(); host.remove(); vi.unstubAllGlobals(); }
 });
 

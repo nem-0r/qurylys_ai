@@ -59,6 +59,7 @@ export function ValidationResults({ data, findingId, paged = false, filtered = f
 function PagedValidationResults({ first, busy }: { first: FindingsPage; busy: boolean }) {
   const { t } = useI18n();
   const [filters, setFilters] = useState<FindingFilters>({});
+  const firstFilter = useRef<HTMLSelectElement>(null);
   const active = Object.values(filters).some(Boolean);
   const facets = [
     { name: "category", label: t.validation.filterCategory, counts: first.counts.by_category, labels: t.validation.categories, fallback: t.ui.unknownCategory },
@@ -70,12 +71,16 @@ function PagedValidationResults({ first, busy }: { first: FindingsPage; busy: bo
       <legend>{t.validation.filters}</legend>
       {facets.map(({ name, label, counts, labels, fallback }) => <label key={name}>
         {label}
-        <select name={`finding_${name}`} value={filters[name] ?? ""} onChange={(event) => setFilters((previous) => ({ ...previous, [name]: event.target.value || undefined }))}>
+        <select ref={name === "category" ? firstFilter : undefined} name={`finding_${name}`} value={filters[name] ?? ""} onChange={(event) => setFilters((previous) => ({ ...previous, [name]: event.target.value || undefined }))}>
           <option value="">{t.common.all}</option>
           {Object.entries({ ...counts, ...(filters[name] ? { [filters[name]!]: counts[filters[name]!] ?? 0 } : {}) }).filter(([value, count]) => count > 0 || value === filters[name]).map(([value, count]) => <option key={value} value={value}>{enumLabel(labels, value, fallback)} ({formatNumber(count)})</option>)}
         </select>
       </label>)}
-      {active && <Button variant="outline" type="button" onClick={() => setFilters({})}>{t.validation.filterReset}</Button>}
+      {active && <Button variant="outline" type="button" onClick={() => {
+        setFilters({});
+        // The reset control disappears; keep keyboard readers inside the filters.
+        firstFilter.current?.focus();
+      }}>{t.validation.filterReset}</Button>}
     </fieldset>
     <ValidationPagination key={JSON.stringify(filters)} first={first} busy={busy} filters={filters} />
   </>;
@@ -87,7 +92,7 @@ function ValidationPagination({ first, busy, filters }: { first: FindingsPage; b
   const current = history.at(-1);
   const region = useRef<HTMLDivElement>(null);
   const resultsId = useId();
-  const shouldFocus = useRef(false);
+  const focusOwner = useRef<Element | null>(null);
   const run = first.run!;
   const filtered = Object.values(filters).some(Boolean);
   const remote = !!current || filtered;
@@ -103,22 +108,26 @@ function ValidationPagination({ first, busy, filters }: { first: FindingsPage; b
   const data = remote ? query.data : first;
   const loading = remote && query.isPending;
   useEffect(() => {
-    if (shouldFocus.current && !loading) {
+    const owner = focusOwner.current;
+    if (!owner || loading) return;
+    focusOwner.current = null;
+    // A slow page read must not interrupt someone who has moved to filters or
+    // another control. Removed controls may leave focus on body after rendering.
+    if (document.activeElement === owner || (!owner.isConnected && document.activeElement === document.body)) {
       region.current?.focus();
-      shouldFocus.current = false;
     }
   }, [current, loading]);
   const cycle = !!data?.next_cursor && history.some((entry) => entry.cursor === data.next_cursor);
   const blocked = busy || (remote && query.isFetching);
   const navigation = (data?.next_cursor || current) && <div className="documents-navigation" role="group" aria-label={t.validation.navigation}>
     <Button variant="outline" size="sm" disabled={!current || blocked} aria-controls={resultsId} onClick={() => {
-      shouldFocus.current = true;
+      focusOwner.current = document.activeElement;
       setHistory((previous) => previous.slice(0, -1));
     }}>{t.ui.previousPage}</Button>
     <p role="status" className="small muted">{t.validation.visibleFindings}: {data?.items.length ? `${formatNumber(((current?.offset ?? 0) + 1))}–${formatNumber(((current?.offset ?? 0) + data.items.length))}` : "—"}{!filtered && <> / {formatNumber((data ?? first).counts.total)}</>}</p>
     <Button variant="outline" size="sm" disabled={!data?.next_cursor || cycle || blocked || loading || (!!remote && query.isError)} aria-controls={resultsId} onClick={() => {
       if (!data?.next_cursor || cycle) return;
-      shouldFocus.current = true;
+      focusOwner.current = document.activeElement;
       setHistory((previous) => previous.at(-1)?.cursor === data.next_cursor ? previous : [...previous, { cursor: data.next_cursor!, offset: (current?.offset ?? 0) + data.items.length }]);
     }}>{t.ui.nextPage}</Button>
   </div>;

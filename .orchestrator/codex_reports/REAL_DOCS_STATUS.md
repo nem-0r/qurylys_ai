@@ -268,3 +268,71 @@
   stale context. Exact counterexample/proposal in20261106T210840Z.md. UI only fences received
   updates; does not claim server race safety. No backend changes or corpus/model writes.
 - Safe persistedfieldreason/stagenote/affectedfieldfilter handoff unchanged;fullqueueopen.
+
+
+## 2026-11-06T21:11:36Z — package failed reconciliation preserves drafts
+
+- Synthetic RU/KK fault injection found report/form unmount after a lost decision
+  response plus failed GET. Cached report now stays mounted; drafts retained,
+  sending blocked until readback succeeds; changed sequence still requires new
+  explicit decision. Uncertainty text RU/KK; no POST replay.2pre-fix failures;
+ 4final committed/uncommitted cases;1053fullpassed/2skipped;lint/types/buildpassed.
+-12GET-onlycorpusUIregressions+14HTTPnew/14ordinarypassed; package behavior itself
+  synthetic, no live decisions/accuracy claim. Owned3120stopped/closed;3100PID48836
+  retained;.next-package-readbackawaitspromotion;nativebrowserunverified.
+- No backend/models/corpuswrites/reprocess/validate/upload/git/supervisor. Existing
+  backend proposals/fullqueue/humangates remain. Report20261106T211136Z.md.
+
+
+## 2026-11-06T21:15:40Z — experimental OCR flag localization
+
+- Latest ~02:00 request handled:source:ocr and ocr_low_confidence now explain scan
+  provenance / numeric-cell verification in RU/KK. No OCR feature enabled or model
+  called. Four pre-fix failures;35 focused/1057 full passed+2 skipped;lint/types/
+  isolated build/restored-config types passed.
+-12 GET-only actual-corpus checks each ordinary3100/new3120;14 HTTP each. OCR flags
+  synthetic, PDF paint simulated; native mobile/keyboard/pixels remain unverified
+  after prior Chrome denial. Owned3120 stopped/130;3100 PID48836 retained.
+- .next-ocr-flags awaits promotion. FieldOut reason and JobStageOut success note
+  still absent in source; previous backend handoff remains. No corpus/backend/model/
+  git/supervisor writes. Existing dirty changes preserved. Report 20261106T211540Z.md.
+
+
+## 2026-11-06T21:18:18Z — validation reset keyboard focus
+
+- Reproduced RU/KK focus falling to body when Reset removes its own button; now focus
+  returns to first filter. Two pre-fix failures;22 focused /1059 full passed+2 skipped;
+  lint/types/isolated .next-validation-reset build/restored-config types/diffcheck pass.
+-12 GET-only actual-corpus DOM checks each ordinary3100/new3120 (6123 findings,
+  selected estimate784 rows), including reset focus;14 HTTP each. Native browser/mobile/
+  keyboard/PDF pixels remain unverified after prior denial. No accuracy claim.
+- Owned3120 stopped/130 and closed;3100PID48836 retained. Build awaits promotion.
+  No backend/model/corpus/reprocess/validate/upload/git/supervisor writes.
+  Existing backend handoffs/fullqueue/gates unchanged. Report20261106T211818Z.md.
+
+
+## 2026-11-06T21:21:43Z — analyzer history keyboard focus
+
+- Final older-history page removed focused button; labelled history now receives
+  focus only for owning request, preserving a user focus move. Two pre-fix RU/KK
+  failures;20focused/1062fullpassed+2skipped;lint/types/isolatedbuildpassed.
+-12GET-onlyrealcorpusDOMchecks each3100/new3120 and14HTTPeachpassed. History
+  focus cases synthetic;nativebrowser/mobile/keyboard/pixels remainunverified.
+- Owned3120stopped/130/closed;3100PID48836retained;.next-history-focus awaits
+  promotion. API FieldOut reason/JobStageOut successnote still absent;handoffs
+  unchanged. Existing dirtywork preserved;no backend/model/corpus/git/supervisor
+  writes. Fullqueue/gatesopen. Report20261106T212143Z.md.
+
+
+## 2026-11-06T21:25:07Z — validation delayed-page focus
+
+- Four pre-fix RU/KK cases confirmed late pagination success/error stole focus
+  from filters. Focus ownership now checked;28finalfocusedpassed. Full1066passed/
+ 2skipped before2extra tests;lint/types/isolatedbuild/restoredconfigtypes passed.
+-12GET-onlyrealcorpuschecks each3100/new3120 (6123findings/784sampledrows), with
+ explicitly delayed actual response and moved focus;14HTTPeach passed. Native
+ browser/mobile/PDFpixel acceptance remains unverified afterprior denial.
+- Owned3120stopped/130/closed;3100PID48836retained;.next-validation-focusawaits
+ promotion. FieldOutreason/JobStageOutsuccessnote still absent;otherhandoffs unchanged.
+ No backend/models/corpus/reprocess/validate/upload/git/supervisorwrites; fullqueue/
+ humangatesopen. Report20261106T212507Z.md.

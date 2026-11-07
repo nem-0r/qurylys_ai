@@ -293,3 +293,35 @@ failure or extraction measurement. Existing GET-only corpus UI regressions pass;
 package/corpus writes were made. A server dependency-revision fence remains proposed
 because target-row sequences alone do not version recomputed requirement facts.
 Evidence: `.orchestrator/codex_reports/20261106T210840Z.md`.
+
+
+### UI follow-up — 2026-11-06T21:11:36Z
+
+Synthetic package-decision fault injection (not a corpus accuracy observation)
+showed that a lost save response followed by failed readback deleted drafts by
+unmounting the report. The UI now retains the report/forms, blocks sending until
+successful readback, and preserves the version fence when the server did commit.
+Four RU/KK committed/uncommitted cases pass; full frontend1053 passed/2 skipped.
+Twelve GET-only real-corpus regression checks also passed against the new build;
+no corpus reprocessing, validation or review writes. Native visual acceptance
+remains unverified. Details: `.orchestrator/codex_reports/20261106T211136Z.md`.
+
+
+### UI follow-up — 2026-11-06T21:15:40Z
+
+Experimental OCR table source/low-confidence flags now have RU/KK explanations;
+no engine score is presented as extraction accuracy. Four synthetic component
+cases cover optional warnings. Existing real-corpus GET-only UI regression:
+12 checks passed against each ordinary/new build (6123 current findings,784 sampled
+BoQ rows); no reprocessing or validation run. OCR flag behavior itself remains
+synthetic evidence because experimental OCR is off. Native mobile/keyboard/PDF
+pixel acceptance remains unverified after the recorded browser environment denial.
+
+
+### UI follow-up — 2026-11-06T21:18:18Z
+
+Resetting validation filters removed the focused reset button and lost keyboard
+position. Fixed by returning focus to the category filter; RU/KK regressions failed
+before the fix and now pass. GET-only mounted UI checks against the current local
+6123-finding snapshot also pass. This is UI behavior evidence, not extraction accuracy
+or native-browser/mobile acceptance. See .orchestrator/codex_reports/20261106T211818Z.md.
