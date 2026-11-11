@@ -2309,3 +2309,15 @@ button.ann-chip { cursor: pointer; }
   .ann-workspace, .ann-sides { grid-template-columns: minmax(0, 1fr); }
   .ann-pdf { position: static; max-height: none; }
 }
+
+/* Identifiers (e.g. guideline version ag-1) must render verbatim: no ligatures, no hyphenation. */
+.ident {
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0, "dlig" 0;
+  hyphens: none;
+  white-space: nowrap;
+}
+.ann-field-error { margin: 0; color: var(--danger); font-size: 0.9em; }
+.ann-comment { width: 100%; resize: vertical; font: inherit; }
+.ann-comment-row td { padding-top: 0; }
+.ann-comment-text { white-space: pre-wrap; }

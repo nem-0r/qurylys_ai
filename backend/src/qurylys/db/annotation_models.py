@@ -150,6 +150,7 @@ class AnnotationLabel(Base):
     guideline_version: Mapped[str] = mapped_column(Text)
     normalization_version: Mapped[str] = mapped_column(String(32))
     rationale: Mapped[str | None] = mapped_column(Text)
+    comment: Mapped[str | None] = mapped_column(Text)  # optional annotator note (migration 0017)
     supersedes_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("annotation_label.id"))
     submitted: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = _now()

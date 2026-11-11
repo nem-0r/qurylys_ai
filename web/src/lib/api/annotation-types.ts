@@ -65,6 +65,8 @@ export interface LabelIn {
   flag: LabelFlag;
   raw_value?: string | null;
   evidence?: AnnotationEvidence | null;
+  /** Optional annotator note, at most 2000 characters. */
+  comment?: string | null;
 }
 export interface LabelsSubmit {
   annotator: string;
@@ -86,6 +88,7 @@ export interface LabelOut {
   mode: AnnotationMode;
   guideline_version: string;
   rationale: string | null;
+  comment: string | null;
   supersedes_id: string | null;
   submitted: boolean;
   created_at: string;
@@ -153,6 +156,7 @@ export interface AdjudicationCreate {
   raw_value?: string | null;
   rationale: string;
   evidence?: AnnotationEvidence | null;
+  comment?: string | null;
 }
 export interface FieldAgreement {
   field_name: string;

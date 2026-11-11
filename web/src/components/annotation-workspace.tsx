@@ -1,16 +1,16 @@
 "use client";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useRef, useState } from "react";
+import { Fragment, useCallback, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError } from "@/lib/api/client";
 import { annotationApi } from "@/lib/api/annotation";
 import type { AnnotationEvidence, AnnotationForm, AnnotatorRole, SystemValues } from "@/lib/api/annotation-types";
 import {
-  BOQ_COLUMNS, cellsFromLabels, labelsFromCells, lineKeysOf, missingToKey, missingUnits, NO_LINES,
-  nextLineKey, pointsEvidence, unitKey, type Cell, type Cells,
+  BOQ_COLUMNS, cellsFromLabels, labelErrorsOf, labelsFromCells, lineKeysOf, missingToKey, missingUnits, NO_LINES,
+  nextLineKey, pointsEvidence, unitKey, type Cell, type Cells, type UnitError,
 } from "@/lib/annotation";
-import { annotationCopy, fieldLabel, rowKindLabel, type AnnotationCopy } from "@/lib/annotation-copy";
+import { annotationCopy, fieldLabel, labelErrorText, rowKindLabel, type AnnotationCopy } from "@/lib/annotation-copy";
 import { formatNumber } from "@/lib/number-format";
 import { AnnotationProblem, problemSlug } from "./annotation-problem";
 import { ErrorState, Loading, PageHeading } from "./feedback";
@@ -18,6 +18,7 @@ import { useI18n } from "./i18n-provider";
 import { PdfViewer, type PdfPick } from "./pdf-viewer";
 import { useDocumentSource } from "./use-document-source";
 import { ModeBadge } from "./annotation-page";
+import { Ident } from "./ident";
 import { Button } from "./ui/button";
 
 const hintFor = (copy: AnnotationCopy, type: string): string | undefined =>
@@ -66,7 +67,7 @@ export function AnnotationWorkspace({ taskId, documentId, annotator, role }: { t
         action={<Link className="button button-outline" href={`/research/annotation/${encodeURIComponent(taskId)}`}>{copy.workspaceBack}</Link>}
       />
       <p className="ann-who">
-        {copy.annotatorLine}: <strong>{annotator}</strong> · {copy.roleLabel}: <strong>{role}</strong> · <ModeBadge mode={form.data.mode} /> · <code>{form.data.guideline_version}</code>
+        {copy.annotatorLine}: <strong>{annotator}</strong> · {copy.roleLabel}: <strong>{role}</strong> · <ModeBadge mode={form.data.mode} /> · <Ident value={form.data.guideline_version} />
       </p>
       <WorkspaceEditor
         key={`${taskId}|${documentId}|${annotator}|${role}`}
@@ -98,6 +99,7 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
   const [nav, setNav] = useState<{ page: number; key: number }>();
   const [missing, setMissing] = useState<string[]>([]);
   const [notice, setNotice] = useState<string>();
+  const [fieldErrors, setFieldErrors] = useState<Record<string, UnitError>>({});
   const [submitted, setSubmitted] = useState(form.submitted);
   const readOnly = submitted;
   // Blind forms never carry system values; ignore them even if a faulty server sent some.
@@ -108,7 +110,14 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
     setCells((current) => ({ ...current, [key]: { ...(current[key] ?? { flag: "value" as const, raw: "" }), ...change } }));
     setMissing([]);
     setNotice(undefined);
+    setFieldErrors((current) => {
+      if (!(key in current)) return current;
+      const rest = { ...current };
+      delete rest[key];
+      return rest;
+    });
   }, []);
+  const errorText = (key: string) => fieldErrors[key] ? labelErrorText(copy, fieldErrors[key].code, fieldErrors[key].message) : undefined;
   const toggle = (key: string, flag: "not_present" | "ambiguous") => {
     const current = cells[key];
     patch(key, { flag: current?.flag === flag ? "value" : flag });
@@ -131,12 +140,14 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
     mutationFn: (final: boolean) => annotationApi.saveLabels(taskId, documentId, { annotator, role, labels: labelsFromCells(cells), submit: final }),
     onSuccess: async (_result, final) => {
       setMissing([]);
+      setFieldErrors({});
       if (final) { setSubmitted(true); setNotice(copy.submittedOk); } else setNotice(copy.draftSaved);
       await client.invalidateQueries({ queryKey: ["annotation-form", taskId, documentId, annotator, role], refetchType: "all" });
       void client.invalidateQueries({ queryKey: ["annotation-task", taskId] });
     },
     onError: (error) => {
       if (error instanceof ApiError && problemSlug(error) === "incomplete-submission") setMissing(error.problem.missing ?? []);
+      if (error instanceof ApiError && problemSlug(error) === "invalid-label") setFieldErrors(labelErrorsOf(error.problem));
     },
     retry: false,
   });
@@ -184,6 +195,8 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
     setMissing([]);
   }
 
+  const saveSlug = save.error ? problemSlug(save.error) : "";
+  const hideGenericProblem = saveSlug === "incomplete-submission" || (saveSlug === "invalid-label" && Object.keys(fieldErrors).length > 0);
   const activeLabel = active ? describeUnit(copy, active) : undefined;
   const activeCell = active ? cells[active] : undefined;
 
@@ -211,20 +224,24 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
                 const flag = cell?.flag ?? "value";
                 const hint = system?.fields.find((f) => f.field_name === field.name);
                 return (
-                  <div key={field.name} className="ann-field" data-invalid={missingKeys.has(key) || undefined}>
+                  <div key={field.name} className="ann-field" data-invalid={missingKeys.has(key) || !!fieldErrors[key] || undefined}>
                     <label htmlFor={`ann-${field.name}`}>{fieldLabel(copy, field.name)}</label>
                     <input
                       id={`ann-${field.name}`} name={field.name} data-unit={key} data-col="v" data-row={index}
                       value={flag === "value" ? (cell?.raw ?? "") : flag === "not_present" ? copy.notPresentCell : copy.ambiguousCell}
-                      readOnly={flag !== "value"} aria-invalid={missingKeys.has(key)} placeholder={hintFor(copy, field.value_type)}
+                      readOnly={flag !== "value"} aria-invalid={missingKeys.has(key) || !!fieldErrors[key]} aria-describedby={fieldErrors[key] ? `ann-err-${field.name}` : undefined} placeholder={hintFor(copy, field.value_type)}
                       onFocus={() => setActive(key)} onChange={(e) => patch(key, { flag: "value", raw: e.target.value })}
                       onKeyDown={(e) => onKeyDown(e, key)}
                     />
+                    {fieldErrors[key] && <p className="ann-field-error" id={`ann-err-${field.name}`} role="alert" data-error-code={fieldErrors[key].code}>{errorText(key)}</p>}
                     <div className="ann-flags">
                       <Button type="button" size="sm" variant="outline" aria-pressed={flag === "not_present"} onClick={() => toggle(key, "not_present")}>{copy.notPresent}</Button>
                       <Button type="button" size="sm" variant="outline" aria-pressed={flag === "ambiguous"} onClick={() => toggle(key, "ambiguous")}>{copy.ambiguous}</Button>
                     </div>
                     <EvidenceChip copy={copy} evidence={cell?.evidence} onGo={goTo} />
+                    <textarea className="ann-comment" name={`comment-${field.name}`} rows={2} maxLength={2000} placeholder={copy.comment}
+                      aria-label={`${copy.commentLabel}: ${fieldLabel(copy, field.name)}`} value={cell?.comment ?? ""}
+                      onChange={(e) => patch(key, { comment: e.target.value })} />
                     {hint && (
                       <p className="ann-hint" data-system-hint>
                         <span className="badge badge-warning"><span>{copy.systemHint}</span></span>{" "}
@@ -250,7 +267,8 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
                     </tr></thead>
                     <tbody>
                       {lines.map((lineKey, row) => (
-                        <tr key={lineKey}>
+                        <Fragment key={lineKey}>
+                        <tr>
                           <th scope="row"><code>{lineKey}</code></th>
                           {form.fields.map((field) => {
                             const key = unitKey(field.name, lineKey);
@@ -258,10 +276,10 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
                             const flag = cell?.flag ?? "value";
                             const label = `${fieldLabel(copy, field.name)} ${lineKey}`;
                             return (
-                              <td key={field.name} data-invalid={missingKeys.has(key) || undefined}>
+                              <td key={field.name} data-invalid={missingKeys.has(key) || !!fieldErrors[key] || undefined}>
                                 {field.name === "row_kind" && flag === "value" ? (
                                   <select aria-label={label} data-unit={key} data-col={field.name} data-row={row} value={cell?.raw ?? ""}
-                                    aria-invalid={missingKeys.has(key)} onFocus={() => setActive(key)} onKeyDown={(e) => onKeyDown(e, key)}
+                                    aria-invalid={missingKeys.has(key) || !!fieldErrors[key]} aria-describedby={fieldErrors[key] ? `ann-err-${key}` : undefined} onFocus={() => setActive(key)} onKeyDown={(e) => onKeyDown(e, key)}
                                     onChange={(e) => patch(key, { flag: "value", raw: e.target.value })}>
                                     <option value="" />
                                     {(form.row_kinds ?? []).map((k) => <option key={k} value={k}>{rowKindLabel(copy, k)}</option>)}
@@ -269,10 +287,11 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
                                 ) : (
                                   <input aria-label={label} data-unit={key} data-col={field.name} data-row={row}
                                     value={flag === "value" ? (cell?.raw ?? "") : flag === "not_present" ? copy.notPresentCell : copy.ambiguousCell}
-                                    readOnly={flag !== "value"} aria-invalid={missingKeys.has(key)}
+                                    readOnly={flag !== "value"} aria-invalid={missingKeys.has(key) || !!fieldErrors[key]} aria-describedby={fieldErrors[key] ? `ann-err-${key}` : undefined}
                                     onFocus={() => setActive(key)} onKeyDown={(e) => onKeyDown(e, key)}
                                     onChange={(e) => patch(key, { flag: "value", raw: e.target.value })} />
                                 )}
+                                {fieldErrors[key] && <p className="ann-field-error" id={`ann-err-${key}`} role="alert" data-error-code={fieldErrors[key].code}>{errorText(key)}</p>}
                                 <span className="ann-cell-flags">
                                   <button type="button" tabIndex={-1} aria-pressed={flag === "not_present"} aria-label={`${copy.notPresentShort}: ${label}`} onClick={() => toggle(key, "not_present")}>∅</button>
                                   <button type="button" tabIndex={-1} aria-pressed={flag === "ambiguous"} aria-label={`${copy.ambiguousShort}: ${label}`} onClick={() => toggle(key, "ambiguous")}>?</button>
@@ -287,6 +306,14 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
                               onClick={() => removeLine(lineKey)}>×</Button>
                           </td>
                         </tr>
+                        <tr className="ann-comment-row">
+                          <td colSpan={form.fields.length + 2}>
+                            <textarea className="ann-comment" name={`comment-${lineKey}`} rows={1} maxLength={2000} placeholder={`${copy.lineComment} ${lineKey}`}
+                              aria-label={`${copy.lineComment} ${lineKey}`} value={cells[unitKey("row_kind", lineKey)]?.comment ?? ""}
+                              onChange={(e) => patch(unitKey("row_kind", lineKey), { comment: e.target.value })} />
+                          </td>
+                        </tr>
+                        </Fragment>
                       ))}
                     </tbody>
                   </table>
@@ -334,7 +361,8 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
               </ul>
             </div>
           )}
-          <AnnotationProblem error={save.error && problemSlug(save.error) === "incomplete-submission" ? null : save.error} />
+          {Object.keys(fieldErrors).length > 0 && <p className="error" role="alert">{copy.errFixFields}</p>}
+          <AnnotationProblem error={hideGenericProblem ? null : save.error} />
           {!readOnly && (
             <div className="ann-actions">
               <Button type="button" variant="outline" disabled={save.isPending} onClick={() => save.mutate(false)}>{save.isPending ? copy.saving : copy.saveDraft}</Button>

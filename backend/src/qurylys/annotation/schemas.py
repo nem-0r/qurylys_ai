@@ -6,7 +6,14 @@ import re
 from dataclasses import dataclass
 
 from qurylys.evaluation.models import BOQ_ALL_FIELDS, CONTRACT_FIELDS
-from qurylys.evaluation.normalize import FIELD_KINDS, normalize
+from qurylys.evaluation.normalize import (
+    CURRENCY_ALIASES,
+    FIELD_KINDS,
+    base_clean,
+    fold_text,
+    normalize,
+    parse_decimal,
+)
 
 CONTRACT_V1 = "contract_v1"
 BOQ_V1 = "boq_v1"
@@ -70,3 +77,37 @@ def label_canonical(field_name: str, raw_value: str) -> str | None:
         value = raw_value.strip().lower()
         return value if value in BOQ_ROW_KINDS else None
     return normalize(field_name, raw_value)
+
+
+_ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_ISO_CURRENCY = re.compile(r"^[A-Z]{3}$")
+_DURATION_CANON = re.compile(r"^DUR:\d+:[DM]:(?:calendar|working|unspecified)$")
+_DATE_HINT = "dd.mm.yyyy, yyyy-mm-dd or '15 марта 2025' / '2025 жылғы 15 наурыз'"
+
+
+def value_error(field_name: str, raw_value: str, canonical: str) -> tuple[str, str] | None:
+    """Type check of a flag=value label against the field's value type, using the SAME
+    normalisers as extraction. Returns ``(code, message)`` or ``None`` when acceptable.
+    Free-text types (party, codes, unit, description) accept anything non-empty."""
+    kind = FIELD_KINDS.get(field_name)
+    if kind == "date":
+        if not _ISO_DATE.match(canonical):
+            return "invalid-date", f"not a date; expected {_DATE_HINT}"
+    elif kind == "decimal":
+        if parse_decimal(raw_value) is None:
+            return "invalid-amount", "not a number; expected e.g. 1 250 000,50 or 1250000.5"
+    elif kind == "currency":
+        key = fold_text(raw_value).replace(".", "").replace(" ", "")
+        if key not in CURRENCY_ALIASES and not _ISO_CURRENCY.match(base_clean(raw_value)):
+            return "invalid-currency", "expected KZT/тенге/теңге/₸ or a 3-letter ISO 4217 code"
+    elif kind == "deadline":
+        date_part = canonical.removeprefix("DATE:") if canonical.startswith("DATE:") else None
+        if not (
+            (date_part is not None and _ISO_DATE.match(date_part))
+            or _DURATION_CANON.match(canonical)
+        ):
+            return (
+                "invalid-deadline",
+                f"expected a date ({_DATE_HINT}) or a duration like '90 календарных дней'",
+            )
+    return None

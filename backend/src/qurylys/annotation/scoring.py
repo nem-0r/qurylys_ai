@@ -315,6 +315,11 @@ def export_lines(db: Session, task_id: uuid.UUID) -> Iterator[str]:
                     "status": info.resolution.status,
                     "flag": info.resolution.flag,
                     "canonical": info.resolution.canonical,
+                    "comments": [
+                        {"role": lab.role, "annotator": lab.annotator, "comment": lab.comment}
+                        for lab in (info.a, info.b, info.adjudication)
+                        if lab is not None and lab.comment
+                    ],
                 }
             )
     for err in comp.errors:

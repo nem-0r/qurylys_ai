@@ -8,6 +8,8 @@ export interface Cell {
   flag: LabelFlag;
   raw: string;
   evidence?: AnnotationEvidence;
+  /** Optional note. For BoQ it is kept on the line's `row_kind` unit (one note per line). */
+  comment?: string;
 }
 export type Cells = Record<string, Cell>;
 
@@ -34,6 +36,7 @@ export function cellsFromLabels(labels: readonly LabelOut[]): Cells {
       flag: label.flag,
       raw: label.flag === "value" ? (label.raw_value ?? "") : "",
       ...(label.evidence ? { evidence: label.evidence } : {}),
+      ...(label.comment ? { comment: label.comment } : {}),
     };
   }
   return cells;
@@ -54,6 +57,7 @@ export function labelsFromCells(cells: Cells): LabelIn[] {
       flag: cell.flag,
       raw_value: cell.flag === "value" ? cell.raw.trim() : null,
       evidence: cell.evidence ?? null,
+      comment: cell.comment?.trim() || null,
     });
   }
   return labels;
@@ -138,4 +142,19 @@ export function loadAdjudicatorName(): string {
 }
 export function saveAdjudicatorName(name: string): void {
   try { localStorage.setItem(ADJUDICATOR_KEY, name); } catch { /* Not remembered in private mode. */ }
+}
+
+export interface UnitError { code: string; message: string }
+/** Per-label errors of a 422 `invalid-label` problem, keyed like cells (`field|lineKey`). */
+export function labelErrorsOf(problem: { errors?: unknown } | undefined): Record<string, UnitError> {
+  const out: Record<string, UnitError> = {};
+  if (!Array.isArray(problem?.errors)) return out;
+  for (const item of problem.errors as unknown[]) {
+    if (typeof item !== "object" || item === null) continue;
+    const e = item as Record<string, unknown>;
+    if (typeof e.field_name !== "string" || typeof e.code !== "string") continue;
+    const key = unitKey(e.field_name, typeof e.line_key === "string" ? e.line_key : "");
+    out[key] ??= { code: e.code, message: typeof e.message === "string" ? e.message : "" };
+  }
+  return out;
 }

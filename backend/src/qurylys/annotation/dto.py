@@ -12,6 +12,7 @@ SchemaName = Literal["contract_v1", "boq_v1"]
 ModeName = Literal["blind", "assisted"]
 AnnotatorRole = Literal["A", "B"]
 FlagName = Literal["value", "not_present", "ambiguous"]
+Comment = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
@@ -103,6 +104,7 @@ class LabelIn(BaseModel):
     flag: FlagName
     raw_value: str | None = Field(default=None, max_length=4000, description="as printed")
     evidence: Evidence | None = None
+    comment: Comment | None = Field(default=None, description="optional annotator note")
 
 
 class LabelsSubmit(BaseModel):
@@ -126,6 +128,7 @@ class LabelOut(_Out):
     mode: ModeName
     guideline_version: str
     rationale: str | None
+    comment: str | None
     supersedes_id: uuid.UUID | None
     submitted: bool
     created_at: datetime
@@ -208,6 +211,7 @@ class AdjudicationCreate(BaseModel):
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)
     ]
     evidence: Evidence | None = None
+    comment: Comment | None = None
 
 
 class FieldAgreementOut(BaseModel):

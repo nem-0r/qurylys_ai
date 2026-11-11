@@ -9,7 +9,6 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
-from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -28,6 +27,7 @@ from qurylys.annotation.schemas import (
     fields_for,
     label_canonical,
     parse_line_key,
+    value_error,
 )
 from qurylys.core.errors import ApiProblem
 from qurylys.db.annotation_models import (
@@ -273,6 +273,7 @@ def label_out(lab: AnnotationLabel) -> dto.LabelOut:
         mode=lab.mode,
         guideline_version=lab.guideline_version,
         rationale=lab.rationale,
+        comment=lab.comment,
         supersedes_id=lab.supersedes_id,
         submitted=lab.submitted,
         created_at=lab.created_at,
@@ -392,8 +393,34 @@ def require_assignment(
 # --- labels ------------------------------------------------------------------------------
 
 
-def _invalid(detail: str, **extra: Any) -> ApiProblem:
-    return ApiProblem(422, "invalid-label", "Invalid label", detail=detail, **extra)
+class LabelError(Exception):
+    """One rejected label; ``save_labels`` collects them all into a single invalid-label 422."""
+
+    def __init__(self, field_name: str, line_key: str, code: str, message: str) -> None:
+        super().__init__(message)
+        self.field_name = field_name
+        self.line_key = line_key
+        self.code = code
+        self.message = message
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "field_name": self.field_name,
+            "line_key": self.line_key,
+            "code": self.code,
+            "message": self.message,
+        }
+
+
+def _invalid_many(errors: list[LabelError]) -> ApiProblem:
+    first = errors[0]
+    where = f"{first.field_name}{'/' + first.line_key if first.line_key else ''}"
+    detail = f"{where}: {first.message}"
+    if len(errors) > 1:
+        detail += f" (+{len(errors) - 1} more)"
+    return ApiProblem(
+        422, "invalid-label", "Invalid label", detail=detail, errors=[e.as_dict() for e in errors]
+    )
 
 
 @dataclass(frozen=True)
@@ -404,38 +431,47 @@ class _Prepared:
     raw_value: str | None
     canonical: str | None
     evidence: dto.Evidence | None
+    comment: str | None = None
 
 
 def _prepare(
     task: AnnotationTask, td: AnnotationTaskDocument, document: Document, li: dto.LabelIn
 ) -> _Prepared:
-    where = f"{li.field_name}{'/' + li.line_key if li.line_key else ''}"
-    if li.field_name not in field_names(task.schema):
-        raise _invalid(f"{where}: unknown field for schema {task.schema}")
+    """Validate one label; raises ``LabelError``. Only flag=value labels get value checks."""
+    f, lk = li.field_name, li.line_key
+
+    def bad(code: str, message: str) -> LabelError:
+        return LabelError(f, lk, code, message)
+
+    if f not in field_names(task.schema):
+        raise bad("unknown-field", f"unknown field for schema {task.schema}")
     if task.schema == CONTRACT_V1:
-        if li.line_key != "":
-            raise _invalid(f"{where}: contract labels have an empty line_key")
+        if lk != "":
+            raise bad("invalid-line-key", "contract labels have an empty line_key")
     else:
-        parsed = parse_line_key(li.line_key)
+        parsed = parse_line_key(lk)
         if parsed is None:
-            raise _invalid(f"{where}: line_key must look like 'p2:r5'")
+            raise bad("invalid-line-key", "line_key must look like 'p2:r5'")
         if parsed[0] not in (td.sampled_pages or []):
-            raise _invalid(f"{where}: page {parsed[0]} is not in the sampled pages")
+            raise bad("page-not-sampled", f"page {parsed[0]} is not in the sampled pages")
     raw = li.raw_value.strip() if li.raw_value is not None else None
     canonical: str | None = None
     if li.flag == FLAG_VALUE:
         if not raw:
-            raise _invalid(f"{where}: flag 'value' needs a non-empty raw_value")
-        canonical = label_canonical(li.field_name, raw)
+            raise bad("value-required", "flag 'value' needs a non-empty raw_value")
+        canonical = label_canonical(f, raw)
         if canonical is None:
-            hint = f" (one of {', '.join(BOQ_ROW_KINDS)})" if li.field_name == "row_kind" else ""
-            raise _invalid(f"{where}: value cannot be normalised{hint}")
+            hint = f" (one of {', '.join(BOQ_ROW_KINDS)})" if f == "row_kind" else ""
+            raise bad("invalid-value", f"value cannot be normalised{hint}")
+        problem = value_error(f, raw, canonical)
+        if problem is not None:
+            raise bad(*problem)
     else:
         raw = None
     pages = document.page_count or document.processed_page_count
     if li.evidence is not None and pages is not None and li.evidence.page_no > pages:
-        raise _invalid(f"{where}: evidence page {li.evidence.page_no} exceeds {pages} pages")
-    return _Prepared(li.field_name, li.line_key, li.flag, raw, canonical, li.evidence)
+        raise bad("evidence-page", f"evidence page {li.evidence.page_no} exceeds {pages} pages")
+    return _Prepared(f, lk, li.flag, raw, canonical, li.evidence, li.comment or None)
 
 
 def _same_content(lab: AnnotationLabel, p: _Prepared) -> bool:
@@ -446,6 +482,7 @@ def _same_content(lab: AnnotationLabel, p: _Prepared) -> bool:
         and lab.evidence_page_no == (ev.page_no if ev else None)
         and (list(lab.evidence_bbox) if lab.evidence_bbox else None) == (ev.bbox if ev else None)
         and lab.evidence_text == (ev.text if ev else None)
+        and lab.comment == p.comment
     )
 
 
@@ -478,6 +515,7 @@ def _new_label(
         guideline_version=task.guideline_version,
         normalization_version=NORMALIZATION_VERSION,
         rationale=rationale,
+        comment=p.comment,
         supersedes_id=supersedes.id if supersedes else None,
         submitted=submitted,
     )
@@ -509,7 +547,9 @@ def _head_to_prepared(lab: AnnotationLabel) -> _Prepared:
             bbox=list(lab.evidence_bbox) if lab.evidence_bbox else None,
             text=lab.evidence_text,
         )
-    return _Prepared(lab.field_name, lab.line_key, lab.flag, lab.raw_value, lab.canonical_value, ev)
+    return _Prepared(
+        lab.field_name, lab.line_key, lab.flag, lab.raw_value, lab.canonical_value, ev, lab.comment
+    )
 
 
 def _missing_for_submit(task: AnnotationTask, effective: set[UnitKey]) -> list[str]:
@@ -526,13 +566,25 @@ def save_labels(
 ) -> dto.LabelsSaved:
     td, document = get_task_document(db, task, document_id)
     require_assignment(db, task, document_id, body.annotator, body.role)
+    # Draft saves validate too: any invalid label rejects the WHOLE request (nothing is saved)
+    # and the response lists every offending label, so the UI can mark them all at once.
     prepared: dict[UnitKey, _Prepared] = {}
+    errors: list[LabelError] = []
     for li in body.labels:
-        p = _prepare(task, td, document, li)
+        try:
+            p = _prepare(task, td, document, li)
+        except LabelError as exc:
+            errors.append(exc)
+            continue
         key = (p.field_name, p.line_key)
         if key in prepared:
-            raise _invalid(f"{p.field_name}/{p.line_key}: duplicate unit in one request")
+            errors.append(
+                LabelError(p.field_name, p.line_key, "duplicate-unit", "duplicate unit in request")
+            )
+            continue
         prepared[key] = p
+    if errors:
+        raise _invalid_many(errors)
     heads = annotator_heads(db, task.id, document_id, body.annotator, body.role)
     effective = {k: _head_to_prepared(h) for k, h in heads.items()}
     effective.update(prepared)
@@ -606,18 +658,22 @@ def adjudicate(db: Session, task: AnnotationTask, body: dto.AdjudicationCreate) 
             "unit-not-disputed",
             "Only disputed units (or earlier adjudications) can be adjudicated",
         )
-    p = _prepare(
-        task,
-        td,
-        document,
-        dto.LabelIn(
-            field_name=key[0],
-            line_key=key[1],
-            flag=body.flag,
-            raw_value=body.raw_value,
-            evidence=body.evidence,
-        ),
-    )
+    try:
+        p = _prepare(
+            task,
+            td,
+            document,
+            dto.LabelIn(
+                field_name=key[0],
+                line_key=key[1],
+                flag=body.flag,
+                raw_value=body.raw_value,
+                evidence=body.evidence,
+                comment=body.comment,
+            ),
+        )
+    except LabelError as exc:
+        raise _invalid_many([exc]) from exc
     row = _new_label(
         task,
         document.id,

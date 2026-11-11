@@ -9,7 +9,7 @@ import { annotationCopy } from "./annotation-copy";
 
 const label = (field: string, flag: LabelOut["flag"], raw: string | null, lineKey = ""): LabelOut => ({
   id: field, document_id: "d", annotator: "Aida", role: "A", field_name: field, line_key: lineKey, flag, raw_value: raw,
-  canonical_value: raw, evidence: null, mode: "blind", guideline_version: "ag-1", rationale: null, supersedes_id: null,
+  canonical_value: raw, evidence: null, mode: "blind", guideline_version: "ag-1", rationale: null, comment: null, supersedes_id: null,
   submitted: false, created_at: "2026-01-01T00:00:00Z",
 });
 
@@ -21,8 +21,8 @@ describe("label state", () => {
       [unitKey("currency")]: { flag: "not_present", raw: "ignored" },
     });
     expect(labels).toEqual([
-      { field_name: "contractor", line_key: "", flag: "value", raw_value: "ТОО «Пример»", evidence: null },
-      { field_name: "currency", line_key: "", flag: "not_present", raw_value: null, evidence: null },
+      { field_name: "contractor", line_key: "", flag: "value", raw_value: "ТОО «Пример»", evidence: null, comment: null },
+      { field_name: "currency", line_key: "", flag: "not_present", raw_value: null, evidence: null, comment: null },
     ]);
   });
   it("round-trips saved labels", () => {

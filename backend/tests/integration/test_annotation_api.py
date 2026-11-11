@@ -278,6 +278,7 @@ def test_labels_and_scores_are_append_only_in_the_database(
         assert s.execute(text("SELECT count(*) FROM annotation_label")).scalar_one() == 8
     for stmt in (
         "UPDATE annotation_label SET raw_value = 'x'",
+        "UPDATE annotation_label SET comment = 'x'",
         "DELETE FROM annotation_label",
         "UPDATE annotation_score_run SET gold_complete = true",
         "DELETE FROM annotation_score_run",
@@ -581,6 +582,127 @@ def test_validation_and_problem_json_errors(
         "annotator": "boss", "unit": {"document_id": d1, "field_name": "currency"},
         "flag": "value", "raw_value": "KZT", "rationale": "x",
     }), 409, "unit-not-disputed")  # fmt: skip
+
+
+def test_value_validation_comments_and_export(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    d1 = process_contract(client, project_id, session_factory, storage, "contract_ru")
+    tid = make_task(client, project_id, [d1], "contract_v1")["id"]
+    assign(client, tid, d1)
+
+    # "вчера" as a date is rejected, for drafts as well; the whole request saves nothing
+    bad = contract_labels(
+        {
+            "contract_date": {"raw_value": "вчера"},
+            "total_amount": {"raw_value": "много"},
+            "currency": {"raw_value": "рупии подряд 1"},
+            "completion_deadline": {"raw_value": "скоро"},
+        }
+    )
+    for submit in (False, True):
+        body = assert_problem(
+            post_labels(client, tid, d1, "ann-a", "A", bad, submit=submit), 422, "invalid-label"
+        )
+        errors = {e["field_name"]: e["code"] for e in body["errors"]}
+        assert errors == {
+            "contract_date": "invalid-date",
+            "total_amount": "invalid-amount",
+            "currency": "invalid-currency",
+            "completion_deadline": "invalid-deadline",
+        }
+        assert all(e["line_key"] == "" and e["message"] for e in body["errors"])
+    form = client.get(
+        f"{EVAL}/tasks/{tid}/documents/{d1}/form", params={"annotator": "ann-a", "role": "A"}
+    ).json()
+    assert form["labels"] == []
+
+    # not_present / ambiguous need no value (even with an unparseable one, it is dropped)
+    ok = post_labels(
+        client, tid, d1, "ann-a", "A",
+        [{"field_name": "contract_date", "flag": "ambiguous", "raw_value": "вчера",
+          "comment": "  две даты на стр. 1  "}],
+        submit=False,
+    )  # fmt: skip
+    assert ok.status_code == 201
+    assert ok.json()["saved"][0]["comment"] == "две даты на стр. 1"
+
+    # KK/RU forms accepted; comment survives, and changing only the comment appends a row
+    kk = contract_labels(
+        {
+            "contract_date": {"raw_value": "2025 жылғы 15 наурыз", "comment": "kk"},
+            "currency": {"raw_value": "₸"},
+            "completion_deadline": {"raw_value": "90 күнтізбелік күн"},
+            "total_amount": {"raw_value": "1 250 000,50"},
+        }
+    )
+    r = post_labels(client, tid, d1, "ann-a", "A", kk)
+    assert r.status_code == 201, r.text
+    saved = {x["field_name"]: x for x in r.json()["saved"]}
+    assert saved["contract_date"]["canonical_value"] == "2025-03-15"
+    assert saved["contract_date"]["comment"] == "kk"
+    assert saved["currency"]["canonical_value"] == "KZT"
+    assert saved["completion_deadline"]["canonical_value"] == "DUR:90:D:calendar"
+    kk2 = [dict(x) for x in kk]
+    kk2[1]["comment"] = "changed"
+    again = post_labels(client, tid, d1, "ann-a", "A", kk2)
+    (changed,) = again.json()["saved"]
+    assert changed["field_name"] == "contract_date" and changed["comment"] == "changed"
+
+    # too long comment -> validation-error
+    long_c = contract_labels({"customer": {"comment": "x" * 2001}})
+    assert_problem(post_labels(client, tid, d1, "ann-a", "A", long_c), 422, "validation-error")
+
+    # B disagrees on customer with a comment; adjudicator (with comment) appears in dispute + export
+    assign_b = contract_labels({"customer": {"raw_value": "ТОО «Иное»", "comment": "B note"}})
+    assert post_labels(client, tid, d1, "ann-b", "B", assign_b).status_code == 201
+    (dispute,) = [
+        x
+        for x in client.get(f"{EVAL}/tasks/{tid}/disputes").json()
+        if x["unit"]["field_name"] == "customer"
+    ]
+    assert dispute["b"]["comment"] == "B note" and dispute["a"]["comment"] is None
+    unit = dispute["unit"]
+    adj = {"annotator": "boss", "unit": unit, "flag": "value", "raw_value": "ТОО «Демо Строй»",
+           "rationale": "header", "comment": "checked scan"}  # fmt: skip
+    r = client.post(f"{EVAL}/tasks/{tid}/adjudications", json=adj)
+    assert r.status_code == 201 and r.json()["comment"] == "checked scan"
+
+    lines = [json.loads(x) for x in client.get(f"{EVAL}/tasks/{tid}/export").text.splitlines()]
+    gold = {x["field_name"]: x for x in lines if x["type"] == "gold"}
+    assert {(c["role"], c["comment"]) for c in gold["customer"]["comments"]} >= {
+        ("B", "B note"),
+        ("adjudicator", "checked scan"),
+    }
+    assert gold["contract_date"]["comments"] == [
+        {"role": "A", "annotator": "ann-a", "comment": "changed"}
+    ]
+    assert gold["currency"]["comments"] == []
+
+
+def test_adjudication_value_is_validated(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    d1 = process_contract(client, project_id, session_factory, storage, "contract_ru")
+    tid = make_task(client, project_id, [d1], "contract_v1")["id"]
+    assign(client, tid, d1)
+    assert post_labels(client, tid, d1, "ann-a", "A", contract_labels()).status_code == 201
+    b = contract_labels({"contract_date": {"raw_value": "16.03.2025"}})
+    assert post_labels(client, tid, d1, "ann-b", "B", b).status_code == 201
+    unit = {"document_id": d1, "field_name": "contract_date", "line_key": ""}
+    r = client.post(
+        f"{EVAL}/tasks/{tid}/adjudications",
+        json={"annotator": "boss", "unit": unit, "flag": "value", "raw_value": "вчера",
+              "rationale": "x"},
+    )  # fmt: skip
+    body = assert_problem(r, 422, "invalid-label")
+    assert body["errors"][0]["code"] == "invalid-date"
 
 
 def test_annotation_migration_matches_registered_models(engine: Any) -> None:

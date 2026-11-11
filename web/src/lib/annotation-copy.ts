@@ -152,6 +152,15 @@ const pairs = {
   missingMore: ["Показана часть списка.", "Тізімнің бір бөлігі көрсетілген."],
   missingNoLines: ["Добавьте и разметьте хотя бы одну строку.", "Кемінде бір жолды қосып, белгілеңіз."],
   invalidValue: ["Значение не удалось нормализовать. Проверьте формат.", "Мәнді қалыпқа келтіру мүмкін болмады. Пішімін тексеріңіз."],
+  comment: ["Комментарий (необязательно)", "Пікір (міндетті емес)"],
+  lineComment: ["Комментарий к строке", "Жолға пікір"],
+  commentLabel: ["Комментарий", "Пікір"],
+  errInvalid_date: ["Это не дата. Примеры: 15.03.2025, 2025-03-15, 15 марта 2025.", "Бұл күн емес. Мысалы: 15.03.2025, 2025-03-15, 2025 жылғы 15 наурыз."],
+  errInvalid_amount: ["Это не число. Пример: 1 250 000,50.", "Бұл сан емес. Мысалы: 1 250 000,50."],
+  errInvalid_currency: ["Неизвестная валюта. Укажите тенге, ₸, KZT или трёхбуквенный код ISO.", "Валюта белгісіз. Теңге, ₸, KZT немесе үш әріпті ISO кодын көрсетіңіз."],
+  errInvalid_deadline: ["Не срок. Укажите дату или срок, например 90 календарных дней.", "Мерзім емес. Күнді немесе мерзімді көрсетіңіз, мысалы 90 күнтізбелік күн."],
+  errInvalid_other: ["Значение не принято. Проверьте формат.", "Мән қабылданбады. Пішімін тексеріңіз."],
+  errFixFields: ["Исправьте отмеченные поля. Ничего не сохранено.", "Белгіленген өрістерді түзетіңіз. Ештеңе сақталмады."],
   loadingForm: ["Загрузка формы…", "Пішін жүктелуде…"],
   loadingDocument: ["Загрузка документа…", "Құжат жүктелуде…"],
   pdfFailed: ["Не удалось загрузить PDF.", "PDF жүктеу мүмкін болмады."],
@@ -284,4 +293,11 @@ export function fieldLabel(copy: AnnotationCopy, name: string): string {
 }
 export function rowKindLabel(copy: AnnotationCopy, kind: string): string {
   return (copy as unknown as Record<string, string>)[`kind_${kind}`] ?? kind;
+}
+
+/** Localized text of one per-label `invalid-label` code; unknown codes keep the server wording. */
+export function labelErrorText(copy: AnnotationCopy, code: string, serverMessage: string): string {
+  const known = (copy as unknown as Record<string, string | undefined>)[`errInvalid_${code.replace(/^invalid-/, "")}`];
+  if (known) return known;
+  return code.startsWith("invalid-") ? copy.errInvalid_other : serverMessage || copy.errInvalid_other;
 }

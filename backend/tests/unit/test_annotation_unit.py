@@ -314,3 +314,106 @@ def test_dto_rejects_bad_input() -> None:
         }
     )
     assert body.mode == "blind" and body.guideline_version == "ag-1" and body.boq_sample_pages == 2
+
+
+# --- value validation per value type (flag=value labels only) -------------------------------
+
+from qurylys.annotation.schemas import value_error  # noqa: E402
+
+
+def _ok(field: str, raw: str) -> bool:
+    canonical = label_canonical(field, raw)
+    assert canonical is not None
+    return value_error(field, raw, canonical) is None
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["15.03.2025", "2025-03-15", "15 марта 2025", "15 Марта 2025 г.", "2025 жылғы 15 наурыз"],
+)
+def test_date_accepts_supported_forms(raw: str) -> None:
+    assert _ok("contract_date", raw)
+
+
+@pytest.mark.parametrize(
+    "raw", ["вчера", "15.03.25", "31.02.2025", "марта 2025", "15 мартобря 2025"]
+)
+def test_date_rejects_garbage(raw: str) -> None:
+    err = value_error("contract_date", raw, label_canonical("contract_date", raw) or raw)
+    assert err is not None and err[0] == "invalid-date"
+
+
+@pytest.mark.parametrize(
+    "raw", ["1 250 000,00", "1250000.5", "1,250,000.50", "100", "1 250 000 тенге"]
+)
+def test_amount_accepts(raw: str) -> None:
+    assert _ok("total_amount", raw)
+
+
+@pytest.mark.parametrize("raw", ["много", "12abc", "1 2 3", "1,2,3"])
+def test_amount_rejects(raw: str) -> None:
+    code = value_error("total_amount", raw, label_canonical("total_amount", raw) or raw)
+    assert code is not None and code[0] == "invalid-amount"
+
+
+def test_boq_numeric_columns_validated() -> None:
+    for f in ("quantity", "unit_price", "line_total"):
+        assert _ok(f, "12,5")
+        err = value_error(f, "abc", label_canonical(f, "abc") or "abc")
+        assert err is not None and err[0] == "invalid-amount"
+
+
+@pytest.mark.parametrize("raw", ["KZT", "kzt", "тенге", "теңге", "₸", "тг", "USD", "eur", "RUB"])
+def test_currency_accepts(raw: str) -> None:
+    assert _ok("currency", raw)
+
+
+@pytest.mark.parametrize("raw", ["доллары США тут", "12", "tenge1", "KZ", "ABCD"])
+def test_currency_rejects(raw: str) -> None:
+    err = value_error("currency", raw, label_canonical("currency", raw) or raw)
+    assert err is not None and err[0] == "invalid-currency"
+
+
+def test_currency_symbol_and_word_normalise_to_kzt() -> None:
+    assert {label_canonical("currency", x) for x in ("₸", "тенге", "теңге", "KZT")} == {"KZT"}
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "31.12.2025",
+        "до 31 декабря 2025",
+        "90 календарных дней",
+        "120 рабочих дней",
+        "90 күнтізбелік күн",
+        "60 жұмыс күні",
+        "6 месяцев",
+    ],
+)
+def test_deadline_accepts(raw: str) -> None:
+    assert _ok("completion_deadline", raw)
+
+
+@pytest.mark.parametrize("raw", ["скоро", "через пару дней", "30-90 дней", "в срок"])
+def test_deadline_rejects(raw: str) -> None:
+    err = value_error(
+        "completion_deadline", raw, label_canonical("completion_deadline", raw) or raw
+    )
+    assert err is not None and err[0] == "invalid-deadline"
+
+
+def test_free_text_fields_not_type_checked() -> None:
+    for f, raw in (
+        ("customer", "ТОО «Демо»"),
+        ("contract_number", "15/СМР-2025"),
+        ("unit", "что-то"),
+    ):
+        assert _ok(f, raw)
+
+
+def test_label_in_comment_trimmed_and_capped() -> None:
+    li = dto.LabelIn(field_name="currency", flag="not_present", comment="  note  ")
+    assert li.comment == "note"
+    with pytest.raises(ValidationError):
+        dto.LabelIn(field_name="currency", flag="not_present", comment="x" * 2001)
+    assert dto.LabelIn(field_name="currency", flag="ambiguous", comment="x" * 2000).comment

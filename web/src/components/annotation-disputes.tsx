@@ -52,6 +52,7 @@ function LabelColumn({ title, label }: { title: string; label: LabelOut | null }
           <div><dt>{copy.flag}</dt><dd>{copy[FLAG_KEY[label.flag]]}</dd></div>
           {label.flag === "value" && <div><dt>{copy.valueLabel}</dt><dd><code>{label.raw_value}</code></dd></div>}
           {label.flag === "value" && <div><dt>{copy.canonical}</dt><dd><code>{label.canonical_value ?? "—"}</code></dd></div>}
+          {label.comment && <div><dt>{copy.commentLabel}</dt><dd className="ann-comment-text">{label.comment}</dd></div>}
           {label.evidence && <div><dt>{copy.evidence}</dt><dd>{copy.evidencePage} {label.evidence.page_no}{label.evidence.bbox ? ` · ${copy.evidenceBbox}` : ""}{label.evidence.text ? <> · <q>{label.evidence.text}</q></> : null}</dd></div>}
         </dl>
       )}

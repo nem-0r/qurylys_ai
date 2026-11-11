@@ -258,7 +258,7 @@ describe("submit validation flow", () => {
     await fill(unit("contract_number|"), "12-А");
     await click(byText("button", "Сохранить черновик"));
     expect(labelPosts()[0].body.submit).toBe(false);
-    expect(labelPosts()[0].body.labels).toEqual([{ field_name: "contract_number", line_key: "", flag: "value", raw_value: "12-А", evidence: null }]);
+    expect(labelPosts()[0].body.labels).toEqual([{ field_name: "contract_number", line_key: "", flag: "value", raw_value: "12-А", evidence: null, comment: null }]);
     await fillAll();
     const notPresent = [...document.querySelectorAll<HTMLElement>("button")].filter((b) => b.textContent === "Нет в документе / Құжатта жоқ");
     await click(notPresent[5]);
@@ -305,6 +305,88 @@ describe("submit validation flow", () => {
   });
 });
 
+describe("comments, per-field errors and verbatim identifiers", () => {
+  const invalidLabel = (errors: unknown[]) => ({ status: 422, body: { type: "https://x/problems/invalid-label", title: "Invalid label", status: 422, detail: "contract_date: not a date", errors } });
+  it("renders the guideline version verbatim with an ASCII hyphen (never an en dash)", async () => {
+    formRoute(contractForm());
+    await show(workspaceEl());
+    const ident = document.querySelector("code.ident")!;
+    expect(ident.textContent).toBe("ag-1");
+    expect(ident.textContent).not.toMatch(/[\u2010-\u2015\u2212]/);
+    expect(ident.getAttribute("translate")).toBe("no");
+  });
+  it("sends a per-field comment and restores saved comments", async () => {
+    formRoute(contractForm());
+    await show(workspaceEl());
+    await fill(unit("contract_number|"), "12-А");
+    await fill(document.querySelector('textarea[name="comment-contract_number"]')!, "  две редакции  ");
+    await click(byText("button", "Сохранить черновик"));
+    expect(labelPosts()[0].body.labels[0]).toMatchObject({ field_name: "contract_number", comment: "две редакции" });
+    await act(async () => root.unmount());
+    client.clear();
+    root = createRoot(host);
+    const saved = { id: "l1", document_id: "d1", annotator: "Aida", role: "A" as const, field_name: "contract_number", line_key: "", flag: "value" as const, raw_value: "12", canonical_value: "12", evidence: null, mode: "blind" as const, guideline_version: "ag-1", rationale: null, comment: "из сохранённого", supersedes_id: null, submitted: false, created_at: "2026-11-11T10:00:00Z" };
+    formRoute(contractForm({ labels: [saved] }));
+    await show(workspaceEl());
+    expect((document.querySelector('textarea[name="comment-contract_number"]') as HTMLTextAreaElement).value).toBe("из сохранённого");
+  });
+  it("BoQ: one comment per line is stored on the row_kind label of that line", async () => {
+    formRoute(boqForm());
+    await show(workspaceEl());
+    await click(byText("button", "Добавить строку"));
+    await fill(document.querySelector('textarea[name="comment-p2:r1"]')!, "строка нечитаема");
+    await click(byText("button", "Сохранить черновик"));
+    const labels = labelPosts()[0].body.labels;
+    expect(labels).toEqual([expect.objectContaining({ field_name: "row_kind", line_key: "p2:r1", comment: "строка нечитаема" })]);
+  });
+  it("marks the offending fields with localized messages (RU) and clears one on edit", async () => {
+    formRoute(contractForm());
+    const base = router;
+    router = (c) => c.method === "POST" && c.url.includes("/labels")
+      ? invalidLabel([
+          { field_name: "contract_date", line_key: "", code: "invalid-date", message: "not a date" },
+          { field_name: "total_amount", line_key: "", code: "invalid-amount", message: "not a number" },
+        ])
+      : base(c);
+    await show(workspaceEl());
+    await fill(unit("contract_date|"), "вчера");
+    await fill(unit("total_amount|"), "много");
+    await click(byText("button", "Сохранить черновик"));
+    const date = document.getElementById("ann-err-contract_date")!;
+    expect(date.textContent).toContain("Это не дата");
+    expect(date.getAttribute("data-error-code")).toBe("invalid-date");
+    expect(document.getElementById("ann-err-total_amount")!.textContent).toContain("Это не число");
+    expect(unit("contract_date|").getAttribute("aria-invalid")).toBe("true");
+    expect(unit("contract_date|").getAttribute("aria-describedby")).toBe("ann-err-contract_date");
+    expect(document.body.textContent).toContain("Ничего не сохранено");
+    expect(document.body.textContent).not.toContain("Значение не удалось нормализовать");
+    await fill(unit("contract_date|"), "15.03.2025");
+    expect(document.getElementById("ann-err-contract_date")).toBeNull();
+    expect(document.getElementById("ann-err-total_amount")).not.toBeNull();
+  });
+  it("renders field errors in KK and next to BoQ cells", async () => {
+    formRoute(boqForm());
+    const base = router;
+    router = (c) => c.method === "POST" && c.url.includes("/labels")
+      ? invalidLabel([{ field_name: "quantity", line_key: "p2:r1", code: "invalid-amount", message: "x" }])
+      : base(c);
+    await show(workspaceEl(), "kk");
+    await click(byText("button", "Жол қосу"));
+    await fill(unit("quantity|p2:r1"), "abc");
+    await click(byText("button", "Жобаны сақтау"));
+    const error = document.getElementById("ann-err-quantity|p2:r1");
+    expect(error?.textContent).toContain("Бұл сан емес");
+  });
+  it("shows A/B comments in disputes", async () => {
+    const lab = (role: "A" | "B", comment: string | null) => ({ id: role, document_id: "d1", annotator: role, role, field_name: "customer", line_key: "", flag: "value" as const, raw_value: "x", canonical_value: "x", evidence: null, mode: "blind" as const, guideline_version: "ag-1", rationale: null, comment, supersedes_id: null, submitted: true, created_at: "2026-11-11T10:00:00Z" });
+    const dispute: Dispute = { unit: { document_id: "d1", field_name: "customer", line_key: "" }, a: lab("A", null), b: lab("B", "печать нечёткая") };
+    await show(createElement(DisputeCard, { taskId: "t1", dispute, filename: "c.pdf", adjudicator: "Arbiter" }));
+    const sides = document.querySelectorAll(".ann-side");
+    expect(sides[0].textContent).not.toContain("Комментарий");
+    expect(sides[1].textContent).toContain("печать нечёткая");
+  });
+});
+
 describe("keyboard and evidence", () => {
   it("Enter moves to the next field, Alt+0 / Alt+/ toggle flags", async () => {
     formRoute(contractForm());
@@ -335,13 +417,13 @@ describe("keyboard and evidence", () => {
     expect(labelPosts()[0].body.labels[0].evidence).toEqual({ page_no: 3, bbox: [10, 20, 110, 60] });
   });
   it("BoQ grid: add a line, Enter goes down a row, saved lines cannot be removed, gaps use per-line keys", async () => {
-    const saved = { id: "l1", document_id: "d1", annotator: "Aida", role: "A" as const, field_name: "item_code", line_key: "p2:r1", flag: "value" as const, raw_value: "1.1", canonical_value: "1.1", evidence: null, mode: "blind" as const, guideline_version: "ag-1", rationale: null, supersedes_id: null, submitted: false, created_at: "2026-11-11T10:00:00Z" };
+    const saved = { id: "l1", document_id: "d1", annotator: "Aida", role: "A" as const, field_name: "item_code", line_key: "p2:r1", flag: "value" as const, raw_value: "1.1", canonical_value: "1.1", evidence: null, mode: "blind" as const, guideline_version: "ag-1", rationale: null, comment: null, supersedes_id: null, submitted: false, created_at: "2026-11-11T10:00:00Z" };
     formRoute(boqForm({ labels: [saved] }));
     await show(workspaceEl());
-    expect(document.querySelectorAll("tbody tr")).toHaveLength(1);
+    expect(document.querySelectorAll("tbody tr:not(.ann-comment-row)")).toHaveLength(1);
     expect((document.querySelector('[aria-label="Удалить строку p2:r1"]') as HTMLButtonElement).disabled).toBe(true);
     await click(byText("button", "Добавить строку"));
-    expect(document.querySelectorAll("tbody tr")).toHaveLength(2);
+    expect(document.querySelectorAll("tbody tr:not(.ann-comment-row)")).toHaveLength(2);
     expect(unit("row_kind|p2:r2").value).toBe("item");
     expect(document.activeElement).toBe(unit("item_code|p2:r2"));
     unit("item_code|p2:r1").focus();
@@ -353,12 +435,12 @@ describe("keyboard and evidence", () => {
     expect(items).toContain("Ед. изм. · p2:r1");
     expect(items).toContain("Сумма по строке · p2:r2");
     await click(document.querySelector('[aria-label="Удалить строку p2:r2"]'));
-    expect(document.querySelectorAll("tbody tr")).toHaveLength(1);
+    expect(document.querySelectorAll("tbody tr:not(.ann-comment-row)")).toHaveLength(1);
   });
 });
 
 describe("adjudication", () => {
-  const lab = (role: "A" | "B", raw: string) => ({ id: role, document_id: "d1", annotator: role === "A" ? "Aida" : "Bek", role, field_name: "customer", line_key: "", flag: "value" as const, raw_value: raw, canonical_value: raw.toLowerCase(), evidence: { page_no: 2 }, mode: "blind" as const, guideline_version: "ag-1", rationale: null, supersedes_id: null, submitted: true, created_at: "2026-11-11T10:00:00Z" });
+  const lab = (role: "A" | "B", raw: string) => ({ id: role, document_id: "d1", annotator: role === "A" ? "Aida" : "Bek", role, field_name: "customer", line_key: "", flag: "value" as const, raw_value: raw, canonical_value: raw.toLowerCase(), evidence: { page_no: 2 }, mode: "blind" as const, guideline_version: "ag-1", rationale: null, comment: null as string | null, supersedes_id: null, submitted: true, created_at: "2026-11-11T10:00:00Z" });
   const dispute: Dispute = { unit: { document_id: "d1", field_name: "customer", line_key: "" }, a: lab("A", "ТОО А"), b: lab("B", "ТОО Б") };
   const card = (adjudicator = "Arbiter") => createElement(DisputeCard, { taskId: "t1", dispute, filename: "contract_ru.pdf", adjudicator });
   it("shows A and B side by side and requires a rationale before anything is sent", async () => {

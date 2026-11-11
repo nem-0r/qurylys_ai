@@ -15,6 +15,7 @@ import { AnnotationProblem } from "./annotation-problem";
 import { DisplayDate } from "./display-date";
 import { ErrorState, Loading, PageHeading } from "./feedback";
 import { useI18n } from "./i18n-provider";
+import { Ident } from "./ident";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 
@@ -49,7 +50,7 @@ export function AnnotationTaskPage({ taskId }: { taskId: string }) {
       />
       <dl className="config-grid">
         <div><dt>{copy.mode}</dt><dd><ModeBadge mode={data.mode} /></dd></div>
-        <div><dt>{copy.guidelineVersion}</dt><dd><code>{data.guideline_version}</code></dd></div>
+        <div><dt>{copy.guidelineVersion}</dt><dd><Ident value={data.guideline_version} /></dd></div>
         <div><dt>{copy.created}</dt><dd><DisplayDate value={data.created_at} /></dd></div>
         <div><dt>{copy.progress}</dt><dd className="tabular-nums">
           {formatNumber(p.docs)} {copy.docsCount} · {copy.byA} {formatNumber(p.labelled_by_A)} · {copy.byB} {formatNumber(p.labelled_by_B)} · {copy.disputed} {formatNumber(p.disputed)} · {copy.resolved} {formatNumber(p.resolved)}
