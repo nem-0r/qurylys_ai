@@ -93,3 +93,147 @@ LangChain tools + tool-calling eval; LangGraph review with interrupt/checkpoint;
 - 2026-11-06 21:40 real-docs: commits 067e354 (contract rules), c62a5e2+f4ad0f1 (BoQ range/grouping/schema/doc-type gating), 7b28bbf (UI flags). reprocess2 101/101 terminal, 0 FAILED (baseline 16). Open: local-estimate form misclassified as summary (agent running), summary estimates surfaced; Codex at limit until ~01:14.
 - 2026-11-06 22:20 2085d1c local-estimate form + summary rows. reprocess3: 101/101, 0 FAILED, 87 COMPLETED/14 PARTIAL; complete items 11115 (10336 consistent); zero-line estimates 23->7. Validation 41477 findings (90% of 8304 line_arithmetic = whole-tenge rounding) -> noise-reduction agent running.
 - 2026-11-06 23:40 3de6f4c validation noise, 7d4e3e8 per-doc carry-forward, 16bed54 bulk persist (941s->2s). Real project revalidation 140s: 29917 findings = 10270 fresh + 19647 carried from 14 permanently-partial docs (page cap/scanned) -> page-scoped carry-forward agent running.
+- 2026-11-07 00:35 9dd3128 cost_component; reprocess4 101/101 0 FAILED; validation 7229/88 err 8.4s; 7d12abd eval report. Agent: borderless unit overflow/signature rows/thousand evidence.
+- 2026-11-07 00:56 4f50e32 tables unit overflow/signature/thousand evidence; reprocess5 0 FAILED, validation 6123/88 err 7.6s; index 99/101 (1270-page doc fails -> agent).
+- 2026-11-07 01:10 b7c7fc8 large-doc partial indexing; all 101 indexed (9845 chunks). Retrieval smoke on real corpus: 8 RU/KK queries, term in 5/5 top hits each, page_no on all.
+
+- 2026-11-06T20:20:36Z Codex: real-document UI counters/flags/schema grouping/summary rows/cost
+  units and precision details implemented.990unitpassed+2skipped;lint/types/build;4GET-only
+  real-corpusRU/KKchecks and14HTTPnew/14ordinarypassed. Build.next-real-ui awaitingpromotion;
+  owned3120closed. Validation server-wide filters absent; stageinfo/not_foundUIpending.
+  Report20261106T202036Z.md; no reprocess/validation/model/backendwrites.
+
+- 2026-11-06T20:28:01Z Codex: server-wide validation filters wired in RU/KK with pinned/cancelled pagination,
+  mock parity and honest global counters.998unitpassed+2skipped;lint/types/build;6GET-onlyrealUI
+  checks ordinary/new and14HTTPeach. Owned3120closed;new.next-validation-filtersawaitspromotion.
+  Fieldreason/stage-successnoteAPIhandoff remains; report20261106T202801Z.md.
+
+- 2026-11-06T20:31:26Z Codex: validation list/deep-link GET cancellation fixed (two pre-fix
+  counterexamples);35focused/1001fullpassed+2skipped,lint/types/build;6actualGET-onlyRU/KK
+  real-corpuschecks+14HTTPnew/14ordinary. Owned3120closed;.next-validation-cancelawaits
+  promotion;browservisualacceptanceunverified. Report20261106T203126Z.md.
+
+- 2026-11-06T20:35:20Z Codex: remaining F-20 finding review controls named;23existing
+  lifecycle tests/lint/types/isolatedbuildpass;2GET-only real-projectRU/KKdialogchecks and
+ 14HTTPnew/14ordinarypass. Owned3120stopped;build.next-finding-formawaitspromotion;
+  nativebrowseracceptanceopen. Report20261106T203520Z.md.
+
+- 2026-11-06T20:39:11Z Codex: analyzer stale field/row links explicitRU/KK;4pre-fixfailures,
+  30focused/1006fullpassed+2skipped,lint/types/build;8GET-onlyrealUIordinary/8new+14HTTPeach.
+  Owned3120closed;.next-source-linkawaitspromotion;browserpixelsunverified. Report20261106T203911Z.md.
+
+- 2026-11-06T20:44:08Z Codex: PDF source focus once per selection, preserving zoom/resize/
+  manual-navigation controls.4pre-fixfailures;46focused/1014fullpassed+2skipped,lint/types/
+  buildpass;10GET-onlyactualcorpusUIchecks eachordinary/new+14HTTPeach. PDF paint simulated;
+  nativeacceptanceopen. Owned3120closed;.next-pdf-focusawaitspromotion;report20261106T204408Z.md.
+
+- 2026-11-06T20:48:05Z Codex: directRU/KKPDFpagejump withbounds andfocus/source
+  preservation;8prefeaturefailures,54focused/1022fullpassed+2skipped;lint/types/buildpass.
+ 10GET-onlycorpusUI/14HTTPnew/14ordinarypass;owned3120closed;.next-pdf-jumpawaits
+  promotion;nativebrowseracceptanceunverified. Report20261106T204805Z.md.
+
+- 2026-11-06T20:52:15Z Codex: unavailablePDFsourcepage nowexplicitRU/KK afteractualbounds;
+  9prefixtestfailures;63focused/1031fullpassed+2skipped;lint/types/buildpass;10GET-only
+  actualDTOchecks/simulatedPDFpaint and14HTTPeachnew/ordinarypass. Owned3120closed;
+  .next-pdf-source-boundsawaitspromotion;nativeacceptanceopen. Report20261106T205215Z.md.
+
+- 2026-11-06T21:01:58Z Codex: known field-review history preserved during concurrent
+  newer pagination;2pre-fixcases/17focusedpassed. Initialfullsuite10timeouts under
+  concurrentbuild; final2workerfull1043passed+2skipped;lint/types/buildpassed.
+  12GET-onlycorpusUI+14HTTPnew/14ordinarypass;owned3120closed;promotion/browserpending.
+  Report20261106T210158Z.md;backend/model/corpuswritesabsent;fullqueueopen.
+- 2026-11-07 02:00 4b08a90 OCR tables experimental (off). 43fabba Codex web (number formatter, flags, summary rows); 3100 promoted; validation UI shows 6 123.
+
+- 2026-11-06T21:11:36Z Codex: package failed reconciliation preserves mounted row
+  drafts; RU/KK uncertainty and send fence until successful GET; committed version
+  changes retain context fence.2pre-fixfailures/4finalcases;1053passed+2skipped;
+  lint/types/buildpass;12GET-onlycorpusUI+14HTTPnew/14ordinarypass;owned3120closed;
+  .next-package-readbackawaitspromotion;nativebrowserunverified. Report20261106T211136Z.
+
+- 2026-11-06T21:15:40Z Codex: RU/KK experimental OCR source/low-confidence flags localized;4 pre-fix failures/35 focused/1057 full passed+2 skipped;lint/types/isolated build pass.12 GET-only real-corpus checks each ordinary/new+14 HTTP each;owned3120 stopped; .next-ocr-flags awaits promotion;native browser acceptance open. Report 20261106T211540Z.md.
+
+- 2026-11-06T21:25:07Z Codex: delayed validation pagination preserves moved focus;
+ 4pre-fixfailures/28finalfocusedpassed;1066fullpassed+2skipped before2extra tests;
+ lint/types/isolatedbuildpassed;12GET-onlycorpus+14HTTPeachordinary/newpassed.
+ Owned3120closed;buildawaitspromotion;nativeacceptanceopen. Report20261106T212507Z.md.
+
+- 2026-11-07T08:53:04Z Codex: final history-page keyboard retry focus fixed;
+  2pre-fix/24focused/1072fullpass+2skip;lint/types/isolatedbuild passed;12GET-only
+  corpusUI+14HTTP ordinary3100pass. Initial pausedrun22failures retained. Integrated
+  independently by orchestrator87e10a8;noCodexcommit/server. Nativeacceptanceopen.
+  Report20261107T085304Z.md;fullqueue/gates remain.
+
+- 2026-11-07T09:00:26Z Codex: finding/analyzer row labels aligned via display-only+1;
+  2pre-fixRU/KKfailures,61focused/1080fullpass+2skip;lint/types/isolatedbuildpassed.
+  16GET-onlycorpusUI+14HTTP each3100/new3120pass;owned3120closed,promotion/native
+  acceptancepending. Report20261107T090026Z.md;fullqueue/gatesremain.
+
+- 2026-11-07T09:11:24Z Codex: finding drafts pin displayed version; newer GET/
+  conflict/lost-response versions require explicit new decision, preserve comment
+  and reset focus.2pre-fix/1088fullpass+2skip;lint/types/isolatedbuildpassed.
+ 20GET-onlycorpusDOM+14HTTP each3100/new3120pass;owned3120closed,promotion/native
+ acceptancepending. Report20261107T091124Z.md;fullqueue/gatesremain.
+
+- 2026-11-07T09:16:25Z Codex: finding failed GET retains draft/form/focus; send/reset blocked
+  until authoritative GET;retry focus retained.2pre-fix/1092fullpass+2skip;lint/
+  types/isolatedbuildpass;20GET-onlycorpusDOM+14HTTPeach3100/new3120pass.
+  Owned3120closed;promotion/nativeacceptancepending.Report20261107T091625Z.md.
+
+- 2026-11-07T09:20:49Z Codex: analyzer cached drafts preserved after failed fields GET; read
+  fences + modal retry.4pre-fix/1096fullpass+2skip;lint/types/build;22GET-only
+  corpusDOM+14HTTP each3100/3120pass;owned3120stopped,promotion/nativepending.
+  Report20261107T092049Z.md;fullqueue/gatesremain.
+
+- 2026-11-07T09:25:30Z Codex: review-session correction draft retained after failed GET;
+  RU/KK notice/retryfocus/writefence.2pre-fix/1098fullpass+2skip;lint/types/build;
+  24GET-onlycorpusDOM+14HTTPeach3100/new3120pass;previewclosed,promotion/native
+  pending. Report20261107T092530Z.md;fullqueue/gatesremain.
+
+- 2026-11-07T09:29:00Z Codex: failed session GET retains cached decision drafts;
+  localized notice/write+recoveryfence/retryfocus.4newprefail+existingcase;50focused/
+  1102fullpass+2skip;lint/types/isolatedbuild;24GET-onlycorpusDOM+14HTTP each3100/
+  new3120pass. Previewclosed,promotion/nativepending.Report20261107T092900Z.md.
+
+- 2026-11-07T09:32:25Z Codex: localized failed-session start guidance replaces raw
+  exception text; recovery semantics retained.12pre-fix/60focused/1112fullpassed+
+  2skipped;lint/types/build;24GET-onlycorpusDOM+14HTTP each3100/new3120passed.
+  Previewclosed;promotion/nativeacceptancepending.Report20261107T093225Z.md.
+
+- 2026-11-07T09:42:03Z Codex: failed validation-list GET retains filters/open
+  review drafts; RU/KK snapshot notice/retryfocus.2pre-fix/1120fullpass+2skip;
+  lint/types/build;28GET-onlycorpusDOM+14HTTPeach3100/new3120pass. Previewclosed;
+  promotion/nativeacceptancepending.Report20261107T094203Z.md;fullqueue remains.
+
+- 2026-11-07T09:46:34Z Codex: later/filtered validation-page refresh failure now preserves
+  cards/comment/focus;4pre-fix/1126fullpassed+2skip;lint/types/buildpassed.
+  30GET-onlycorpusDOM+14HTTPeach3100/new3120pass;owned3120closed;promotion/native
+  acceptancepending.Report20261107T094634Z.md;fullqueue/gatesremain.
+
+- 2026-11-07T09:51:01Z Codex: transient document-metadata GET retains analyzer
+  draft/BoQpage/deep-link identity;401/403/404blockcache;RU/KKnotice/retryfocus.
+  3pre-fix/1129fullpass+2skip before2extraauthcases;final13navigationpass;
+  lint/types/build;32GET-onlycorpusDOM+14HTTPeach3100/3120pass. Owned3120closed;
+  promotion/nativepending.Report20261107T095101Z.md;fullqueue/gatesremain.
+
+- 2026-11-07T09:56:40Z Codex: cached analyzer access refusal fixed;12pre-fixfailures;1146fullpass+2skip;lint/types/build;34GET-onlycorpusDOM+14HTTPeach3100/new3120pass. Owned3120closed;promotion/nativepending. Report20261107T095640Z.md;fullqueue/gatesremain.
+
+- 2026-11-07T10:01:51Z Codex: cached validation access refusal fixed;11pre-fixfailures;1157fullpass+2skip;lint/types/build;36GET-onlycorpusDOM+14HTTPeach3100/new3120pass. Owned3120closed;promotion/nativepending. Report20261107T100151Z.md;fullqueue/gatesremain.
+
+- 2026-11-07T10:12:31Z Codex: analyzer/validation refusal survives retry503 until
+  successful query read;26pre-fix/111focused/1175fullpass+2skip;lint/types/build;
+  36GET-onlycorpusDOM+14HTTPeach3100/new3120passed. Previewclosed,promotion/native
+  acceptancepending.Report20261107T101231Z.md;fullqueue/gatesremain.
+
+- 2026-11-07T10:20:05Z Codex: package cached report access refusal fixed;
+  6 pre-fix failures, 24 focused passed / 1 skipped, 1193 full passed / 2 skipped;
+  lint/types/isolated build; 38 GET-only corpus DOM + 14 HTTP each 3100/new 3120
+  passed. Preview closed; promotion/native acceptance pending. Report
+  20261107T102005Z.md; full queue/human gates remain.
+
+-2026-11-07T10:24:08Z Codex: unknown BoQ schema fallback localized RU/KK;6pre-fix/43focused/1199fullpassed+2skipped;lint/types/build;40GET-onlycorpusDOM+14HTTPeach3100/new3120pass. Previewclosed;promotion/nativepending. Report20261107T102408Z.md;fullqueue/gatesremain.
+
+- 2026-11-11T12:49:18Z Codex: page-only PDF focus fixed (source independently integrated521c357);4pre-fix/1209fullpass+2skip;lint/types/buildpass;final40GET-onlycorpusDOM3100pass after independent infrastructure restoration. Preview3120 absent;native acceptance open;report20261111T124918Z.md.
+- 2026-11-11 Docker was down (PG 5432 taken by other project) -> QURYLYS_PG_PORT=5433; 521c357 Codex UI. NEW: Lab annotation feature (spec .orchestrator/ANNOTATION_SPEC.md): backend agent + guidelines agent + Codex UI.
+- 2026-11-11 language gap: contracts 0 RU/7 KK/48 mixed, estimates 37 RU/0 KK/5 mixed -> batch2 collection agent (KK/RU contracts, KK estimates).
+- 2026-11-11 0e631d6 eval backend, 4379a29 annotation UI (1260 vitest), browser-checked KK. Follow-up agent: comment field (0017), value validation, ag-1 dash bug, guidelines sync.
+- 2026-11-11 annotation READY: 9125a12 language breakdown, cdd4bdd single-annotator (0018). batch2 70 docs processed (171 real docs total). Pilot tasks (single, blind): contracts 01a1cb52-58dc (15), BoQ 01a1cb52-58f3 (10).
