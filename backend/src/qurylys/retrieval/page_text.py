@@ -77,6 +77,10 @@ _LIMIT_REASONS: dict[tuple[str, str], str] = {
     ("inspect", "limit_exceeded"): "limit_exceeded:time",
     ("text_extraction", "limit_exceeded"): "limit_exceeded:text",
     ("ocr", "limit_exceeded"): "limit_exceeded:ocr_time",
+    # One page exceeded its OCR timeout: the other pages are fine, so publish them as explicitly
+    # partial instead of dropping a long scan from search. Missing engine / engine failure
+    # (ocr_unavailable, ocr_failed) still fail the document.
+    ("ocr", "ocr_timeout"): "page_skipped:ocr_timeout",
 }
 
 # (stage, error_type) of quality notes: the page text WAS produced (only its reliability is in

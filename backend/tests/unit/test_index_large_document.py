@@ -78,6 +78,25 @@ def test_real_ocr_error_next_to_low_quality_still_fails(monkeypatch: pytest.Monk
     assert exc.value.reason == "text_incomplete:ocr"
 
 
+def test_single_page_ocr_timeout_is_partial(monkeypatch: pytest.MonkeyPatch) -> None:
+    errs = [
+        pipeline.StageError(stage="ocr", page_no=7, error_type="ocr_timeout", message="t"),
+        pipeline.StageError(stage="ocr", page_no=9, error_type="ocr_low_quality", message="q"),
+    ]
+    monkeypatch.setattr(pipeline, "run", lambda *_a, **_k: _result(9, 9, errs))
+    out = pdf_page_texts_covered(Path("unused.pdf"), ocr=True)
+    assert len(out.pages) == 9
+    assert out.coverage_note() == "partial:page_skipped:ocr_timeout:9/9"
+
+
+@pytest.mark.parametrize("kind", ["ocr_unavailable", "ocr_failed"])
+def test_engine_level_ocr_errors_still_fail(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    err = pipeline.StageError(stage="ocr", page_no=1, error_type=kind, message="x")
+    monkeypatch.setattr(pipeline, "run", lambda *_a, **_k: _result(3, 3, [err]))
+    with pytest.raises(TextExtractionIncomplete):
+        pdf_page_texts_covered(Path("unused.pdf"), ocr=True)
+
+
 def test_wire_roundtrip_drops_unsafe_reason() -> None:
     r = PageTextResult(((1, "a"),), "limit_exceeded:pages", 1, 9)
     assert PageTextResult.from_wire(r.to_wire()) == r
