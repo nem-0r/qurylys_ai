@@ -127,3 +127,51 @@ def test_dotted_numbers_without_a_priced_parent_stay_items() -> None:
 
 def test_note_flag_name_is_stable() -> None:
     assert NOTE_FLAG == "justification_note"
+
+
+# ------------------------------------------------------------------ footers, section totals,
+# labour norms (real shapes: 311 footer rows / 13 docs, 181 section totals / 27 docs, 534
+# labour-norm rows / 45 docs in reprocess 9)
+
+
+def test_software_footer_with_numbers_is_never_a_line() -> None:
+    got = _lines(
+        [
+            ["01-01-003", "Разработка грунта", "м3", "10", "100", "1000"],
+            ["Программный", "(редакция 2024.11) 14", "", "", "", "248780"],
+            ["01-01-004", "Засыпка", "м3", "5", "100", "500"],
+        ]
+    )
+    assert [g.item_code for g in got] == ["01-01-003", "01-01-004"]
+
+
+def test_section_title_with_its_total_is_a_section_not_an_item() -> None:
+    got = _lines(
+        [
+            ["01-01-003", "Разработка грунта", "м3", "10", "100", "1000"],
+            ["", "Раздел 2. Кровля из них:", "", "", "", "18261187"],
+            ["", "1-бөлім. Жер жұмыстары", "", "", "", "552 951"],
+        ]
+    )
+    kinds = [(g.row_kind, g.line_total) for g in got]
+    assert kinds == [("item", D("1000")), ("section", D("18261187")), ("section", D("552951"))]
+    assert all("section_total" in g.flags for g in got if g.row_kind == "section")
+
+
+def test_priced_row_that_is_not_a_section_title_stays_an_item() -> None:
+    got = _lines([["", "Разработка грунта вручную", "", "", "", "1000"]])
+    assert [g.row_kind for g in got] == ["item"]
+
+
+def test_labour_norm_line_is_a_breakdown_not_a_priced_item() -> None:
+    got = _lines(
+        [
+            ["01-01-003", "Разработка грунта", "м3", "10", "100", "1000"],
+            ["", "нормативная трудоемкость", "чел.-ч", "5", "", ""],
+            ["", "Затраты труда рабочих", "чел.-ч", "5", "200", "1000"],
+        ]
+    )
+    norm = next(g for g in got if g.description == "нормативная трудоемкость")
+    assert {"labour_norm", "resource_subline"} <= set(norm.flags)
+    paid = next(g for g in got if g.description == "Затраты труда рабочих")
+    assert "labour_norm" not in paid.flags

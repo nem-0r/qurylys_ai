@@ -252,6 +252,18 @@ _JUSTIFICATION_NOTE = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 NOTE_FLAG = "justification_note"
+# The estimate software's page footer ("Программный комплекс АВС (редакция 2024.11) 14"): its
+# numbers are a version and a page number, never values.
+_SOFTWARE_FOOTER = re.compile(r"\(?\s*редакция\s+20\d\d(?:\.\d+)?\s*\)?", re.IGNORECASE)
+# A section title that carries the section's total ("Раздел 2. Кровля из них: 18 261 187").
+_SECTION_WORD = re.compile(r"^\s*(?:раздел|глава|\d+\s*[-–]?\s*бөлім|бөлім|тарау)\b", re.IGNORECASE)
+SECTION_TOTAL_FLAG = "section_total"
+# "нормативная трудоемкость 5 чел.-ч" under an item: the labour norm of the position, no money.
+_LABOUR_NORM = re.compile(
+    r"^\s*(?:(?:нормативн|сметн)\w*\s+)?трудо[её]мкост|^\s*еңбек\s+сыйымдылығ",
+    re.IGNORECASE,
+)
+LABOUR_NORM_FLAG = "labour_norm"
 # Hierarchical item numbers in the code column: "49" heads "49.1", "49.1.1" (its breakdown).
 _TOP_NUMBER = re.compile(r"^\d{1,5}$")
 _SUB_NUMBER = re.compile(r"^\d{1,5}(?:\.\d{1,3}){1,3}$")
@@ -500,6 +512,12 @@ class _Builder:
                 flags += cost_component_flags(t["description"], money_unit=money_unit)
             elif is_of_which(t["description"]):
                 flags += (COST_COMPONENT_FLAG, "of_which")
+            if (
+                not t["unit_price"]
+                and not t["line_total"]
+                and _LABOUR_NORM.match(" ".join(t["description"].split()))
+            ):
+                flags += (LABOUR_NORM_FLAG, "resource_subline")
         unit_raw = t["unit"] or None
         unit_normalized, unit_flag = normalize_unit_ex(unit_raw) if kind == "item" else (None, None)
         if unit_flag:
@@ -619,6 +637,20 @@ class _Builder:
                 self._emit(d, kind)
                 self.last_was_item = False
                 return
+        if (
+            no_qty_price
+            and d.texts["line_total"]
+            and not d.texts["unit"]
+            and not d.texts["code"]
+            and _SECTION_WORD.match(label)
+            and is_section_label_ex(label)[0]
+        ):
+            # a section title with its total: the section's sum, never an item that adds to it
+            d.flags.append(SECTION_TOTAL_FLAG)
+            self.section = label
+            self._emit(d, "section")
+            self.last_was_item = False
+            return
         if no_qty_price and not d.texts["line_total"] and not d.texts["unit"]:
             is_section, section_flag = is_section_label_ex(label)
             if is_section or (not d.texts["code"] and not self.last_was_item):
@@ -656,6 +688,8 @@ class _Builder:
         through the usual rules. True when nothing else is left in the row (it is consumed
         without touching the item, section or pending state)."""
         t = d.texts
+        if _SOFTWARE_FOOTER.search(f"{t['code']} {t['description']}"):
+            return True
         if any(t[r].strip() for r in _NUMERIC_ROLES):
             return False
         if is_justification_note(t["code"], code_cell=True):
