@@ -62,7 +62,7 @@ _COST_ADDITIVE = re.compile(
 # description; bare "материалы" / "машины" only count as a whole label (or before a comma).
 _COST_COMPONENT = re.compile(
     r"""^(?:
-        в\s*т\s*о\s*м\s+ч\s*и\s*с\s*л\s*е | в\s*т\.\s*ч\b | из\s+них\b
+        в\s*т\s*о\s*м\s+ч\s*и\s*с\s*л\s*е | в\s*т\s*\.\s*ч\b | из\s+них\b
       | оның\s+ішінде | соның\s+ішінде | оның\s+ішінен
       | (?:итого|всего|жиыны|барлығы)?\s*(?:прямые|тікелей)\s+(?:затраты|шығыс)
       | (?:всего|барлығы)\s+по\s+позиции | позиция\s+бойынша\s+барлығы
@@ -84,6 +84,27 @@ _COST_COMPONENT = re.compile(
     )""",
     re.IGNORECASE | re.VERBOSE,
 )
+# "Of which" breakdown rows ("в т.ч. затраты труда машинистов, экипаж 2 чел." in чел.-ч under a
+# machine line): they split the parent's cost even when they carry their own unit and quantity,
+# so they are cost components whatever their columns hold. A text layer may split the
+# abbreviation ("в т .ч."). Bounded, anchored vocabulary only.
+_OF_WHICH = re.compile(
+    r"^(?:в\s*т\s*о\s*м\s+ч\s*и\s*с\s*л\s*е|в\s*т\s*\.\s*ч\b|из\s+них\b"
+    r"|оның\s+ішінде|соның\s+ішінде|оның\s+ішінен)",
+    re.IGNORECASE,
+)
+
+
+# Wrapped tail of an "of which" row itself ("экипаж 2 чел.", "чел."): stays with that row.
+_OF_WHICH_TAIL = re.compile(r"^(?:экипаж\b|чел\b|человек|адам\b|\d+(?:[.,]\d+)?\s*чел\b)",
+                            re.IGNORECASE)  # fmt: skip
+
+
+def is_of_which(description: str | None) -> bool:
+    text = _LEADING_PUNCT.sub("", " ".join((description or "").split()))
+    return bool(text) and _OF_WHICH.match(text) is not None
+
+
 # On a row whose unit cell holds the currency ("Тенге" printed as the unit of a money line) these
 # category labels are cost lines too; without a currency unit they may be real positions.
 _MONEY_LINE = re.compile(r"^(?:оборудование|перевозки)\b", re.IGNORECASE)
@@ -347,6 +368,9 @@ class _Builder:
         self.section: str | None = None
         self.pending: _Draft | None = None
         self.last_item: _Draft | None = None  # draft of the last emitted item (mergeable)
+        # Text-only line(s) after an "of which" row: the head of the NEXT item's name (machine
+        # name wrapped above its values row), not a continuation of the breakdown row.
+        self.head: _Draft | None = None
         self.last_was_item = False
         self.has_row_no = False  # the table numbers its items: wrapped-item rules apply
         self.cur_rn = ""  # number of the item being read
@@ -391,6 +415,8 @@ class _Builder:
                 flags.append(UNIT_COLUMN_SUSPECT_FLAG)
             if not t["quantity"] and (money_unit or not t["unit"]):
                 flags += cost_component_flags(t["description"], money_unit=money_unit)
+            elif is_of_which(t["description"]):
+                flags += (COST_COMPONENT_FLAG, "of_which")
         unit_raw = t["unit"] or None
         unit_normalized, unit_flag = normalize_unit_ex(unit_raw) if kind == "item" else (None, None)
         if unit_flag:
@@ -453,6 +479,8 @@ class _Builder:
         d = _draft(row, roles, mode, schema_flags)
         if _is_column_number_row(d, row):
             return
+        if self.head is not None and self._take_head(d):
+            return
         if self.has_row_no:
             self._mark_subline(d)
         if self.qty_two_columns:
@@ -514,6 +542,11 @@ class _Builder:
                 self.last_was_item = False
                 return
             if not d.texts["code"] and d.texts["description"] and self.last_item is not None:
+                if is_of_which(self.last_item.texts["description"]) and not _OF_WHICH_TAIL.match(
+                    " ".join(d.texts["description"].split())
+                ):
+                    self.head = d  # first line of the next item's name, see ``_take_head``
+                    return
                 self.last_item.absorb(d, join_description=True)
                 self.last_item.flags.append("continuation_merged")
                 self._rebuild_last_item()
@@ -621,7 +654,40 @@ class _Builder:
                 d.cells["line_total"] = d.cells.get(role, d.cells.get("line_total"))  # type: ignore[assignment]
                 return
 
+    def _merge_head_into_last(self, head: _Draft) -> None:
+        """Fallback: the held head line was not followed by an item, keep the old reading."""
+        if self.last_item is None:
+            return
+        self.last_item.absorb(head, join_description=True)
+        self.last_item.flags.append("continuation_merged")
+        self._rebuild_last_item()
+
+    def _take_head(self, d: _Draft) -> bool:
+        """Resolve a held head line against the next row. True when the row was consumed."""
+        head, self.head = self.head, None
+        if head is None:
+            return False
+        t = d.texts
+        if not t["code"] and t["description"] and not t["unit"] and not _has_number(d):
+            head.absorb(d, join_description=True)  # the name wraps over one more line
+            self.head = head
+            return True
+        if t["code"] and t["description"] and _has_values(d):
+            t["description"] = f"{head.texts['description']} {t['description']}".strip()
+            ref, own = head.cells.get("description"), d.cells.get("description")
+            if ref is not None and own is not None and ref.page_no == own.page_no:
+                d.cells["description"] = CellRef(t["description"], _union(ref.bbox, own.bbox),
+                                                 own.page_no)  # fmt: skip
+            d.bbox = _union(head.bbox, d.bbox) or d.bbox
+            d.flags.append("head_line_merged")
+            return False
+        self._merge_head_into_last(head)
+        return False
+
     def finish(self) -> None:
+        if self.head is not None:
+            head, self.head = self.head, None
+            self._merge_head_into_last(head)
         self._flush_pending()
 
 

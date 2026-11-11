@@ -227,3 +227,105 @@ def test_overheads_and_profit_stay_in_the_sum_that_includes_them() -> None:
     assert "boq.sum_total.v1" not in ok
     bad = _ids(_lines([*rows, _total("10 000")]))  # the overheads must be counted, so this fails
     assert "boq.sum_total.v1" in bad
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "в т.ч. затраты труда машинистов, экипаж 2 чел.",
+        "в т .ч. зат рат ы т руда машинист ов, экипаж 2 чел.",  # split text layer
+        "в т. ч. затраты труда машинистов",
+        "В том числе затраты труда",
+        "из них материалы заказчика",
+        "оның ішінде машинистердің еңбек шығыны",
+        "соның ішінде жалақы",
+    ],
+)
+def test_of_which_rows_with_unit_and_quantity_are_breakdown(label: str) -> None:
+    """Machinist labour in чел.-ч under a machine line: own unit + quantity, still a breakdown
+    of the parent cost. It must not be summed (double count) nor arithmetic-checked (the total is
+    quantity / crew x machine-hour price)."""
+    got = _lines(
+        [
+            ["01-01", "Автокраны 10 т", "маш.-ч", "0,25984", "6 444", "1 674"],
+            ["", label, "чел.-ч", "0,51968", "6 444", "1 674"],
+        ]
+    )
+    assert "cost_component" not in got[0].flags
+    assert "cost_component" in got[1].flags and "of_which" in got[1].flags
+    assert "cost_additive" not in got[1].flags
+
+
+@pytest.mark.parametrize(
+    "label",
+    ["Вывоз грунта", "Материалы", "Втулка стальная", "Изготовление и монтаж"],
+)
+def test_work_items_with_quantity_are_not_of_which(label: str) -> None:
+    (ln,) = _lines([["01-02", label, "т", "2", "5 000", "10 000"]])
+    assert "cost_component" not in ln.flags
+
+
+def test_of_which_breakdown_raises_no_arithmetic_error_and_is_not_summed() -> None:
+    recs = _lines(
+        [
+            ["01-01", "Автокраны 10 т", "маш.-ч", "0,25984", "6 444", "1 674"],
+            ["", "в т.ч. затраты труда машинистов, экипаж 2 чел.", "чел.-ч", "0,51968", "6 444",
+             "1 674"],
+            _total("1 674"),
+        ]
+    )  # fmt: skip
+    ids = _ids(recs)
+    assert "boq.line_arithmetic.v1" not in ids
+    assert "boq.sum_total.v1" not in ids and "boq.subtotal.v1" not in ids
+
+
+def test_name_line_after_of_which_row_heads_the_next_item() -> None:
+    """Real ABC-RK layout: a machine name wraps above its values row. The text-only line after
+    an "of which" row belongs to the NEXT machine, not to the breakdown row."""
+    got = _lines(
+        [
+            ["321-212-0301", "Трактор с щетками дорожными навесными", "маш.-ч", "0,87696",
+             "10 682", "9 368"],
+            ["", "в т.ч. затраты труда машинистов, экипаж 1", "чел.-ч", "0,87696", "3 412",
+             "2 992"],
+            ["", "Автомобили-самосвалы общестроительные (дорожные)", "", "", "", ""],
+            ["332-101-0103", "грузоподъёмностью 15 т", "маш.-ч", "1,1592", "12 105", "14 032"],
+        ]
+    )  # fmt: skip
+    assert [ln.description for ln in got] == [
+        "Трактор с щетками дорожными навесными",
+        "в т.ч. затраты труда машинистов, экипаж 1",
+        "Автомобили-самосвалы общестроительные (дорожные) грузоподъёмностью 15 т",
+    ]
+    assert "head_line_merged" in got[2].flags and got[2].item_code == "332-101-0103"
+    assert "continuation_merged" not in got[1].flags
+
+
+def test_of_which_tail_and_two_line_head() -> None:
+    got = _lines(
+        [
+            ["01-01", "Автокраны", "маш.-ч", "1", "100", "100"],
+            ["", "в т.ч. затраты труда машинистов,", "чел.-ч", "2", "10", "10"],
+            ["", "экипаж 2 чел.", "", "", "", ""],
+            ["", "Автомобили бортовые", "", "", "", ""],
+            ["", "грузопассажирские", "", "", "", ""],
+            ["01-02", "грузоподъёмностью до 5 т", "маш.-ч", "2", "50", "100"],
+        ]
+    )
+    assert [ln.description for ln in got] == [
+        "Автокраны",
+        "в т.ч. затраты труда машинистов, экипаж 2 чел.",
+        "Автомобили бортовые грузопассажирские грузоподъёмностью до 5 т",
+    ]
+
+
+def test_held_head_without_a_following_item_falls_back_to_continuation() -> None:
+    got = _lines(
+        [
+            ["01-01", "Автокраны", "маш.-ч", "1", "100", "100"],
+            ["", "в т.ч. затраты труда машинистов", "чел.-ч", "1", "10", "10"],
+            ["", "примечание к расчёту", "", "", "", ""],
+        ]
+    )
+    assert got[-1].description == "в т.ч. затраты труда машинистов примечание к расчёту"
+    assert "continuation_merged" in got[-1].flags
