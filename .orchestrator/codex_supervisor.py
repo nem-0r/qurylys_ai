@@ -222,7 +222,24 @@ def run(args):
                     start_new_session=True,
                     pass_fds=(lock.fileno(),),
                 )
+                stall_s = float(os.environ.get("CODEX_STALL_S", "2700"))
+                last_size, last_change, stalled = log.stat().st_size, time.time(), False
                 while process.poll() is None:
+                    size = log.stat().st_size
+                    if size != last_size:
+                        last_size, last_change = size, time.time()
+                    elif time.time() - last_change > stall_s:
+                        # No output for too long (e.g. laptop sleep, hung tool): kill and
+                        # resume the same session instead of ending the whole loop.
+                        stalled = True
+                        with contextlib.suppress(ProcessLookupError):
+                            os.killpg(process.pid, signal.SIGTERM)
+                        try:
+                            process.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            os.killpg(process.pid, signal.SIGKILL)
+                            process.wait()
+                        break
                     if stopped():
                         with contextlib.suppress(ProcessLookupError):
                             os.killpg(process.pid, signal.SIGTERM)
@@ -243,6 +260,10 @@ def run(args):
             if stopped():
                 persist(state_path, state)
                 return 130
+            if stalled:
+                persist(state_path, state)
+                note(f"Stalled: no output for {stall_s:.0f}s; resuming the same session")
+                continue
             if rc and limited:
                 state["retry_at"] = time.time() + delay
                 persist(state_path, state)
