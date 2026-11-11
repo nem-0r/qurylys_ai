@@ -28,6 +28,9 @@ from qurylys.api.v1 import (
     research,
     reviews,
 )
+from qurylys.api.v1 import (
+    eval as eval_api,
+)
 from qurylys.core import heartbeat
 from qurylys.core.config import get_settings
 from qurylys.core.logging import configure_logging
@@ -93,6 +96,7 @@ for _router in (
     chat.router,
     audit.router,
     packages.router,
+    eval_api.router,
 ):
     app.include_router(_router, prefix="/api/v1")
 app.include_router(findings.router, prefix="/api/v1")

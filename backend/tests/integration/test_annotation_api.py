@@ -1,0 +1,602 @@
+"""Product annotation API on processed synthetic documents (datasets/synthetic)."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any
+
+import pytest
+from conftest import BACKEND, make_pdf
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session, sessionmaker
+from test_api_projects_documents import upload
+from test_boq_pipeline import process_boq
+
+from qurylys.storage import LocalStorage
+
+pytestmark = pytest.mark.integration
+
+SYNTHETIC = BACKEND.parent / "datasets" / "synthetic"
+EVAL = "/api/v1/eval"
+
+# Printed forms of contract_ru.json "expected" (what an annotator would copy from the PDF).
+PRINTED = {
+    "contract_number": "15/СМР-2025",
+    "contract_date": "15.03.2025",
+    "customer": "ТОО «Демо Строй»",
+    "contractor": "АО «Тест Монтаж»",
+    "total_amount": "1 250 000,00",
+    "currency": "KZT",
+    "completion_deadline": "31.12.2025",
+}
+
+
+def golden(name: str) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads((SYNTHETIC / f"{name}.json").read_text(encoding="utf-8"))
+    return data
+
+
+def contract_labels(overrides: dict[str, dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+    out = [
+        {"field_name": f, "flag": "value", "raw_value": v, "evidence": {"page_no": 1}}
+        for f, v in PRINTED.items()
+    ]
+    for item in out:
+        if overrides and item["field_name"] in overrides:
+            item.update(overrides[item["field_name"]])
+            if item["flag"] != "value":
+                item.pop("raw_value", None)
+    return out
+
+
+def make_task(
+    client: TestClient,
+    project_id: str,
+    docs: list[str],
+    schema: str,
+    mode: str = "blind",
+    **kw: Any,
+) -> dict[str, Any]:
+    r = client.post(
+        f"{EVAL}/tasks",
+        json={
+            "name": "pilot",
+            "project_id": project_id,
+            "document_ids": docs,
+            "schema": schema,
+            "mode": mode,
+            "guideline_version": "ag-1",
+            **kw,
+        },
+    )
+    assert r.status_code == 201, r.text
+    body: dict[str, Any] = r.json()
+    return body
+
+
+def assign(client: TestClient, task: str, doc: str, a: str = "ann-a", b: str = "ann-b") -> None:
+    for name, role in ((a, "A"), (b, "B")):
+        r = client.post(
+            f"{EVAL}/tasks/{task}/assignments",
+            json={"document_id": doc, "annotator": name, "role": role},
+        )
+        assert r.status_code == 201, r.text
+
+
+def post_labels(
+    client: TestClient,
+    task: str,
+    doc: str,
+    annotator: str,
+    role: str,
+    labels: list[dict[str, Any]],
+    submit: bool = True,
+) -> Any:
+    return client.post(
+        f"{EVAL}/tasks/{task}/documents/{doc}/labels",
+        json={"annotator": annotator, "role": role, "labels": labels, "submit": submit},
+    )
+
+
+def process_contract(
+    client: TestClient, project_id: str, sf: sessionmaker[Session], storage: LocalStorage, name: str
+) -> str:
+    doc_id, _ = process_boq(client, project_id, sf, storage, name, doc_type="contract")
+    return doc_id
+
+
+def assert_problem(r: Any, status: int, slug: str) -> dict[str, Any]:
+    assert r.status_code == status, r.text
+    assert r.headers["content-type"].startswith("application/problem+json")
+    body: dict[str, Any] = r.json()
+    assert body["type"].endswith("/" + slug), body
+    return body
+
+
+def test_full_contract_flow(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    d1 = process_contract(client, project_id, session_factory, storage, "contract_ru")
+    d2 = process_contract(client, project_id, session_factory, storage, "contract_ru_boq")
+    task = make_task(client, project_id, [d1, d2], "contract_v1")
+    tid = task["id"]
+    assert task["schema"] == "contract_v1" and task["mode"] == "blind"
+    assert task["progress"] == {
+        "docs": 2, "labelled_by_A": 0, "labelled_by_B": 0, "disputed": 0, "resolved": 0,
+    }  # fmt: skip
+    assign(client, tid, d1)
+    assign(client, tid, d2)
+
+    # form: blind, empty so far
+    form = client.get(
+        f"{EVAL}/tasks/{tid}/documents/{d1}/form", params={"annotator": "ann-a", "role": "A"}
+    ).json()
+    assert form["labels"] == [] and form["submitted"] is False and form["system"] is None
+    assert form["fields"][0]["name"] == "contract_number"
+
+    # draft save then incomplete submit is rejected with the missing list
+    r = post_labels(client, tid, d1, "ann-a", "A", contract_labels()[:3], submit=False)
+    assert r.status_code == 201 and len(r.json()["saved"]) == 3 and r.json()["submitted"] is False
+    r = post_labels(client, tid, d1, "ann-a", "A", [], submit=True)
+    body = assert_problem(r, 422, "incomplete-submission")
+    assert "contractor" in body["missing"]
+    # re-saving identical draft content appends nothing (no churn)
+    r = post_labels(client, tid, d1, "ann-a", "A", contract_labels()[:3], submit=False)
+    assert r.json()["saved"] == []
+
+    # A submits everything on d1; B disagrees on customer; B marks currency ambiguous on d2
+    assert post_labels(client, tid, d1, "ann-a", "A", contract_labels()).json()["submitted"] is True
+    b_over = {"customer": {"raw_value": "ТОО «Другая Компания»"}}
+    assert post_labels(client, tid, d1, "ann-b", "B", contract_labels(b_over)).status_code == 201
+    d2_printed = {
+        "total_amount": {"raw_value": "1 120 000,00"},
+        "contract_number": {"raw_value": golden("contract_ru_boq")["expected"]["contract_number"]},
+    }
+    assert (
+        post_labels(client, tid, d2, "ann-a", "A", contract_labels(d2_printed)).status_code == 201
+    )
+    d2_b = {**d2_printed, "currency": {"flag": "ambiguous"}}
+    assert post_labels(client, tid, d2, "ann-b", "B", contract_labels(d2_b)).status_code == 201
+    # d2 currency: A=value, B=ambiguous -> disputed as well
+    disputes = client.get(f"{EVAL}/tasks/{tid}/disputes").json()
+    assert {(x["unit"]["document_id"], x["unit"]["field_name"]) for x in disputes} == {
+        (d1, "customer"),
+        (d2, "currency"),
+    }
+    cust = next(x for x in disputes if x["unit"]["field_name"] == "customer")
+    assert cust["a"]["canonical_value"] != cust["b"]["canonical_value"]
+    assert cust["a"]["evidence"] == {"page_no": 1, "bbox": None, "text": None}
+
+    detail = client.get(f"{EVAL}/tasks/{tid}").json()
+    assert detail["progress"]["disputed"] == 2 and detail["progress"]["resolved"] == 0
+    assert {d["status"] for d in detail["documents"]} == {"disputed"}
+
+    # scoring while disputes are open: gold incomplete, disputed counted, not scored
+    run = client.post(f"{EVAL}/tasks/{tid}/score", json={}).json()
+    assert run["gold_complete"] is False and "gold_incomplete" in run["result"]["warnings"]
+    cust_m = run["result"]["groups"]["rule"]["fields"]["customer"]
+    assert cust_m["disputed"] == 2 - 1 and cust_m["n"] == 1  # d1 disputed, d2 scored
+
+    # adjudication: annotators cannot adjudicate; rationale is mandatory; only disputed units
+    unit_cust = {"document_id": d1, "field_name": "customer", "line_key": ""}
+    adj = {"annotator": "ann-a", "unit": unit_cust, "flag": "value",
+           "raw_value": PRINTED["customer"], "rationale": "see p.1 header"}  # fmt: skip
+    assert_problem(
+        client.post(f"{EVAL}/tasks/{tid}/adjudications", json=adj), 409, "adjudicator-conflict"
+    )
+    adj["annotator"] = "boss"
+    assert (
+        client.post(f"{EVAL}/tasks/{tid}/adjudications", json={**adj, "rationale": " "}).status_code
+        == 422
+    )
+    r = client.post(f"{EVAL}/tasks/{tid}/adjudications", json=adj)
+    assert r.status_code == 201 and r.json()["role"] == "adjudicator" and r.json()["submitted"]
+    not_disputed = {**adj, "unit": {**unit_cust, "field_name": "currency"}}
+    assert_problem(
+        client.post(f"{EVAL}/tasks/{tid}/adjudications", json=not_disputed),
+        409,
+        "unit-not-disputed",
+    )
+    adj2 = {**adj, "unit": {"document_id": d2, "field_name": "currency", "line_key": ""},
+            "flag": "value", "raw_value": "KZT", "rationale": "tenge printed in 3.1"}  # fmt: skip
+    assert client.post(f"{EVAL}/tasks/{tid}/adjudications", json=adj2).status_code == 201
+    assert client.get(f"{EVAL}/tasks/{tid}/disputes").json() == []
+    detail = client.get(f"{EVAL}/tasks/{tid}").json()
+    assert detail["progress"] == {
+        "docs": 2, "labelled_by_A": 2, "labelled_by_B": 2, "disputed": 0, "resolved": 2,
+    }  # fmt: skip
+
+    # agreement: customer 1/2 agreed, currency kappa defined on the 2 categorical pairs
+    agr = {f["field_name"]: f for f in client.get(f"{EVAL}/tasks/{tid}/agreement").json()["fields"]}
+    assert agr["customer"]["n"] == 2 and agr["customer"]["agreed"] == 1
+    assert agr["contract_number"]["percent"] == 1.0
+    assert "kappa" in agr["currency"] and agr["not_present_decision"]["n"] == 14
+
+    # final score: every unit is gold; metrics tie back to the golden JSON
+    run = client.post(f"{EVAL}/tasks/{tid}/score", json={"method_filter": "rule"}).json()
+    assert run["gold_complete"] is True and run["result"]["gold_complete"] is True
+    assert run["normalization_sha256"] and run["matching_version"] and run["normalization_version"]
+    assert set(run["run_ids"]) == {d1, d2}
+    fields = run["result"]["groups"]["rule"]["fields"]
+    assert run["result"]["docs_scored"] == 2 and run["result"]["assisted_biased"] is False
+    for name, m in fields.items():
+        assert m["n"] == 2, name
+        assert m["tp"] + m["fp"] + m["fn"] + m["tn"] == 2, name
+        assert m["ci95"]["accuracy"][0] <= m["accuracy"] <= m["ci95"]["accuracy"][1]
+    # the rule extractor reproduces the golden JSON for the plain synthetic contract
+    exp1 = golden("contract_ru")["expected"]
+    assert exp1["contract_number"] == PRINTED["contract_number"]
+    assert fields["contract_number"]["tp"] == 2 and fields["contract_date"]["tp"] == 2
+    assert fields["total_amount"]["tp"] == 2  # 1 250 000 and 1 120 000 match both goldens
+    assert fields["currency"]["tp"] == 2
+    assert fields["customer"]["tp"] + fields["customer"]["fp"] == 2
+
+    scores = client.get(f"{EVAL}/tasks/{tid}/scores").json()
+    assert scores[0]["id"] == run["id"] and len(scores) == 2
+    empty = client.post(f"{EVAL}/tasks/{tid}/score", json={"method_filter": "rule+llm"}).json()
+    assert empty["result"]["docs_scored"] == 0 and empty["result"]["docs_filtered_out"] == 2
+    assert "nothing_scored" in empty["result"]["warnings"]
+
+    # export: JSONL, local only
+    ex = client.get(f"{EVAL}/tasks/{tid}/export")
+    assert ex.headers["content-type"].startswith("application/x-ndjson")
+    lines = [json.loads(x) for x in ex.text.splitlines()]
+    assert lines[0]["type"] == "meta" and lines[0]["gold_complete"] is True
+    gold = [x for x in lines if x["type"] == "gold"]
+    assert len(gold) == 14 and {x["status"] for x in gold} <= {"agreed", "adjudicated"}
+    cust_gold = next(x for x in gold if x["document_id"] == d1 and x["field_name"] == "customer")
+    assert cust_gold["status"] == "adjudicated"
+
+    listed = client.get(f"{EVAL}/tasks", params={"project_id": project_id}).json()
+    assert [t["id"] for t in listed] == [tid]
+    assert client.get(f"{EVAL}/tasks", params={"project_id": str(uuid.uuid4())}).json() == []
+
+
+def test_labels_and_scores_are_append_only_in_the_database(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    d1 = process_contract(client, project_id, session_factory, storage, "contract_ru")
+    tid = make_task(client, project_id, [d1], "contract_v1")["id"]
+    assign(client, tid, d1)
+    assert post_labels(client, tid, d1, "ann-a", "A", contract_labels()).status_code == 201
+    client.post(f"{EVAL}/tasks/{tid}/score", json={})
+    # a correction appends a superseding row; the old row is untouched
+    corrected = contract_labels({"currency": {"raw_value": "USD"}})
+    r = post_labels(client, tid, d1, "ann-a", "A", corrected)
+    (saved,) = r.json()["saved"]
+    assert saved["supersedes_id"] is not None and saved["canonical_value"] == "USD"
+    with session_factory() as s:
+        assert s.execute(text("SELECT count(*) FROM annotation_label")).scalar_one() == 8
+    for stmt in (
+        "UPDATE annotation_label SET raw_value = 'x'",
+        "DELETE FROM annotation_label",
+        "UPDATE annotation_score_run SET gold_complete = true",
+        "DELETE FROM annotation_score_run",
+    ):
+        with session_factory() as s, pytest.raises(DBAPIError, match="append-only"):
+            s.execute(text(stmt))
+            s.commit()
+    # CHECK constraints: adjudicator rationale, enum flag
+    with session_factory() as s, pytest.raises(DBAPIError):
+        s.execute(
+            text(
+                "INSERT INTO annotation_label (id, task_id, document_id, annotator, role,"
+                " field_name,"
+                " flag, mode, guideline_version, normalization_version, submitted)"
+                " SELECT gen_random_uuid(), task_id, document_id, 'x', 'adjudicator', 'currency',"
+                " 'not_present', 'blind', 'ag-1', '1', true FROM annotation_label LIMIT 1"
+            )
+        )
+        s.commit()
+
+
+def test_blind_form_never_leaks_system_values(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    contract = process_contract(client, project_id, session_factory, storage, "contract_ru")
+    boq, _ = process_boq(client, project_id, session_factory, storage, "boq_ru_grid")
+    # the system really extracted these (positive control through the product API)
+    fields = client.get(f"/api/v1/documents/{contract}/fields").json()["fields"]
+    extracted = {f["field_name"]: f for f in fields}
+    assert extracted["contract_number"]["raw_value"]
+    lines = client.get(f"/api/v1/documents/{boq}/boq-lines").json()["lines"]
+    assert lines and lines[0]["description"]
+
+    secrets: list[str] = []
+    for f in fields:
+        secrets += [v for v in (f["raw_value"], f.get("normalized_value")) if isinstance(v, str)]
+    for ln in lines:
+        secrets += [v for v in (ln["description"], ln["line_total_raw"]) if isinstance(v, str)]
+    secrets = [s for s in secrets if len(s) >= 4]
+    assert any("Разработка грунта" in s for s in secrets)
+
+    def payloads(mode: str) -> tuple[str, str]:
+        ct = make_task(client, project_id, [contract], "contract_v1", mode)["id"]
+        bt = make_task(client, project_id, [boq], "boq_v1", mode)["id"]
+        assign(client, ct, contract)
+        assign(client, bt, boq)
+        cf = client.get(
+            f"{EVAL}/tasks/{ct}/documents/{contract}/form",
+            params={"annotator": "ann-a", "role": "A"},
+        )
+        bf = client.get(
+            f"{EVAL}/tasks/{bt}/documents/{boq}/form", params={"annotator": "ann-a", "role": "A"}
+        )
+        assert cf.status_code == bf.status_code == 200
+        return cf.text, bf.text
+
+    blind_contract, blind_boq = payloads("blind")
+    for body in (blind_contract, blind_boq):
+        assert json.loads(body)["system"] is None
+        assert "boq_lines" not in body and "extraction_run_id" not in body
+        for secret in secrets:
+            assert secret not in body, secret
+    # task detail / listing in blind mode carry no extraction values either
+    for t in client.get(f"{EVAL}/tasks").json():
+        assert not any(s in json.dumps(t, ensure_ascii=False) for s in secrets)
+
+    # positive control: assisted mode DOES show them (so the blind assertions are meaningful)
+    assisted_contract, assisted_boq = payloads("assisted")
+    sys_c = json.loads(assisted_contract)["system"]
+    assert {f["field_name"] for f in sys_c["fields"]} >= {"contract_number", "total_amount"}
+    sys_b = json.loads(assisted_boq)["system"]
+    assert any("Разработка грунта" in (ln["description"] or "") for ln in sys_b["boq_lines"])
+
+
+def test_boq_flow_with_sampled_pages_and_line_matching(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    boq, _ = process_boq(client, project_id, session_factory, storage, "boq_ru_grid")
+    task = make_task(client, project_id, [boq], "boq_v1", boq_sample_pages=2)
+    tid = task["id"]
+    detail = client.get(f"{EVAL}/tasks/{tid}").json()
+    assert detail["documents"][0]["sampled_pages"] == [1]  # 1-page synthetic document, K=2
+    assert detail["documents"][0]["pages"] == 1
+    assign(client, tid, boq)
+
+    items = golden("boq_ru_grid")["expected_items"]
+    pdf_unit = {"м3": "м3", "куб.м": "куб.м", "т": "т"}
+
+    def lines_for(wrong_qty_on: str | None) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for n, it in enumerate(items, start=1):
+            key = f"p1:r{n}"
+            values = {
+                "row_kind": "item",
+                "item_code": it["item_code"],
+                "description": it["description"],
+                "unit": pdf_unit.get(it["unit_raw"], it["unit_raw"]),
+                "quantity": it["quantity"],
+                "unit_price": it["unit_price"],
+                "line_total": it["line_total"],
+            }
+            if key == wrong_qty_on:
+                values["quantity"] = "999"
+            out += [
+                {"field_name": f, "line_key": key, "flag": "value", "raw_value": v,
+                 "evidence": {"page_no": 1, "bbox": [10, 10 + n, 500, 20 + n]}}
+                for f, v in values.items()
+            ]  # fmt: skip
+        return out
+
+    # a label outside the sampled pages / bad line key / contract-style key is rejected
+    bad = lines_for(None)[:1]
+    bad[0]["line_key"] = "p2:r1"
+    assert_problem(
+        post_labels(client, tid, boq, "ann-a", "A", bad, submit=False), 422, "invalid-label"
+    )
+    bad[0]["line_key"] = ""
+    assert_problem(
+        post_labels(client, tid, boq, "ann-a", "A", bad, submit=False), 422, "invalid-label"
+    )
+    # incomplete line (missing fields) cannot be submitted
+    partial = lines_for(None)[:3]
+    assert_problem(
+        post_labels(client, tid, boq, "ann-a", "A", partial), 422, "incomplete-submission"
+    )
+
+    assert post_labels(client, tid, boq, "ann-a", "A", lines_for(None)).status_code == 201
+    assert post_labels(client, tid, boq, "ann-b", "B", lines_for("p1:r2")).status_code == 201
+    disputes = client.get(f"{EVAL}/tasks/{tid}/disputes").json()
+    assert [(d["unit"]["field_name"], d["unit"]["line_key"]) for d in disputes] == [
+        ("quantity", "p1:r2")
+    ]
+    adj = {"annotator": "boss", "unit": disputes[0]["unit"], "flag": "value",
+           "raw_value": items[1]["quantity"], "rationale": "table cell, p.1"}  # fmt: skip
+    assert client.post(f"{EVAL}/tasks/{tid}/adjudications", json=adj).status_code == 201
+
+    run = client.post(f"{EVAL}/tasks/{tid}/score", json={}).json()
+    group = run["result"]["groups"]["rule"]
+    assert run["gold_complete"] is True
+    lines = group["lines"]
+    assert lines["gold_lines"] == 4 and lines["matched"] == 4
+    assert lines["line_recall"] == 1.0 and lines["matched_by_item_code"] == 4
+    for col in ("item_code", "description", "unit", "quantity", "unit_price", "line_total"):
+        m = group["fields"][col]
+        assert m["n"] == 4 and m["tp"] + m["fp_wrong"] + m["fn"] == 4, col
+    assert group["fields"]["quantity"]["tp"] == 4 and group["fields"]["line_total"]["tp"] == 4
+    assert group["fields"]["unit"]["tp"] == 4  # куб.м normalised like the product does
+    agr = {f["field_name"]: f for f in client.get(f"{EVAL}/tasks/{tid}/agreement").json()["fields"]}
+    assert agr["quantity"]["n"] == 4 and agr["quantity"]["agreed"] == 3
+    assert agr["unit"]["kappa"] is None or agr["unit"]["kappa"] <= 1.0
+
+
+def test_assisted_task_scores_are_flagged_biased(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    d1 = process_contract(client, project_id, session_factory, storage, "contract_ru")
+    tid = make_task(client, project_id, [d1], "contract_v1", "assisted")["id"]
+    assign(client, tid, d1)
+    run = client.post(f"{EVAL}/tasks/{tid}/score", json={}).json()
+    assert run["mode"] == "assisted" and run["result"]["assisted_biased"] is True
+    assert "assisted_labels_biased" in run["result"]["warnings"]
+    labels = post_labels(client, tid, d1, "ann-a", "A", contract_labels()).json()["saved"]
+    assert {x["mode"] for x in labels} == {"assisted"}
+
+
+def test_validation_and_problem_json_errors(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    d1 = process_contract(client, project_id, session_factory, storage, "contract_ru")
+    other = client.post("/api/v1/projects", json={"name": "other"}).json()["id"]
+    foreign = upload(client, other, make_pdf("x"), "x.pdf").json()["document_id"]
+
+    base = {"name": "t", "document_ids": [d1], "schema": "contract_v1", "mode": "blind"}
+    # unknown project / project-document mismatch / unknown document / duplicate / empty set
+    assert_problem(
+        client.post(f"{EVAL}/tasks", json={**base, "project_id": str(uuid.uuid4())}),
+        404,
+        "not-found",
+    )
+    body = assert_problem(
+        client.post(
+            f"{EVAL}/tasks", json={**base, "project_id": project_id, "document_ids": [foreign]}
+        ),
+        422,
+        "document-project-mismatch",
+    )
+    assert body["document_ids"] == [foreign]
+    assert_problem(
+        client.post(
+            f"{EVAL}/tasks",
+            json={**base, "project_id": project_id, "document_ids": [str(uuid.uuid4())]},
+        ),
+        422,
+        "document-project-mismatch",
+    )
+    assert_problem(
+        client.post(
+            f"{EVAL}/tasks", json={**base, "project_id": project_id, "document_ids": [d1, d1]}
+        ),
+        422,
+        "duplicate-documents",
+    )
+    assert_problem(
+        client.post(f"{EVAL}/tasks", json={**base, "project_id": project_id, "document_ids": []}),
+        422,
+        "validation-error",
+    )
+    assert_problem(
+        client.post(f"{EVAL}/tasks", json={**base, "project_id": project_id, "schema": "nope"}),
+        422,
+        "validation-error",
+    )
+    # contract document cannot be used with the BoQ schema
+    assert_problem(
+        client.post(f"{EVAL}/tasks", json={**base, "project_id": project_id, "schema": "boq_v1"}),
+        422,
+        "document-type-mismatch",
+    )
+
+    tid = make_task(client, project_id, [d1], "contract_v1")["id"]
+    assert_problem(client.get(f"{EVAL}/tasks/{uuid.uuid4()}"), 404, "not-found")
+    assert_problem(
+        client.get(f"{EVAL}/tasks/{tid}/export".replace(tid, str(uuid.uuid4()))), 404, "not-found"
+    )
+    # not assigned -> 403 on form and labels
+    q = {"annotator": "ghost", "role": "A"}
+    assert_problem(
+        client.get(f"{EVAL}/tasks/{tid}/documents/{d1}/form", params=q), 403, "not-assigned"
+    )
+    assert_problem(
+        post_labels(client, tid, d1, "ghost", "A", contract_labels()), 403, "not-assigned"
+    )
+    assert_problem(
+        client.get(f"{EVAL}/tasks/{tid}/documents/{d1}/form", params={**q, "role": "Z"}),
+        422,
+        "invalid-role",
+    )
+    # document outside the task
+    assert_problem(
+        client.post(
+            f"{EVAL}/tasks/{tid}/assignments",
+            json={"document_id": foreign, "annotator": "a", "role": "A"},
+        ),
+        404,
+        "document-not-in-task",
+    )
+    # role / annotator uniqueness
+    a = {"document_id": d1, "annotator": "ann-a", "role": "A"}
+    assert client.post(f"{EVAL}/tasks/{tid}/assignments", json=a).status_code == 201
+    assert_problem(
+        client.post(f"{EVAL}/tasks/{tid}/assignments", json={**a, "annotator": "other"}),
+        409,
+        "role-taken",
+    )
+    assert_problem(
+        client.post(f"{EVAL}/tasks/{tid}/assignments", json={**a, "role": "B"}),
+        409,
+        "annotator-already-assigned",
+    )
+    assert (
+        client.post(
+            f"{EVAL}/tasks/{tid}/assignments", json={**a, "annotator": "  ", "role": "B"}
+        ).status_code
+        == 422
+    )
+
+    # label validation
+    def one(**kw: Any) -> Any:
+        label = {"field_name": "currency", "flag": "value", "raw_value": "KZT", **kw}
+        return post_labels(client, tid, d1, "ann-a", "A", [label], submit=False)
+
+    assert_problem(one(field_name="bogus"), 422, "invalid-label")
+    assert_problem(one(line_key="p1:r1"), 422, "invalid-label")
+    assert_problem(one(raw_value=""), 422, "invalid-label")
+    assert_problem(one(raw_value="   "), 422, "invalid-label")
+    assert_problem(one(evidence={"page_no": 5}), 422, "invalid-label")  # 1-page document
+    assert_problem(one(evidence={"page_no": 1, "bbox": [9, 9, 1, 1]}), 422, "validation-error")
+    assert_problem(one(flag="maybe"), 422, "validation-error")
+    assert one().status_code == 201
+    dup = post_labels(client, tid, d1, "ann-a", "A", [
+        {"field_name": "currency", "flag": "not_present"},
+        {"field_name": "currency", "flag": "ambiguous"},
+    ], submit=False)  # fmt: skip
+    assert_problem(dup, 422, "invalid-label")
+    # not_present drops any raw value
+    r = one(flag="not_present", raw_value="KZT")
+    assert r.json()["saved"][0]["raw_value"] is None
+    assert_problem(client.post(f"{EVAL}/tasks/{tid}/adjudications", json={
+        "annotator": "boss", "unit": {"document_id": d1, "field_name": "currency"},
+        "flag": "value", "raw_value": "KZT", "rationale": "x",
+    }), 409, "unit-not-disputed")  # fmt: skip
+
+
+def test_annotation_migration_matches_registered_models(engine: Any) -> None:
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+
+    from qurylys.db import annotation_models  # noqa: F401  (register on Base.metadata)
+    from qurylys.db.session import Base
+
+    def include_object(
+        obj: Any, name: str | None, type_: str, reflected: bool, compare_to: Any
+    ) -> bool:
+        if type_ == "table":
+            return bool(name and name.startswith("annotation_"))
+        return True
+
+    with engine.connect() as connection:
+        context = MigrationContext.configure(connection, opts={"include_object": include_object})
+        assert compare_metadata(context, Base.metadata) == []

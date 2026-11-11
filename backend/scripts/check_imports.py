@@ -52,6 +52,7 @@ ALLOWED: dict[str, set[str]] = {
     },
     "agents": {"core", "db", "documents", "inference", "retrieval", "validation"},
     "packages": {"core", "db", "storage", "jobs"},
+    "annotation": {"core", "db", "evaluation"},  # product labelling/gold/scoring; not research
     "projects": set(),
     "api": {
         "packages",
@@ -68,6 +69,7 @@ ALLOWED: dict[str, set[str]] = {
         "research",
         "jobs",
         "agents",
+        "annotation",
     },
 }
 
@@ -112,6 +114,7 @@ VENDOR: dict[str, set[str]] = {
         "documents",
         "validation",
         "research",
+        "annotation",
         "jobs",
         "agents",
         "retrieval",

@@ -6,7 +6,7 @@ unresolved and scoring refuses to run (a gold value is never invented). `ambiguo
 to an excluded unit that is not scored for any condition.
 """
 
-from collections import Counter, defaultdict
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -15,6 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from qurylys.db.research_models import GoldLabel, GoldLine, ResearchSample, SampleVariant
+from qurylys.evaluation.agreement import cohen_kappa as cohen_kappa  # moved; re-exported
 from qurylys.evaluation.grounding import GroundingIndex
 from qurylys.evaluation.models import (
     BOQ_ALL_FIELDS,
@@ -351,19 +352,6 @@ def gold_set_sha256(session: Session, dataset_id: Any) -> str:
             }
         )
     return sha256_json(out)
-
-
-def cohen_kappa(a: Sequence[str], b: Sequence[str]) -> float | None:
-    """Cohen's kappa for two raters; None when undefined (no items or expected agreement 1)."""
-    n = len(a)
-    if n == 0 or n != len(b):
-        return None
-    po = sum(x == y for x, y in zip(a, b, strict=True)) / n
-    ca, cb = Counter(a), Counter(b)
-    pe = sum(ca[k] * cb.get(k, 0) for k in ca) / (n * n)
-    if pe >= 1.0:
-        return None
-    return (po - pe) / (1.0 - pe)
 
 
 def agreement_rows(session: Session, dataset_id: Any) -> list[AgreementRow]:
