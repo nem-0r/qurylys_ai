@@ -166,7 +166,9 @@ def _load_batch(session: Session, project_id: uuid.UUID) -> _Batch:
             if doc_id is not None and run_id is not None:
                 run_of[doc_id] = run_id
     boq_docs = {d.id for d in docs if d.doc_type == "boq"}
-    field_docs = [d.id for d in docs if d.doc_type != "boq" and d.id in run_of]
+    # Field rows of every document: BoQ headers carry fields too (e.g. the customer), and their
+    # review flags must not be dropped silently.
+    field_docs = [d.id for d in docs if d.id in run_of]
     fields: dict[uuid.UUID, list[ExtractedField]] = {}
     latest: dict[tuple[uuid.UUID, str], FieldReview] = {}
     evidence: dict[uuid.UUID, list[FieldEvidence]] = {}
@@ -344,10 +346,11 @@ def _boq_of(b: _Batch, doc: Document) -> BoqDoc:
 def _inputs_of(b: _Batch) -> tuple[list[BoqDoc], list[ContractDoc]]:
     boqs = [_boq_of(b, d) for d in b.docs if d.doc_type == "boq"]
     contracts = [_contract_of(b, d) for d in b.docs if d.doc_type == "contract"]
-    # Documents uploaded without a type ("unknown") may still carry model-extracted fields whose
-    # source was not found: those need the review warning too, but nothing else.
+    # Estimates and documents uploaded without a type ("unknown") may still carry fields whose
+    # source was not found or that extraction flagged: those need the field-level review findings
+    # too, but never take part in the contract <-> BoQ comparison.
     for d in b.docs:
-        if d.doc_type in ("boq", "contract"):
+        if d.doc_type == "contract":
             continue
         extra = _contract_of(b, d, supplementary=True)
         if extra.llm_unlocated or extra.field_flags:

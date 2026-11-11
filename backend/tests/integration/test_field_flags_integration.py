@@ -92,3 +92,39 @@ def test_flags_persist_surface_in_api_and_raise_findings(
     assert by_rule(after, "contract.amount_words_mismatch.v1") == []
     assert by_rule(after, "field.ocr_low_quality.v1") == []
     assert len(by_rule(after, "field.fuzzy_match.v1")) == 1
+
+
+def test_flags_on_boq_header_fields_raise_findings_without_comparison(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    """An estimate's header fields (e.g. the customer) are reviewable too: their flags must not
+    be dropped because the document is a BoQ, and the BoQ never becomes a 'contract'."""
+    from conftest import make_pdf
+
+    out = PipelineOutput(
+        pages=(PageOutput(1, Decimal("595.00"), Decimal("842.00"), 0, False, 5),),
+        fields=(
+            FieldOutput(field_name="customer", value_type="party", method="ocr",
+                        raw_value="ГУ Отдел строительства", normalized_value="Отдел строительства",
+                        flags=("ocr_low_quality",)),
+        ),
+        pipeline_version="test-1",
+        doc_type="boq",
+        stage_timings={"extract": 1},
+    )  # fmt: skip
+    r = upload(client, project_id, make_pdf("b"), "b.pdf", form={"doc_type": "boq"})
+    run_job(
+        uuid.UUID(r.json()["job_id"]),
+        session_factory=session_factory,
+        storage=storage,
+        runner=StubRunner(out),
+    )
+    validate(client, project_id)
+    found = findings(client, project_id)
+    (low,) = by_rule(found, "field.ocr_low_quality.v1")
+    assert low["details"]["field"] == "customer"
+    assert low["document_id"] == r.json()["document_id"]
+    assert [f for f in found["items"] if f["rule_id"].startswith("compare.")] == []
