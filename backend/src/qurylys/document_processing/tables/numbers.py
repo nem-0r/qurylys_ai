@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
@@ -104,6 +105,82 @@ def parse_number(raw: str | None) -> ParsedNumber:
     except InvalidOperation:
         return ParsedNumber(None)
     return ParsedNumber(-value if negative else value, ambiguous=ambiguous)
+
+
+# Unambiguous evidence needed before a document-wide grouping style resolves "938,460".
+GROUP_STYLE_MIN_EVIDENCE = 3
+
+
+def _separator_votes(raw: str) -> tuple[str | None, str | None]:
+    """(group separator, decimal mark) a single numeric cell proves, or None for each.
+
+    "2,750,432" proves ',' groups; "1,234.5" proves ',' groups and '.' decimals; "0,25" or
+    "1234,567" prove ',' decimals; "938,460" (one separator, three digits, head <= 3 digits)
+    proves nothing."""
+    s = _CURRENCY_TAIL.sub("", raw.strip()).strip()
+    joined, _multi = _join_groups(s)
+    if joined is None:
+        return None, None
+    s = joined.strip("()").lstrip("-−–")
+    if not re.fullmatch(r"\d[\d.,]*", s):
+        return None, None
+    if "," in s and "." in s:
+        dec = "," if s.rfind(",") > s.rfind(".") else "."
+        grp = "." if dec == "," else ","
+        if s.count(dec) > 1 or s.rfind(grp) > s.rfind(dec):
+            return None, None
+        return grp, dec
+    sep = "," if "," in s else "." if "." in s else ""
+    if not sep:
+        return None, None
+    parts = s.split(sep)
+    if len(parts) > 2:
+        return (sep, None) if all(len(x) == 3 for x in parts[1:]) else (None, None)
+    head, tail = parts
+    if not head or not tail:
+        return None, None
+    if len(tail) == 3 and len(head) <= 3:
+        return None, None  # the ambiguous case itself
+    return None, sep
+
+
+def infer_group_separator(raws: Iterable[str]) -> str | None:
+    """',' or '.' when a document's numeric cells use it as a thousands separator at least
+    ``GROUP_STYLE_MIN_EVIDENCE`` times and NEVER as a decimal mark; otherwise None.
+
+    Deterministic and conservative: one contrary cell keeps every ambiguous value ambiguous."""
+    group = {",": 0, ".": 0}
+    decimal = {",": 0, ".": 0}
+    for raw in raws:
+        if not raw:
+            continue
+        g, d = _separator_votes(raw)
+        if g:
+            group[g] += 1
+        if d:
+            decimal[d] += 1
+    styles = [
+        sep for sep in (",", ".") if group[sep] >= GROUP_STYLE_MIN_EVIDENCE and decimal[sep] == 0
+    ]
+    return styles[0] if len(styles) == 1 else None
+
+
+def resolve_grouped(raw: str | None, group_separator: str) -> Decimal | None:
+    """The value of an ambiguous cell ("938,460") read with ``group_separator`` as a thousands
+    separator, or None when the cell is not that ambiguous shape."""
+    p = parse_number(raw)
+    if not p.ambiguous or raw is None:
+        return None
+    s = _CURRENCY_TAIL.sub("", raw.strip()).strip()
+    negative = (s.startswith("(") and s.endswith(")")) or s[:1] in "-−–"
+    s = s.strip("()").lstrip("-−–")
+    if s.count(group_separator) != 1:
+        return None
+    head, tail = s.split(group_separator)
+    if not (head.isdigit() and tail.isdigit() and len(tail) == 3 and len(head) <= 3):
+        return None
+    value = Decimal(head + tail)
+    return -value if negative else value
 
 
 # Column precision of boq_line (db/models.py): quantity/unit_price NUMERIC(20,6), line_total

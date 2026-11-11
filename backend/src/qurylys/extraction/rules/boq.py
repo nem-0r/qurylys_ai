@@ -30,7 +30,9 @@ from qurylys.document_processing.tables.numbers import (
     NUMERIC_PRECISION,
     fits_numeric,
     in_numeric_range,
+    infer_group_separator,
     parse_number,
+    resolve_grouped,
 )
 from qurylys.document_processing.tables.units import normalize_unit_ex
 from qurylys.document_processing.tables.vocab import (
@@ -375,6 +377,9 @@ class _Builder:
         self.has_row_no = False  # the table numbers its items: wrapped-item rules apply
         self.cur_rn = ""  # number of the item being read
         self.qty_two_columns = False  # quantity header has "per unit" and "per project" parts
+        # Thousands separator the whole document proves (see ``infer_group_separator``): resolves
+        # "938,460" in a document that prints "2,750,432" and never a decimal comma.
+        self.group_sep: str | None = None
 
     # -- emit ----------------------------------------------------------------------------
     def _emit(self, d: _Draft, kind: str) -> None:
@@ -385,6 +390,12 @@ class _Builder:
             raw = t.get(role, "")
             p = parse_number(raw)
             value = p.value
+            if p.ambiguous and self.group_sep:
+                grouped = resolve_grouped(raw, self.group_sep)
+                if grouped is not None:
+                    value = grouped
+                    p = replace(p, value=grouped, ambiguous=False)
+                    flags.append(f"group_separator_resolved:{role}")
             if p.multi_value:
                 flags += [f"unparseable:{role}", "multi_value_cell", f"multi_value_cell:{role}"]
             elif value is not None and not in_numeric_range(value, *NUMERIC_PRECISION[role]):
@@ -927,6 +938,14 @@ def _header_match_flags(table: ExtractedTable) -> tuple[str, ...]:
 def build_boq_lines(tables: Sequence[ExtractedTable]) -> list[BoqLineRecord]:
     """Structured BoQ lines from the extracted tables, in document order."""
     b = _Builder()
+    b.group_sep = infer_group_separator(
+        row.cells[i].text
+        for table in tables
+        if table.schema in LINE_SCHEMAS
+        for row in table.rows
+        for i, role in table.roles.items()
+        if role in _NUMERIC_ROLES and i < len(row.cells)
+    )
     summary = _SummaryBuilder(b.records)
     for table in tables:
         if table.schema == "summary" and is_cost_summary(list(table.header_texts.values())):
