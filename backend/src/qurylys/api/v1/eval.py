@@ -57,7 +57,8 @@ def get_task(task_id: uuid.UUID, db: Db) -> dto.TaskDetail:
 @router.post("/tasks/{task_id}/assignments", status_code=201, response_model=dto.AssignmentOut)
 def add_assignment(task_id: uuid.UUID, body: dto.AssignmentCreate, db: Db) -> dto.AssignmentOut:
     """Assign an annotator (free-text name) as role A or B on one document. One annotator per
-    role per document; the same name cannot hold both roles."""
+    role per document; the same name cannot hold both roles. Single-annotator tasks reject B
+    (422 single-annotator-task)."""
     row = service.add_assignment(db, service.get_task(db, task_id), body)
     return dto.AssignmentOut(
         id=row.id,
@@ -115,7 +116,8 @@ def adjudicate(task_id: uuid.UUID, body: dto.AdjudicationCreate, db: Db) -> dto.
 @router.get("/tasks/{task_id}/agreement", response_model=dto.AgreementOut)
 def get_agreement(task_id: uuid.UUID, db: Db) -> dto.AgreementOut:
     """Per-field percent agreement of A vs B (submitted labels) and Cohen's kappa for
-    categorical fields (currency, unit) and for the value/not_present/ambiguous decision."""
+    categorical fields (currency, unit) and for the value/not_present/ambiguous decision.
+    Single-annotator tasks return `{"applicable": false, "reason": "single_annotator"}`."""
     return service.agreement(service.load_state(db, service.get_task(db, task_id)))
 
 

@@ -85,6 +85,7 @@ export function CreateTask({ projectId: defaultProject, projects }: { projectId:
   const [mode, setMode] = useState<AnnotationMode>("blind");
   const [guideline, setGuideline] = useState("ag-1");
   const [samplePages, setSamplePages] = useState("2");
+  const [annotators, setAnnotators] = useState<"1" | "2">("2");
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
   const [formError, setFormError] = useState<string>();
   const projectId = picked ?? defaultProject;
@@ -100,6 +101,7 @@ export function CreateTask({ projectId: defaultProject, projects }: { projectId:
     mutationFn: () => annotationApi.createTask({
       name: name.trim(), project_id: projectId, document_ids: selectedIds, schema, mode,
       guideline_version: guideline.trim() || "ag-1",
+      annotators_required: annotators === "1" ? 1 : 2,
       ...(schema === "boq_v1" ? { boq_sample_pages: Math.max(1, Math.min(20, Number.parseInt(samplePages, 10) || 2)) } : {}),
     }),
     onSuccess: async () => {
@@ -139,10 +141,17 @@ export function CreateTask({ projectId: defaultProject, projects }: { projectId:
           </select>
         </label>
         <label>{copy.guidelineVersion}<input name="guideline" value={guideline} onChange={(e) => setGuideline(e.target.value)} maxLength={200} /></label>
+        <label>{copy.annotatorsRequired}
+          <select name="annotators-required" value={annotators} onChange={(e) => setAnnotators(e.target.value === "1" ? "1" : "2")} aria-describedby="ann-annotators-help">
+            <option value="1">{copy.annotatorsOne}</option>
+            <option value="2">{copy.annotatorsTwo}</option>
+          </select>
+        </label>
         {schema === "boq_v1" && (
           <label>{copy.boqSamplePages}<input name="sample-pages" type="number" min={1} max={20} value={samplePages} onChange={(e) => setSamplePages(e.target.value)} /></label>
         )}
       </div>
+      <p className="muted" id="ann-annotators-help">{copy.annotatorsHelp}</p>
       <p className="muted">{mode === "blind" ? copy.modeBlindNote : copy.modeAssistedNote}</p>
       <fieldset className="ann-docs">
         <legend>{copy.documentsPick} · {copy.selected}: {formatNumber(selectedIds.length)}</legend>

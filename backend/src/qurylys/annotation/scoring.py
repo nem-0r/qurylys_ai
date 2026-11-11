@@ -28,7 +28,14 @@ from qurylys.annotation.metrics import (
 )
 from qurylys.annotation.predicted import extracted_canonical
 from qurylys.annotation.schemas import BOQ_V1, ROW_KIND, parse_line_key
-from qurylys.annotation.service import DocState, TaskState, UnitInfo, get_task, load_state
+from qurylys.annotation.service import (
+    DocState,
+    TaskState,
+    UnitInfo,
+    get_task,
+    is_single,
+    load_state,
+)
 from qurylys.db.annotation_models import AnnotationScoreRun, AnnotationTask
 from qurylys.db.models import BoqLine, DocumentPage, ExtractedField, ExtractionRun
 from qurylys.evaluation import resolution as res
@@ -348,6 +355,8 @@ def compute(
     warnings: list[str] = []
     if assisted:
         warnings.append("assisted_labels_biased")
+    if is_single(task):
+        warnings.append("single_annotator_no_agreement")
     if not state.gold_complete:
         warnings.append("gold_incomplete")
     if without:
@@ -361,6 +370,7 @@ def compute(
         mode=task.mode,
         assisted_biased=assisted,
         gold_complete=state.gold_complete,
+        single_annotator=is_single(task),
         docs_total=len(state.docs),
         docs_scored=sum(g.docs for g in groups.values()),
         docs_without_extraction=without,
@@ -452,6 +462,8 @@ def export_lines(
             "normalization_sha256": normalization_sha256(),
             "matching_version": MATCHING_VERSION,
             "gold_complete": state.gold_complete,
+            "annotators_required": task.annotators_required,
+            "single_annotator": is_single(task),
             "assisted_biased": task.mode == "assisted",
             "scored_fields": list(CONTRACT_FIELDS if task.schema != BOQ_V1 else BOQ_ALL_FIELDS),
             "language_breakdown": {

@@ -140,9 +140,23 @@ describe("task list and creation", () => {
     await click(document.querySelector('input[name="document"]'));
     await click(byText("button", "Создать задачу"));
     const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/eval/tasks"))!;
-    expect(post.body).toEqual({ name: "Pilot 2", project_id: "p1", document_ids: ["c1"], schema: "contract_v1", mode: "blind", guideline_version: "ag-1" });
+    expect(post.body).toEqual({ name: "Pilot 2", project_id: "p1", document_ids: ["c1"], schema: "contract_v1", mode: "blind", guideline_version: "ag-1", annotators_required: 2 });
     await fill(document.querySelector('select[name="schema"]')!, "boq_v1");
     expect(names()).toEqual(["estimate.pdf"]);
+  });
+  it("creates a single-annotator task and explains the trade-off (RU/KK)", async () => {
+    taskRoutes();
+    await show(createElement(AnnotationPage));
+    expect((document.querySelector('select[name="annotators-required"]') as HTMLSelectElement).value).toBe("2");
+    expect(document.body.textContent).toContain("согласованность разметчиков не измеряется");
+    await fill(document.querySelector('input[name="task-name"]')!, "Solo");
+    await fill(document.querySelector('select[name="annotators-required"]')!, "1");
+    await click(document.querySelector('input[name="document"]'));
+    await click(byText("button", "Создать задачу"));
+    const post = calls.find((c) => c.method === "POST" && c.url.endsWith("/eval/tasks"))!;
+    expect(post.body).toMatchObject({ name: "Solo", annotators_required: 1 });
+    await show(createElement(AnnotationPage), "kk");
+    expect(document.body.textContent).toContain("келісімділігі өлшенбейді");
   });
   it("refuses to create without documents", async () => {
     taskRoutes();
@@ -172,6 +186,13 @@ describe("task detail and assignment", () => {
     expect(localStorage.getItem("qurylys-annotator-name")).toBe("Aida");
     expect(byText("button", "Назначить B").hasAttribute("disabled")).toBe(true);
     expect(document.querySelector('a[href*="/work?document=d1&annotator=Bek&role=B"]')).not.toBeNull();
+  });
+  it("hides the B assign button and B row for single-annotator tasks", async () => {
+    const single: TaskDetail = { ...detail, annotators_required: 1, documents: [{ ...detail.documents[0], assignments: [] }] };
+    router = (c) => c.method === "GET" && c.url.endsWith("/eval/tasks/t1") ? { body: single } : undefined;
+    await show(createElement(AnnotationTaskPage, { taskId: "t1" }));
+    expect(byText("button", "Назначить A")).toBeTruthy();
+    expect([...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Назначить B")).toBe(false);
   });
   it("still works when localStorage throws", async () => {
     vi.stubGlobal("localStorage", { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("denied"); } });
@@ -513,6 +534,25 @@ describe("metrics", () => {
     await show(createElement(ScoreView, { run: run({ gold_complete: false, assisted_biased: true }) }), "kk");
     expect(document.querySelector('[data-banner="gold_incomplete"]')?.textContent).toContain("Эталон толық емес");
     expect(document.querySelector('[data-banner="assisted_biased"]')?.textContent).toContain("ығысқан");
+  });
+  it("shows the single-annotator banner in scores and hides kappa/agreement for single tasks", async () => {
+    await show(createElement(ScoreView, { run: run({ single_annotator: true, warnings: ["single_annotator_no_agreement"] }) }));
+    expect(document.querySelector('[data-banner="single_annotator"]')?.textContent).toBe("Один разметчик: согласованность не измерялась");
+    await show(createElement(ScoreView, { run: run({ single_annotator: true }) }), "kk");
+    expect(document.querySelector('[data-banner="single_annotator"]')?.textContent).toContain("Бір белгілеуші");
+    const detail: TaskDetail = { id: "t1", name: "P", project_id: "p1", schema: "contract_v1", mode: "blind", guideline_version: "ag-1", status: "open", boq_sample_pages: 2, annotators_required: 1, created_at: "2026-11-11T10:00:00Z", progress: { docs: 1, labelled_by_A: 1, labelled_by_B: 0, disputed: 0, resolved: 1 }, documents: [] };
+    router = (c) => {
+      if (c.url.endsWith("/eval/tasks/t1")) return { body: detail };
+      if (c.url.endsWith("/agreement")) return { body: { applicable: false, reason: "single_annotator", docs_with_both: null, fields: [] } };
+      if (c.url.endsWith("/scores")) return { body: [] };
+      if (c.url.endsWith("/disputes")) return { body: [] };
+      return undefined;
+    };
+    await show(createElement(AnnotationTaskPage, { taskId: "t1" }));
+    await click(byText("button", "Согласие и метрики"));
+    expect(document.querySelector('[data-banner="single_annotator"]')).not.toBeNull();
+    expect(document.body.textContent).not.toContain("Каппа Коэна");
+    expect(document.querySelector("table")).toBeNull();
   });
   it("computes metrics on button click and lists agreement with kappa", async () => {
     const detail: TaskDetail = { id: "t1", name: "P", project_id: "p1", schema: "contract_v1", mode: "blind", guideline_version: "ag-1", status: "open", boq_sample_pages: 2, created_at: "2026-11-11T10:00:00Z", progress: { docs: 1, labelled_by_A: 1, labelled_by_B: 1, disputed: 0, resolved: 0 }, documents: [] };

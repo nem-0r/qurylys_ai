@@ -705,6 +705,76 @@ def test_adjudication_value_is_validated(
     assert body["errors"][0]["code"] == "invalid-date"
 
 
+def test_single_annotator_task_flow(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    d1 = process_contract(client, project_id, session_factory, storage, "contract_ru")
+    task = make_task(client, project_id, [d1], "contract_v1", annotators_required=1)
+    tid = task["id"]
+    assert task["annotators_required"] == 1
+    # role B is rejected, role A is fine
+    r = client.post(
+        f"{EVAL}/tasks/{tid}/assignments",
+        json={"document_id": d1, "annotator": "ann-b", "role": "B"},
+    )
+    assert_problem(r, 422, "single-annotator-task")
+    r = client.post(
+        f"{EVAL}/tasks/{tid}/assignments",
+        json={"document_id": d1, "annotator": "ann-a", "role": "A"},
+    )
+    assert r.status_code == 201, r.text
+    assert client.get(f"{EVAL}/tasks/{tid}").json()["progress"]["resolved"] == 0
+
+    assert post_labels(client, tid, d1, "ann-a", "A", contract_labels()).json()["submitted"] is True
+    detail = client.get(f"{EVAL}/tasks/{tid}").json()
+    assert detail["progress"] == {
+        "docs": 1, "labelled_by_A": 1, "labelled_by_B": 0, "disputed": 0, "resolved": 1,
+    }  # fmt: skip
+    assert detail["documents"][0]["status"] == "resolved"
+    assert client.get(f"{EVAL}/tasks/{tid}/disputes").json() == []
+    assert client.get(f"{EVAL}/tasks/{tid}/agreement").json() == {
+        "applicable": False,
+        "reason": "single_annotator",
+        "docs_with_both": None,
+        "fields": [],
+    }
+
+    run = client.post(f"{EVAL}/tasks/{tid}/score", json={"method_filter": "rule"}).json()
+    res = run["result"]
+    assert run["gold_complete"] is True and res["single_annotator"] is True
+    assert "single_annotator_no_agreement" in res["warnings"]
+    assert "gold_incomplete" not in res["warnings"]
+    fields = res["groups"]["rule"]["fields"]
+    assert fields["contract_number"]["n"] == 1 and fields["contract_number"]["tp"] == 1
+
+    # adjudicator overrides one single label (rationale mandatory, not an annotator)
+    unit = {"document_id": d1, "field_name": "customer", "line_key": ""}
+    adj = {"annotator": "boss", "unit": unit, "flag": "value",
+           "raw_value": "ТОО «Другая Компания»", "rationale": "p.1 header"}  # fmt: skip
+    r = client.post(f"{EVAL}/tasks/{tid}/adjudications", json=adj)
+    assert r.status_code == 201 and r.json()["role"] == "adjudicator"
+
+    ex = client.get(f"{EVAL}/tasks/{tid}/export")
+    lines = [json.loads(x) for x in ex.text.splitlines()]
+    assert lines[0]["single_annotator"] is True and lines[0]["annotators_required"] == 1
+    status = {x["field_name"]: x["status"] for x in lines if x["type"] == "gold"}
+    assert status["customer"] == "adjudicated" and status["currency"] == "resolved_single"
+
+    # default stays two annotators
+    two = make_task(client, project_id, [d1], "contract_v1")
+    assert two["annotators_required"] == 2
+    assert client.get(f"{EVAL}/tasks/{two['id']}/agreement").json()["applicable"] is True
+    bad = client.post(
+        f"{EVAL}/tasks",
+        json={"name": "x", "project_id": project_id, "document_ids": [d1],
+              "schema": "contract_v1", "annotators_required": 3},
+    )  # fmt: skip
+    assert bad.status_code == 422
+
+
 def test_annotation_migration_matches_registered_models(engine: Any) -> None:
     from alembic.autogenerate import compare_metadata
     from alembic.migration import MigrationContext

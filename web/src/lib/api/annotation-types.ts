@@ -19,6 +19,7 @@ export interface TaskCreate {
   mode: AnnotationMode;
   guideline_version: string;
   boq_sample_pages?: number;
+  annotators_required?: 1 | 2;
 }
 export interface TaskProgress {
   docs: number;
@@ -36,6 +37,8 @@ export interface AnnotationTask {
   guideline_version: string;
   status: "open" | "closed";
   boq_sample_pages: number;
+  /** 1 = a single annotator (role A) resolves units; absent on old payloads = 2. */
+  annotators_required?: 1 | 2;
   created_at: string;
   progress: TaskProgress;
 }
@@ -168,8 +171,11 @@ export interface FieldAgreement {
   kappa: number | null;
 }
 export interface Agreement {
-  docs_with_both: number;
-  fields: FieldAgreement[];
+  /** false for single-annotator tasks (reason "single_annotator"); absent = true. */
+  applicable?: boolean;
+  reason?: string | null;
+  docs_with_both?: number | null;
+  fields?: FieldAgreement[];
 }
 export interface FieldMetrics {
   n: number;
@@ -209,6 +215,7 @@ export interface ScoreResult {
   mode: AnnotationMode;
   assisted_biased: boolean;
   gold_complete: boolean;
+  single_annotator?: boolean;
   docs_total: number;
   docs_scored: number;
   docs_without_extraction: number;

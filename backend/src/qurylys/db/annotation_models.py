@@ -60,6 +60,7 @@ class AnnotationTask(Base):
         CheckConstraint(_in("mode", ANNOTATION_MODES), name="mode"),
         CheckConstraint(_in("status", ANNOTATION_TASK_STATUSES), name="status"),
         CheckConstraint("boq_sample_pages BETWEEN 1 AND 20", name="boq_sample_pages"),
+        CheckConstraint("annotators_required IN (1, 2)", name="annotators_required"),
         Index("ix_annotation_task_project_id_created_at", "project_id", "created_at"),
     )
 
@@ -71,6 +72,7 @@ class AnnotationTask(Base):
     guideline_version: Mapped[str] = mapped_column(Text)
     status: Mapped[str] = mapped_column(Text, default="open", server_default="open")
     boq_sample_pages: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
+    annotators_required: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
     created_at: Mapped[datetime] = _now()
 
 

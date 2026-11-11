@@ -30,17 +30,19 @@ export function AnnotationMetrics({ task }: { task: TaskDetail }) {
     <>
       <section className="panel" aria-labelledby="ann-agreement-title">
         <div className="panel-toolbar"><h2 id="ann-agreement-title">{copy.agreementTitle}</h2></div>
-        {agreement.isPending ? <Loading /> : agreement.isError ? <ErrorState error={agreement.error} retry={agreement.refetch} /> : (
+        {task.annotators_required === 1 || agreement.data?.applicable === false ? (
+          <p className="notice" role="status" data-banner="single_annotator">{copy.bannerSingleAnnotator}</p>
+        ) : agreement.isPending ? <Loading /> : agreement.isError ? <ErrorState error={agreement.error} retry={agreement.refetch} /> : (
           <>
-            <p>{copy.docsWithBoth}: <strong className="tabular-nums">{formatNumber(agreement.data.docs_with_both)}</strong></p>
-            {!agreement.data.fields.length ? <Empty title={copy.agreementNone} /> : (
+            <p>{copy.docsWithBoth}: <strong className="tabular-nums">{formatNumber(agreement.data.docs_with_both ?? 0)}</strong></p>
+            {!(agreement.data.fields ?? []).length ? <Empty title={copy.agreementNone} /> : (
               <div className="table-scroll">
                 <table>
                   <thead><tr>
                     <th scope="col">{copy.colField}</th><th scope="col">{copy.colN}</th><th scope="col">{copy.colAgreed}</th>
                     <th scope="col">{copy.colPercent}</th><th scope="col">{copy.colKappa}</th>
                   </tr></thead>
-                  <tbody>{agreement.data.fields.map((f) => (
+                  <tbody>{(agreement.data.fields ?? []).map((f) => (
                     <tr key={f.field_name}>
                       <th scope="row">{fieldLabel(copy, f.field_name)}</th>
                       <td className="tabular-nums">{formatNumber(f.n)}</td>
@@ -83,6 +85,7 @@ export function ScoreView({ run }: { run: ScoreRun }) {
   return (
     <div className="ann-score">
       <p className="muted">{copy.scoreRun} <DisplayDate value={run.created_at} /> · <code>{run.normalization_version}</code> · <code>{run.matching_version}</code></p>
+      {result.single_annotator && <p className="notice" role="status" data-banner="single_annotator">{copy.bannerSingleAnnotator}</p>}
       {!result.gold_complete && <p className="notice" role="status" data-banner="gold_incomplete">{copy.bannerGoldIncomplete}</p>}
       {result.assisted_biased && <p className="notice" role="status" data-banner="assisted_biased">{copy.bannerAssistedBiased}</p>}
       {result.warnings.includes("nothing_scored") && <p className="notice" role="status" data-banner="nothing_scored">{copy.bannerNothingScored}</p>}

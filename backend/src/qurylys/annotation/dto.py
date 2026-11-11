@@ -44,6 +44,10 @@ class TaskCreate(BaseModel):
     mode: ModeName = "blind"
     guideline_version: Name = "ag-1"
     boq_sample_pages: int = Field(default=2, ge=1, le=20, description="K sampled pages per BoQ")
+    annotators_required: Literal[1, 2] = Field(
+        default=2,
+        description="1 = the single annotator A resolves units (no agreement); 2 = A and B",
+    )
     model_config = ConfigDict(populate_by_name=True)
 
 
@@ -64,6 +68,7 @@ class TaskOut(BaseModel):
     guideline_version: str
     status: Literal["open", "closed"]
     boq_sample_pages: int
+    annotators_required: Literal[1, 2] = 2
     created_at: datetime
     progress: Progress
     model_config = ConfigDict(populate_by_name=True)
@@ -224,8 +229,10 @@ class FieldAgreementOut(BaseModel):
 
 
 class AgreementOut(BaseModel):
-    docs_with_both: int
-    fields: list[FieldAgreementOut]
+    applicable: bool = True
+    reason: str | None = Field(default=None, description="'single_annotator' when not applicable")
+    docs_with_both: int | None = None
+    fields: list[FieldAgreementOut] = Field(default_factory=list)
 
 
 class ScoreRequest(BaseModel):
@@ -283,6 +290,9 @@ class ScoreResult(BaseModel):
     mode: ModeName
     assisted_biased: bool = Field(description="labels were pre-filled by the system")
     gold_complete: bool
+    single_annotator: bool = Field(
+        default=False, description="one annotator: no inter-annotator agreement was measured"
+    )
     docs_total: int
     docs_scored: int
     docs_without_extraction: int

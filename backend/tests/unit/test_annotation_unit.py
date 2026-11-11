@@ -417,3 +417,43 @@ def test_label_in_comment_trimmed_and_capped() -> None:
     with pytest.raises(ValidationError):
         dto.LabelIn(field_name="currency", flag="not_present", comment="x" * 2001)
     assert dto.LabelIn(field_name="currency", flag="ambiguous", comment="x" * 2000).comment
+
+
+# --- single-annotator resolution ------------------------------------------------------------
+
+
+def _single(a, adj=None, *, sa=True):  # type: ignore[no-untyped-def]
+    return resolve_unit(a, None, adj, a_submitted=sa, b_submitted=False, single=True)
+
+
+def test_single_annotator_label_resolves_directly() -> None:
+    r = _single(V("value", "KZT"))
+    assert r.status == rs.RESOLVED_SINGLE and r.is_gold and r.canonical == "KZT"
+    r = _single(V("not_present", None))
+    assert r.is_gold and r.flag == "not_present" and r.canonical is None
+
+
+def test_single_annotator_missing_label_is_pending_and_ambiguous_excluded() -> None:
+    assert _single(None).status == R_PENDING
+    assert _single(None, sa=False).status == R_PENDING
+    r = _single(V("ambiguous", None))
+    assert r.status == R_EXCLUDED and not r.is_gold
+
+
+def test_single_annotator_adjudicator_overrides() -> None:
+    r = _single(V("value", "1"), V("value", "2"))
+    assert r.status == ADJUDICATED and r.canonical == "2"
+
+
+def test_two_annotator_resolution_unchanged_without_single_flag() -> None:
+    r = resolve_unit(V("value", "1"), None, None, a_submitted=True, b_submitted=False)
+    assert r.status == R_PENDING
+
+
+def test_task_create_annotators_required_validation() -> None:
+    base = {"name": "t", "project_id": str(uuid.uuid4()), "document_ids": [str(uuid.uuid4())]}
+    assert dto.TaskCreate.model_validate({**base, "schema": "boq_v1"}).annotators_required == 2
+    ok = dto.TaskCreate.model_validate({**base, "schema": "boq_v1", "annotators_required": 1})
+    assert ok.annotators_required == 1
+    with pytest.raises(ValidationError):
+        dto.TaskCreate.model_validate({**base, "schema": "boq_v1", "annotators_required": 3})

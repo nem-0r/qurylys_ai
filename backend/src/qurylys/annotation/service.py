@@ -45,6 +45,7 @@ from qurylys.evaluation.resolution import (
     EXCLUDED,
     FLAG_VALUE,
     PENDING,
+    RESOLVED_SINGLE,
     RESOLVED_STATUSES,
     LabelView,
     Resolution,
@@ -87,11 +88,13 @@ class DocState:
     def open_units(self) -> int:
         return sum(1 for u in self.units.values() if u.resolution.status in (DISPUTED, PENDING))
 
+    single: bool = False
+
     @property
     def status(self) -> str:
         if not self.assignments:
             return "unassigned"
-        if not (self.submitted["A"] and self.submitted["B"]):
+        if not (self.submitted["A"] and (self.single or self.submitted["B"])):
             return "in_progress"
         if self.disputed:
             return "disputed"
@@ -135,6 +138,10 @@ def get_task_document(
     return row[0], row[1]
 
 
+def is_single(task: AnnotationTask) -> bool:
+    return task.annotators_required == 1
+
+
 def _view(label: AnnotationLabel | None) -> LabelView | None:
     return None if label is None else LabelView(label.flag, label.canonical_value)
 
@@ -174,6 +181,7 @@ def load_state(db: Session, task: AnnotationTask) -> TaskState:
             td,
             assignments[did],
             {"A": (did, "A") in submitted, "B": (did, "B") in submitted},
+            single=is_single(task),
         )
         keys: set[UnitKey] = set()
         if task.schema == CONTRACT_V1:
@@ -190,6 +198,7 @@ def load_state(db: Session, task: AnnotationTask) -> TaskState:
                 _view(adj),
                 a_submitted=ds.submitted["A"],
                 b_submitted=ds.submitted["B"],
+                single=ds.single,
             )
             ds.units[key] = UnitInfo(res, a, b, adj)
         docs[did] = ds
@@ -221,6 +230,7 @@ def task_out(state: TaskState) -> dto.TaskOut:
         guideline_version=t.guideline_version,
         status=t.status,
         boq_sample_pages=t.boq_sample_pages,
+        annotators_required=1 if t.annotators_required == 1 else 2,
         created_at=t.created_at,
         progress=progress(state),
     )
@@ -320,6 +330,7 @@ def create_task(db: Session, body: dto.TaskCreate) -> AnnotationTask:
         mode=body.mode,
         guideline_version=body.guideline_version,
         boq_sample_pages=body.boq_sample_pages,
+        annotators_required=body.annotators_required,
     )
     task_rows: list[AnnotationTaskDocument] = []
     for did in body.document_ids:
@@ -348,6 +359,13 @@ def create_task(db: Session, body: dto.TaskCreate) -> AnnotationTask:
 def add_assignment(
     db: Session, task: AnnotationTask, body: dto.AssignmentCreate
 ) -> AnnotationAssignment:
+    if is_single(task) and body.role == "B":
+        raise ApiProblem(
+            422,
+            "single-annotator-task",
+            "Role B cannot be assigned in a single-annotator task",
+            detail="annotators_required=1: only role A labels; adjudication may override",
+        )
     get_task_document(db, task, body.document_id)
     existing = list(
         db.scalars(
@@ -654,7 +672,10 @@ def adjudicate(db: Session, task: AnnotationTask, body: dto.AdjudicationCreate) 
         )
     key = (body.unit.field_name, body.unit.line_key)
     unit = ds.units.get(key)
-    if unit is None or unit.resolution.status not in (DISPUTED, "adjudicated"):
+    allowed: tuple[str, ...] = (DISPUTED, "adjudicated")
+    if ds.single:  # an adjudicator may override the single annotator's label
+        allowed = (*allowed, RESOLVED_SINGLE, EXCLUDED)
+    if unit is None or unit.resolution.status not in allowed:
         raise ApiProblem(
             409,
             "unit-not-disputed",
@@ -698,6 +719,8 @@ def _category(lab: AnnotationLabel, field_name: str) -> str:
 
 
 def agreement(state: TaskState) -> dto.AgreementOut:
+    if is_single(state.task):
+        return dto.AgreementOut(applicable=False, reason="single_annotator")
     n: dict[str, int] = defaultdict(int)
     agreed: dict[str, int] = defaultdict(int)
     cats: dict[str, tuple[list[str], list[str]]] = defaultdict(lambda: ([], []))

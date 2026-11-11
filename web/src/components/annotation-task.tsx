@@ -127,6 +127,7 @@ function DocRow({ task, doc, name, busy, assign }: { task: TaskDetail; doc: Task
   const { locale } = useI18n();
   const copy = annotationCopy(locale);
   const status = STATUS[doc.status];
+  const roles: readonly AnnotatorRole[] = task.annotators_required === 1 ? ["A"] : ["A", "B"];
   const byRole = (role: AnnotatorRole) => doc.assignments.find((a) => a.role === role);
   return (
     <tr>
@@ -135,7 +136,7 @@ function DocRow({ task, doc, name, busy, assign }: { task: TaskDetail; doc: Task
       <td className="tabular-nums">{doc.pages === null ? "—" : formatNumber(doc.pages)}</td>
       {task.schema === "boq_v1" && <td className="tabular-nums">{doc.sampled_pages?.map((p) => formatNumber(p)).join(", ") ?? "—"}</td>}
       <td>
-        {(["A", "B"] as const).map((role) => {
+        {roles.map((role) => {
           const a = byRole(role);
           return (
             <div key={role} className="ann-assignment">
@@ -151,7 +152,7 @@ function DocRow({ task, doc, name, busy, assign }: { task: TaskDetail; doc: Task
       <td><Badge tone={status.tone}>{copy[status.key]}</Badge></td>
       <td>
         <div className="ann-actions">
-          {(["A", "B"] as const).map((role) => (
+          {roles.map((role) => (
             <Button key={role} type="button" size="sm" variant="outline" disabled={busy || !!byRole(role)}
               aria-label={`${copy.assignAs} ${role}${name.trim() ? `: ${name.trim()}` : ""} · ${doc.filename}`} onClick={() => assign(doc.document_id, role)}>
               {copy.assignAs} {role}
