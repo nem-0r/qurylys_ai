@@ -119,5 +119,21 @@ TEMPLATES: dict[str, str] = {
 }
 
 
+# Russian labels of extracted fields for explanations (identifiers stay in ``details``).
+FIELD_LABELS_RU: dict[str, str] = {
+    "contract_number": "Номер договора",
+    "contract_date": "Дата договора",
+    "customer": "Заказчик",
+    "contractor": "Подрядчик",
+    "total_amount": "Сумма договора",
+    "currency": "Валюта",
+    "completion_deadline": "Срок выполнения",
+}
+
+
+def field_label_ru(name: str) -> str:
+    return FIELD_LABELS_RU.get(name, name)
+
+
 def render(key: str, **values: object) -> str:
     return TEMPLATES[key].format(**values)

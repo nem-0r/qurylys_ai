@@ -126,5 +126,6 @@ def test_flags_on_boq_header_fields_raise_findings_without_comparison(
     found = findings(client, project_id)
     (low,) = by_rule(found, "field.ocr_low_quality.v1")
     assert low["details"]["field"] == "customer"
+    assert "«Заказчик»" in low["explanation"]
     assert low["document_id"] == r.json()["document_id"]
     assert [f for f in found["items"] if f["rule_id"].startswith("compare.")] == []

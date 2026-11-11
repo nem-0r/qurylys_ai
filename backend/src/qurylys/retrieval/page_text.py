@@ -79,6 +79,10 @@ _LIMIT_REASONS: dict[tuple[str, str], str] = {
     ("ocr", "limit_exceeded"): "limit_exceeded:ocr_time",
 }
 
+# (stage, error_type) of quality notes: the page text WAS produced (only its reliability is in
+# doubt, surfaced to reviewers as field flags), so the page is indexed and coverage is complete.
+_QUALITY_NOTES: frozenset[tuple[str, str]] = frozenset({("ocr", "ocr_low_quality")})
+
 
 def pdf_page_texts_covered(path: str | Path, *, ocr: bool) -> PageTextResult:
     result = pipeline.run(path, enable_ocr=ocr)
@@ -91,6 +95,8 @@ def pdf_page_texts_covered(path: str | Path, *, ocr: bool) -> PageTextResult:
     reasons: list[str] = []
     for error in result.errors:
         if error.stage not in {"inspect", "text_extraction", "ocr"}:
+            continue
+        if (error.stage, error.error_type) in _QUALITY_NOTES:
             continue
         reason = _LIMIT_REASONS.get((error.stage, error.error_type))
         if reason is None:

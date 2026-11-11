@@ -55,6 +55,29 @@ def test_unknown_inspect_error_still_fails_with_reason(monkeypatch: pytest.Monke
     assert "private" not in str(exc.value)
 
 
+def test_low_quality_ocr_page_is_indexed_not_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The OCR quality gate is a reliability note (field flags carry it to review): the page text
+    exists, so the document is indexed as complete instead of being dropped from search."""
+    low = pipeline.StageError(
+        stage="ocr", page_no=2, error_type="ocr_low_quality", message="score 0.21 < gate"
+    )
+    monkeypatch.setattr(pipeline, "run", lambda *_a, **_k: _result(3, 3, [low]))
+    out = pdf_page_texts_covered(Path("unused.pdf"), ocr=True)
+    assert [n for n, _ in out.pages] == [1, 2, 3]
+    assert out.partial_reason is None and out.coverage_note() is None
+
+
+def test_real_ocr_error_next_to_low_quality_still_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    errs = [
+        pipeline.StageError(stage="ocr", page_no=1, error_type="ocr_low_quality", message="q"),
+        pipeline.StageError(stage="ocr", page_no=2, error_type="TesseractError", message="x"),
+    ]
+    monkeypatch.setattr(pipeline, "run", lambda *_a, **_k: _result(3, 3, errs))
+    with pytest.raises(TextExtractionIncomplete) as exc:
+        pdf_page_texts_covered(Path("unused.pdf"), ocr=True)
+    assert exc.value.reason == "text_incomplete:ocr"
+
+
 def test_wire_roundtrip_drops_unsafe_reason() -> None:
     r = PageTextResult(((1, "a"),), "limit_exceeded:pages", 1, 9)
     assert PageTextResult.from_wire(r.to_wire()) == r

@@ -34,7 +34,7 @@ from qurylys.validation.arithmetic import (
     line_precision_tolerance,
 )
 from qurylys.validation.config import ValidationConfig
-from qurylys.validation.messages import render
+from qurylys.validation.messages import field_label_ru, render
 from qurylys.validation.model import (
     BoqDoc,
     ContractDoc,
@@ -758,7 +758,11 @@ def _field_flag_findings(doc: ContractDoc) -> list[FindingDraft]:
                     f"field.ocr_low_quality:{doc.document_id}:{name}",
                     "requires_review",
                     "info",
-                    render("field.ocr_low_quality", field=name, page=page if page else "—"),
+                    render(
+                        "field.ocr_low_quality",
+                        field=field_label_ru(name),
+                        page=page if page else "—",
+                    ),
                     details={"field": name, "flag": OCR_LOW_QUALITY_FLAG, "page_no": page},
                     **common,
                 )
@@ -770,7 +774,7 @@ def _field_flag_findings(doc: ContractDoc) -> list[FindingDraft]:
                     f"field.fuzzy_match:{doc.document_id}:{name}",
                     "requires_review",
                     "info",
-                    render("field.fuzzy_match", field=name),
+                    render("field.fuzzy_match", field=field_label_ru(name)),
                     details={"field": name, "flag": FLAG_FUZZY},
                     **common,
                 )
