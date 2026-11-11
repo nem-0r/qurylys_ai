@@ -18,11 +18,11 @@ _STRIP = re.compile(r"[\s.,;:()/\\\-_–—]+")
 
 _DESCRIPTION = re.compile(r"(наименован|атауы|атау|описан|сипаттам|содержан)")
 _COST = re.compile(r"(стоим|стть|стсть|цена|баға|құны|сумма|сомасы)")
-_PER_UNIT = re.compile(r"(единиц|заед|наед|бірлік|бірл)")
+_PER_UNIT = re.compile(r"(единиц|заед|наед|бірлік|бірл|бірөлшем)")
 _TOTAL_WORD = re.compile(r"(всего|общ|итого|барлығ|жалпы|жиыны)")
 _UNIT = re.compile(r"^(едизм|едмер|ед$|единица|едизмер|өлшбір|өлшембір|өлш)")
 _UNIT_ANY = re.compile(r"(едизм|единиц[аы]измер|өлшембірл|өлшбір)")
-_QUANTITY = re.compile(r"(колво|количеств|колич|^кол$|саны|көлем|объем|объём)")
+_QUANTITY = re.compile(r"(колво|количеств|колич|^кол$|^кво$|саны|көлем|объем|объём)")
 _QUANTITY_FIRST = re.compile(r"^(колво|количеств|саны|көлем)")
 _CODE = re.compile(r"(шифр|обоснован|^код|код[аы]?ресурс|кодресурс|^рс|негіздем|нормативн)")
 _ROW_NO = re.compile(r"^(№|n$|no$|номер|пп|поз|нөмір|нп|реттік)|^п/?п")
@@ -58,6 +58,8 @@ def _role_exact(text: str) -> str | None:
         return "unit_price"
     if re.match(r"^(сумма|сомасы|стоимость|құны|жалпықұны|итого|всего)", t):
         return "line_total"
+    if re.fullmatch(r"№?рс№", t) or re.fullmatch(r"№рс", t):
+        return "row_no"  # the KZ row-number caption (r/s No), not the resource code column
     if _CODE.search(t):
         return "code"
     if _UNIT_ANY.search(t):

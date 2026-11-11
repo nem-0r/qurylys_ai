@@ -235,6 +235,40 @@ _LETTERS = re.compile(r"[^\W\d_]{2,}")
 _ROW_NUMBER = re.compile(r"^\d{1,5}(?:[.\-]\d{1,3})*\.?$")
 
 
+# Lines of the justification column (and estimate-software footers) that wrap below an item:
+# normative bases ("РСНБ РК 2022", "ЭСН РК 8.04-01-2024"), coefficients ("Кзтр и Кэм=1,12",
+# "=0,3"), supplements ("и доп. вып. 28"), breakdown captions ("из них:") and page footers.
+# They are never a section and never an item.
+_JUSTIFICATION_NOTE = re.compile(
+    r"""^\s*(?:
+        (?:ЕСЦ\s*)?(?:РСНБ|ЕСЦ|ЭСН|ССЦ|НДЦС|СпрСЦ|ОП\s*РСР|ГЭСН|ФЕР|ТЕР|ЕНиР|СЦ\s*РК)\b
+      | РК(?:\s+20\d\d)?(?:\s|$)
+      | (?:\d+\s*,\s*)?К(?:зтр|эм|мат|клим|об|пер|экс|ст)\b
+      | и\s+доп\b | доп\.\s*вып | вып\.\s*\d | изм\.
+      | из\s+них\s*:?\s*$ | состав\s+работ | оның\s+ішінде\s*:?\s*$
+      | программный\s+комплекс | бағдарламалық\s+кешен | страниц\w*\s*[-–:]?\s*\d+
+      | бет\s*[-–:]\s*\d+
+    )""",
+    re.IGNORECASE | re.VERBOSE,
+)
+NOTE_FLAG = "justification_note"
+# Hierarchical item numbers in the code column: "49" heads "49.1", "49.1.1" (its breakdown).
+_TOP_NUMBER = re.compile(r"^\d{1,5}$")
+_SUB_NUMBER = re.compile(r"^\d{1,5}(?:\.\d{1,3}){1,3}$")
+
+
+# In the code column any "<token>=<number>" is a coefficient ("=0,3", "К=2", "Kоб =2"); in the
+# description it may be a size ("D=110 мм") and stays text.
+_COEFFICIENT = re.compile(r"^\s*[\w.]{0,10}\s*=\s*\d")
+
+
+def is_justification_note(text: str, *, code_cell: bool = False) -> bool:
+    flat = " ".join(text.split())
+    if not flat:
+        return False
+    return bool(_JUSTIFICATION_NOTE.match(flat) or (code_cell and _COEFFICIENT.match(flat)))
+
+
 def _row_no(d: _Draft) -> str:
     """The printed item number, or "" when the cell holds something else (a note's first word)."""
     text = d.texts["row_no"]
@@ -408,6 +442,7 @@ class _Builder:
         self.last_was_item = False
         self.has_row_no = False  # the table numbers its items: wrapped-item rules apply
         self.cur_rn = ""  # number of the item being read
+        self.cur_code = ""  # top-level item number printed in the code column ("49")
         self.qty_two_columns = False  # quantity header has "per unit" and "per project" parts
         # Thousands separator the whole document proves (see ``infer_group_separator``): resolves
         # "938,460" in a document that prints "2,750,432" and never a decimal comma.
@@ -527,10 +562,14 @@ class _Builder:
         d = _draft(row, roles, mode, schema_flags)
         if _is_column_number_row(d, row):
             return
+        if self._skip_note(d):
+            return
         if self.head is not None and self._take_head(d):
             return
         if self.has_row_no:
             self._mark_subline(d)
+        else:
+            self._mark_code_subline(d)
         if self.qty_two_columns:
             self._project_quantity(d)
         if "resource_subline" in d.schema_flags and _has_unreadable_number(d):
@@ -609,6 +648,34 @@ class _Builder:
             return
         self._emit(d, "item")
         self.last_was_item = True
+
+    def _skip_note(self, d: _Draft) -> bool:
+        """A row without numbers whose code cell (or whole label) is a justification note.
+
+        The note is dropped from the code; a description beside it continues the item above
+        through the usual rules. True when nothing else is left in the row (it is consumed
+        without touching the item, section or pending state)."""
+        t = d.texts
+        if any(t[r].strip() for r in _NUMERIC_ROLES):
+            return False
+        if is_justification_note(t["code"], code_cell=True):
+            t["code"] = ""
+            d.flags.append(NOTE_FLAG)
+        if not t["code"] and is_justification_note(t["description"]):
+            t["description"] = ""
+        return not (t["code"] or t["description"] or t["unit"] or t["row_no"])
+
+    def _mark_code_subline(self, d: _Draft) -> None:
+        """Tables numbered in the code column: an item "49" with its own values heads the rows
+        "49.1", "49.1.1" that break its cost down; they are flagged like resource sublines so
+        they never add to sums a second time."""
+        code = " ".join(d.texts["code"].split())
+        if _TOP_NUMBER.match(code):
+            self.cur_code = code if _has_number(d) else ""
+        elif self.cur_code and _SUB_NUMBER.match(code) and code.startswith(f"{self.cur_code}."):
+            d.schema_flags = (*d.schema_flags, "resource_subline")
+        elif code:
+            self.cur_code = ""
 
     def _mark_subline(self, d: _Draft) -> None:
         """Resource lines under an item (numbered 1.1, 1.1.1 under item 1) stay visible but are
