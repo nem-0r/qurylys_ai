@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
 
@@ -32,7 +32,9 @@ from qurylys.extraction.rules.normalize import (
     parse_amount,
     text_language,
 )
-from qurylys.extraction.rules.text import PageText
+from qurylys.extraction.rules.numwords import words_to_int
+from qurylys.extraction.rules.text import PageText, PageView
+from qurylys.extraction.rules.textnorm import FLAG_FOLDED, FLAG_FUZZY, page_view
 
 FLAGS = re.IGNORECASE | re.UNICODE
 _QO = '«"“„'
@@ -45,7 +47,7 @@ ORG = (
     rf"|[{_QO}](?P<name2>[^{_QC}\n]{{2,120}})[{_QC}]\s*(?P<form2>{LEGAL_FORMS})(?!\w))"
 )
 
-CONTRACT_WORD = r"(?:договор\w*|шарт\w*)"
+CONTRACT_WORD = r"(?:договор\w*|контракт\w*|шарт\w*)"
 _NUM_BODY = rf"[{_WORD}0-9][{_WORD}0-9\-/._]*"
 # The number must follow the marker on the same line ('№\nАстана' is an empty number field).
 NUMBER_RE = re.compile(
@@ -128,7 +130,8 @@ _START_POST = re.compile(r"[\s,]*(?:ж\.?\s*)?бастап", FLAGS)
 ROLES: dict[str, tuple[str, str]] = {
     "customer": (r"заказчик|тапсырыс\s+беруші", "customer"),
     "contractor": (
-        r"подрядчик|мердігер|поставщик|өнім\s+беруші|исполнитель|орындаушы",
+        r"генподрядчик|подрядчик|бас\s+мердігер|мердігер|поставщик|өнім\s+беруші|жеткізуші"
+        r"|исполнитель|орындаушы",
         "contractor",
     ),
 }
@@ -177,26 +180,48 @@ def _evidence(hit: _Hit) -> Evidence | None:
     bbox = hit.page.bbox_for(hit.start, hit.end)
     if bbox is None:
         return None
+    start, end = hit.page.orig_range(hit.start, hit.end)  # a repaired view maps back
     return Evidence(
         page_no=hit.page.page_no,
         bbox=bbox,
         page_width=hit.page.width,
         page_height=hit.page.height,
-        text_span=hit.page.text[hit.start : hit.end],
-        char_start=hit.start,
-        char_end=hit.end,
+        text_span=hit.page.orig_text(hit.start, hit.end),
+        char_start=start,
+        char_end=end,
     )
+
+
+def _restore_original(hit: _Hit) -> tuple[str, str | dict[str, Any]]:
+    """Raw and normalized value of ``hit`` read from the ORIGINAL text when the hit comes from a
+    repaired matching view (a damaged keyword is never written into a stored value)."""
+    page, raw, normalized = hit.page, hit.raw, hit.normalized
+    if not isinstance(page, PageView):
+        return raw, normalized
+    span = page.text[hit.start : hit.end]
+    if raw == span:
+        raw = page.orig_text(hit.start, hit.end)
+    if isinstance(normalized, str) and normalized == span:
+        normalized = raw
+    elif isinstance(normalized, dict) and isinstance(normalized.get("name"), str):
+        name = normalized["name"]
+        at = span.find(name)
+        if at >= 0:
+            original = page.orig_text(hit.start + at, hit.start + at + len(name))
+            normalized = {**normalized, "name": clean_org_name(original)}
+    return raw, normalized
 
 
 def _field(name: str, vtype: str, hit: _Hit | None, reason: str | None = None) -> ExtractedField:
     if hit is None:
         return ExtractedField.not_found(name, vtype, reason)
+    raw, normalized = _restore_original(hit)
     return ExtractedField(
         field_name=name,
         value_type=vtype,
         status=FieldStatus.FOUND,
-        raw_value=hit.raw,
-        normalized_value=hit.normalized,
+        raw_value=raw,
+        normalized_value=normalized,
         rule_id=hit.rule_id,
         evidence=_evidence(hit),
         flags=hit.flags,
@@ -1215,7 +1240,101 @@ def _find_deadline(page: PageText, notes: list[str] | None = None) -> _Hit | Non
 
 
 def extract_contract_fields(pages: Sequence[PageText]) -> list[ExtractedField]:
-    """Run all contract rules over ``pages`` (in page order)."""
+    """Run all contract rules over ``pages`` (in page order).
+
+    Exact matching goes first. A field that is still ``not_found`` is retried on a repaired
+    matching view (Kazakh/Latin look-alike folding, hyphen joins, letter-spaced words; then OCR
+    edit-distance repairs of keywords) and, when found there, carries ``match:folded`` /
+    ``match:fuzzy``. Values and evidence always come from the original text."""
+    fields = _extract_exact(pages)
+    for mode in ("folded", "fuzzy"):
+        if all(f.status is FieldStatus.FOUND for f in fields):
+            break
+        views = [page_view(p, mode) for p in pages]
+        if not any(views):
+            continue
+        alt = {
+            f.field_name: f
+            for f in _extract_exact([v or p for v, p in zip(views, pages, strict=True)])
+        }
+        merged: list[ExtractedField] = []
+        for f in fields:
+            a = alt.get(f.field_name)
+            if f.status is FieldStatus.FOUND or a is None or a.status is not FieldStatus.FOUND:
+                merged.append(f)
+                continue
+            # not found by the folded view, so a fuzzy-view hit depends on an edit-distance repair
+            flag = FLAG_FUZZY if mode == "fuzzy" else FLAG_FOLDED
+            merged.append(a.model_copy(update={"flags": (*a.flags, flag)}))
+        fields = merged
+    return _recheck_unqualified_duration(pages, fields)
+
+
+_UNQUALIFIED_UNITS = frozenset({"day"})
+
+
+def _recheck_unqualified_duration(
+    pages: Sequence[PageText], fields: list[ExtractedField]
+) -> list[ExtractedField]:
+    """A duration read without a calendar/working qualifier may have lost it to OCR (``күн``
+    typed ``кун``, ``күнтізбелік`` damaged): the exact reading then silently says ``day``. When a
+    tolerant view of the text reads the same duration WITH a qualifier, that reading wins and is
+    flagged; the exact (unqualified) one is kept only when no tolerant reading differs."""
+    for i, f in enumerate(fields):
+        nv = f.normalized_value
+        if not (
+            f.field_name == "completion_deadline"
+            and f.status is FieldStatus.FOUND
+            and isinstance(nv, dict)
+            and nv.get("kind") == "duration"
+            and nv.get("unit") in _UNQUALIFIED_UNITS
+            and not f.flags
+        ):
+            continue
+        for mode in ("folded", "fuzzy"):
+            views = [page_view(p, mode) for p in pages]
+            if not any(views):
+                continue
+            alt = {
+                a.field_name: a
+                for a in _extract_exact([v or p for v, p in zip(views, pages, strict=True)])
+            }.get("completion_deadline")
+            anv = alt.normalized_value if alt else None
+            if (
+                alt is not None
+                and alt.status is FieldStatus.FOUND
+                and isinstance(anv, dict)
+                and anv != nv
+                and anv.get("amount") == nv.get("amount")
+            ):
+                flag = FLAG_FUZZY if mode == "fuzzy" else FLAG_FOLDED
+                fields[i] = alt.model_copy(update={"flags": (*alt.flags, flag)})
+                break
+    return fields
+
+
+AMOUNT_WORDS_MISMATCH = "amount_words_mismatch"
+NEEDS_REVIEW = "needs_review"
+_WORDS_AFTER_AMOUNT = re.compile(r"[ \t]*\n?[ \t]*\((?P<words>[^()\d]{3,250})\)")
+
+
+def _check_amount_words(hit: _Hit | None) -> _Hit | None:
+    """Cross-check the digits of an amount with the amount in words printed after it. A mismatch
+    keeps the value but flags it for review (OCR noise can turn 3 480 500,50 into 3480)."""
+    if hit is None or not isinstance(hit.normalized, str):
+        return hit
+    m = _WORDS_AFTER_AMOUNT.match(hit.page.text, hit.end)
+    if m is None:
+        return hit
+    spoken = words_to_int(m.group("words"))
+    if spoken is None:
+        return hit
+    if spoken == int(Decimal(hit.normalized)):
+        return hit
+    return replace(hit, flags=(*hit.flags, AMOUNT_WORDS_MISMATCH, NEEDS_REVIEW))
+
+
+def _extract_exact(pages: Sequence[PageText]) -> list[ExtractedField]:
     number, number_reason = _find_contract_number(pages)
     date_hit, date_reason = _find_contract_date(pages, number, is_supplementary_agreement(pages))
 
@@ -1225,6 +1344,7 @@ def extract_contract_fields(pages: Sequence[PageText]) -> list[ExtractedField]:
         amount_reason = (
             amount_reason if amount_hit is not None or not annex_reason else annex_reason
         )
+    amount_hit = _check_amount_words(amount_hit)
     if currency_hit is None:
         currency_hit = _find_total_column_currency(pages)
 

@@ -77,12 +77,8 @@ def test_generator_is_deterministic(tmp_path: Path) -> None:
     assert a["pixel_sha256"] == b["pixel_sha256"] and a["seed"] == b["seed"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="known failure (docs/ROBUSTNESS_BENCHMARK.md): OCR drops the Kazakh letter in 'күн' "
-    "(-> 'кун'), the deadline unit silently degrades calendar_day -> day. Remove the marker "
-    "when Kazakh-letter folding / OCR preprocessing fixes it.",
-)
-def test_known_kazakh_deadline_unit_loss_under_jpeg(tmp_path: Path) -> None:
+def test_kazakh_deadline_unit_survives_ocr_letter_loss_under_jpeg(tmp_path: Path) -> None:
+    """OCR drops the Kazakh letter in 'күн' (-> 'кун'); the unit must stay calendar_day (or the
+    field not_found), never silently 'day'."""
     rec = run_case(tmp_path, "contract_kk", "jpeg", 1)
     assert statuses(rec)["completion_deadline"] == "correct"

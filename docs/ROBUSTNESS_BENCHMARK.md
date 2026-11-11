@@ -45,46 +45,46 @@ single-worker run.
 
 | degradation | level | files | contract acc % | not_found % | WRONG % | BoQ recall % (default) | BoQ recall % (OCR tables) | BoQ cell acc % (OCR tables) | BoQ cell WRONG % (OCR tables) | OCR conf | OCR chars % of GT | s/file | stage-err files |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| clean | 0 (300 dpi image-only control) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 95.4 | 96 | 1.2 | 5 |
-| dpi | 1 (200 dpi) | 6 | 95 | 0 | 5 | 0 | 0 | 39 | 11 | 95.0 | 95 | 1.4 | 5 |
-| dpi | 2 (150 dpi) | 6 | 86 | 10 | 5 | 0 | 33 | 53 | 11 | 94.8 | 92 | 1.3 | 4 |
-| dpi | 3 (100 dpi) | 6 | 76 | 19 | 5 | 0 | 0 | 42 | 8 | 93.9 | 95 | 1.7 | 4 |
-| rotation | 1 (90) | 6 | 0 | 100 | 0 | 0 | 0 | 0 | 0 | 48.0 | 97 | 3.0 | 0 |
-| rotation | 2 (180) | 6 | 0 | 100 | 0 | 0 | 0 | 0 | 0 | 48.3 | 97 | 2.9 | 0 |
-| rotation | 3 (270) | 6 | 0 | 100 | 0 | 0 | 0 | 0 | 0 | 95.6 | 96 | 1.6 | 4 |
-| skew | 1 (1 deg) | 6 | 100 | 0 | 0 | 0 | 33 | 14 | 12 | 94.8 | 96 | 1.6 | 5 |
-| skew | 2 (3 deg) | 6 | 100 | 0 | 0 | 0 | 0 | 0 | 0 | 94.6 | 97 | 1.5 | 5 |
-| skew | 3 (7 deg) | 6 | 81 | 14 | 5 | 0 | 0 | 0 | 0 | 93.5 | 98 | 1.5 | 5 |
-| blur | 1 (sigma 1) | 6 | 100 | 0 | 0 | 0 | 100 | 99 | 1 | 95.0 | 96 | 1.4 | 5 |
-| blur | 2 (sigma 2) | 6 | 100 | 0 | 0 | 0 | 0 | 11 | 6 | 80.3 | 84 | 1.8 | 3 |
-| blur | 3 (sigma 3) | 6 | 86 | 10 | 5 | 0 | 0 | 0 | 0 | 93.5 | 59 | 1.5 | 2 |
-| noise_sp | 1 (1%) | 6 | 57 | 29 | 14 | 0 | 33 | 62 | 12 | 86.6 | 99 | 2.1 | 4 |
-| noise_sp | 2 (3%) | 6 | 48 | 24 | 29 | 0 | 0 | 0 | 0 | 72.6 | 108 | 2.8 | 5 |
-| noise_sp | 3 (6%) | 6 | 29 | 52 | 19 | 0 | 0 | 0 | 0 | 62.3 | 95 | 2.8 | 5 |
-| noise_gauss | 1 (sigma 15) | 6 | 100 | 0 | 0 | 0 | 33 | 56 | 6 | 95.2 | 96 | 6.0 | 5 |
-| noise_gauss | 2 (sigma 30) | 6 | 95 | 0 | 5 | 0 | 67 | 89 | 6 | 94.8 | 96 | 5.9 | 5 |
-| noise_gauss | 3 (sigma 50) | 6 | 29 | 71 | 0 | 0 | 33 | 56 | 6 | 94.3 | 49 | 28.0 | 2 |
-| jpeg | 1 (q60) | 6 | 95 | 0 | 5 | 0 | 67 | 67 | 0 | 95.2 | 96 | 1.6 | 5 |
-| jpeg | 2 (q30) | 6 | 95 | 0 | 5 | 0 | 100 | 99 | 1 | 95.0 | 96 | 1.4 | 5 |
-| jpeg | 3 (q15) | 6 | 95 | 0 | 5 | 0 | 67 | 67 | 0 | 94.9 | 96 | 1.4 | 5 |
-| faded | 1 (c0.6) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 95.1 | 96 | 1.5 | 5 |
-| faded | 2 (c0.4) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 95.1 | 96 | 1.5 | 5 |
-| faded | 3 (c0.25) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 95.0 | 96 | 1.4 | 5 |
-| illumination | 1 (30%) | 6 | 100 | 0 | 0 | 0 | 33 | 33 | 0 | 94.9 | 93 | 1.6 | 5 |
-| illumination | 2 (50%) | 6 | 33 | 67 | 0 | 0 | 0 | 0 | 0 | 94.0 | 34 | 1.3 | 2 |
-| illumination | 3 (70%) | 6 | 0 | 95 | 5 | 0 | 0 | 0 | 0 | 90.7 | 3 | 1.1 | 0 |
-| stamp | 1 (a0.55 r150) | 6 | 100 | 0 | 0 | 0 | 67 | 64 | 0 | 94.2 | 96 | 1.5 | 5 |
-| stamp | 2 (a0.75 r190) | 6 | 81 | 19 | 0 | 0 | 33 | 53 | 6 | 89.3 | 96 | 1.8 | 4 |
-| stamp | 3 (a0.95 r230) | 6 | 71 | 29 | 0 | 0 | 33 | 54 | 6 | 87.1 | 96 | 2.0 | 4 |
-| handwriting | 1 (3 strokes) | 6 | 90 | 5 | 5 | 0 | 58 | 61 | 3 | 92.4 | 94 | 1.8 | 5 |
-| handwriting | 2 (8 strokes) | 6 | 38 | 43 | 19 | 0 | 0 | 1 | 18 | 92.8 | 89 | 1.5 | 3 |
-| handwriting | 3 (15 strokes) | 6 | 38 | 62 | 0 | 0 | 0 | 0 | 10 | 89.9 | 76 | 1.7 | 4 |
-| crop | 1 (<=3%) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 95.4 | 96 | 1.5 | 5 |
-| crop | 2 (<=6%) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 95.4 | 96 | 1.5 | 5 |
-| crop | 3 (<=10%) | 6 | 90 | 5 | 5 | 0 | 33 | 57 | 4 | 92.8 | 94 | 1.6 | 5 |
-| perspective | 1 (1%) | 6 | 95 | 5 | 0 | 0 | 67 | 43 | 14 | 94.7 | 96 | 1.7 | 5 |
-| perspective | 2 (2%) | 6 | 90 | 5 | 5 | 0 | 33 | 54 | 7 | 94.8 | 96 | 1.7 | 5 |
-| perspective | 3 (3.5%) | 6 | 100 | 0 | 0 | 0 | 0 | 0 | 0 | 94.4 | 98 | 1.9 | 5 |
+| clean | 0 (300 dpi image-only control) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 95.4 | 96 | 3.0 | 3 |
+| dpi | 1 (200 dpi) | 6 | 100 | 0 | 0 | 0 | 0 | 39 | 11 | 95.0 | 95 | 2.9 | 3 |
+| dpi | 2 (150 dpi) | 6 | 90 | 10 | 0 | 0 | 33 | 53 | 11 | 94.8 | 92 | 2.7 | 3 |
+| dpi | 3 (100 dpi) | 6 | 76 | 19 | 5 | 0 | 0 | 42 | 8 | 93.9 | 95 | 2.9 | 3 |
+| rotation | 1 (90) | 6 | 100 | 0 | 0 | 0 | 0 | 0 | 0 | 95.4 | 96 | 2.5 | 3 |
+| rotation | 2 (180) | 6 | 100 | 0 | 0 | 0 | 0 | 0 | 6 | 95.4 | 96 | 2.6 | 3 |
+| rotation | 3 (270) | 6 | 100 | 0 | 0 | 0 | 0 | 0 | 0 | 95.4 | 96 | 2.6 | 3 |
+| skew | 1 (1 deg) | 6 | 100 | 0 | 0 | 0 | 33 | 14 | 12 | 94.8 | 96 | 2.7 | 3 |
+| skew | 2 (3 deg) | 6 | 100 | 0 | 0 | 0 | 0 | 0 | 0 | 94.6 | 97 | 2.7 | 3 |
+| skew | 3 (7 deg) | 6 | 100 | 0 | 0 | 0 | 0 | 0 | 0 | 95.0 | 96 | 3.0 | 3 |
+| blur | 1 (sigma 1) | 6 | 100 | 0 | 0 | 0 | 100 | 99 | 1 | 95.0 | 96 | 2.6 | 3 |
+| blur | 2 (sigma 2) | 6 | 100 | 0 | 0 | 0 | 0 | 11 | 6 | 87.8 | 77 | 5.5 | 1 |
+| blur | 3 (sigma 3) | 6 | 90 | 10 | 0 | 0 | 0 | 0 | 0 | 93.7 | 61 | 4.0 | 1 |
+| noise_sp | 1 (1%) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 95.2 | 96 | 2.7 | 3 |
+| noise_sp | 2 (3%) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 94.9 | 96 | 2.8 | 3 |
+| noise_sp | 3 (6%) | 6 | 100 | 0 | 0 | 0 | 67 | 89 | 6 | 94.9 | 97 | 2.9 | 3 |
+| noise_gauss | 1 (sigma 15) | 6 | 100 | 0 | 0 | 0 | 33 | 56 | 6 | 95.2 | 96 | 9.7 | 3 |
+| noise_gauss | 2 (sigma 30) | 6 | 100 | 0 | 0 | 0 | 67 | 89 | 6 | 94.8 | 96 | 10.1 | 3 |
+| noise_gauss | 3 (sigma 50) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 94.9 | 96 | 9.8 | 3 |
+| jpeg | 1 (q60) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 95.2 | 96 | 3.0 | 3 |
+| jpeg | 2 (q30) | 6 | 100 | 0 | 0 | 0 | 100 | 99 | 1 | 95.0 | 96 | 2.9 | 3 |
+| jpeg | 3 (q15) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 94.9 | 96 | 2.8 | 3 |
+| faded | 1 (c0.6) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 95.1 | 96 | 2.8 | 3 |
+| faded | 2 (c0.4) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 95.1 | 96 | 2.8 | 3 |
+| faded | 3 (c0.25) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 95.0 | 96 | 2.7 | 3 |
+| illumination | 1 (30%) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 94.9 | 96 | 3.5 | 3 |
+| illumination | 2 (50%) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 95.1 | 96 | 4.9 | 3 |
+| illumination | 3 (70%) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 95.2 | 96 | 4.5 | 3 |
+| stamp | 1 (a0.55 r150) | 6 | 100 | 0 | 0 | 0 | 67 | 64 | 0 | 94.2 | 96 | 3.4 | 3 |
+| stamp | 2 (a0.75 r190) | 6 | 81 | 14 | 5 | 0 | 33 | 53 | 6 | 89.3 | 96 | 3.5 | 3 |
+| stamp | 3 (a0.95 r230) | 6 | 71 | 29 | 0 | 0 | 33 | 54 | 6 | 87.1 | 96 | 3.5 | 3 |
+| handwriting | 1 (3 strokes) | 6 | 90 | 5 | 5 | 0 | 58 | 61 | 3 | 92.4 | 94 | 3.3 | 3 |
+| handwriting | 2 (8 strokes) | 6 | 48 | 33 | 19 | 0 | 0 | 1 | 18 | 92.8 | 89 | 2.9 | 3 |
+| handwriting | 3 (15 strokes) | 6 | 43 | 52 | 5 | 0 | 0 | 0 | 10 | 89.9 | 76 | 2.9 | 2 |
+| crop | 1 (<=3%) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 95.4 | 96 | 2.6 | 3 |
+| crop | 2 (<=6%) | 6 | 100 | 0 | 0 | 0 | 67 | 67 | 0 | 95.4 | 96 | 2.5 | 3 |
+| crop | 3 (<=10%) | 6 | 95 | 0 | 5 | 0 | 33 | 57 | 4 | 92.8 | 94 | 2.7 | 3 |
+| perspective | 1 (1%) | 6 | 95 | 5 | 0 | 0 | 67 | 43 | 14 | 94.7 | 96 | 3.0 | 3 |
+| perspective | 2 (2%) | 6 | 90 | 5 | 5 | 0 | 33 | 54 | 7 | 94.8 | 96 | 3.4 | 3 |
+| perspective | 3 (3.5%) | 6 | 95 | 5 | 0 | 0 | 0 | 0 | 0 | 94.2 | 94 | 3.8 | 3 |
 
 ## By language
 
@@ -93,54 +93,50 @@ Cell format: contract `correct/not_found/WRONG` fields in % (n fields in bracket
 | degradation | level | ru contract | ru BoQ | kk contract | kk BoQ | mixed contract | mixed BoQ |
 |---|---|---|---|---|---|---|---|
 | clean | 0 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
-| dpi | 1 | 100/0/0 [7] | 0 / 58 | 86/0/14 [7] | 0 / 0 | 100/0/0 [7] | - |
-| dpi | 2 | 100/0/0 [7] | 0 / 46 | 86/0/14 [7] | 100 / 67 | 71/29/0 [7] | - |
+| dpi | 1 | 100/0/0 [7] | 0 / 58 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
+| dpi | 2 | 100/0/0 [7] | 0 / 46 | 100/0/0 [7] | 100 / 67 | 71/29/0 [7] | - |
 | dpi | 3 | 100/0/0 [7] | 0 / 62 | 71/14/14 [7] | 0 / 0 | 57/43/0 [7] | - |
-| rotation | 1 | 0/100/0 [7] | 0 / 0 | 0/100/0 [7] | 0 / 0 | 0/100/0 [7] | - |
-| rotation | 2 | 0/100/0 [7] | 0 / 0 | 0/100/0 [7] | 0 / 0 | 0/100/0 [7] | - |
-| rotation | 3 | 0/100/0 [7] | 0 / 0 | 0/100/0 [7] | 0 / 0 | 0/100/0 [7] | - |
+| rotation | 1 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
+| rotation | 2 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
+| rotation | 3 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
 | skew | 1 | 100/0/0 [7] | 50 / 21 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
 | skew | 2 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
-| skew | 3 | 71/29/0 [7] | 0 / 0 | 86/0/14 [7] | 0 / 0 | 86/14/0 [7] | - |
+| skew | 3 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
 | blur | 1 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 100 / 96 | 100/0/0 [7] | - |
 | blur | 2 | 100/0/0 [7] | 0 / 17 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
-| blur | 3 | 100/0/0 [7] | 0 / 0 | 57/29/14 [7] | 0 / 0 | 100/0/0 [7] | - |
-| noise_sp | 1 | 71/29/0 [7] | 50 / 69 | 57/14/29 [7] | 0 / 50 | 43/43/14 [7] | - |
-| noise_sp | 2 | 43/29/29 [7] | 0 / 0 | 43/14/43 [7] | 0 / 0 | 57/29/14 [7] | - |
-| noise_sp | 3 | 29/57/14 [7] | 0 / 0 | 29/57/14 [7] | 0 / 0 | 29/43/29 [7] | - |
+| blur | 3 | 100/0/0 [7] | 0 / 0 | 71/29/0 [7] | 0 / 0 | 100/0/0 [7] | - |
+| noise_sp | 1 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
+| noise_sp | 2 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
+| noise_sp | 3 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 0 / 67 | 100/0/0 [7] | - |
 | noise_gauss | 1 | 100/0/0 [7] | 50 / 83 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
-| noise_gauss | 2 | 100/0/0 [7] | 100 / 100 | 86/0/14 [7] | 0 / 67 | 100/0/0 [7] | - |
-| noise_gauss | 3 | 86/14/0 [7] | 0 / 33 | 0/100/0 [7] | 100 / 100 | 0/100/0 [7] | - |
-| jpeg | 1 | 100/0/0 [7] | 100 / 100 | 86/0/14 [7] | 0 / 0 | 100/0/0 [7] | - |
-| jpeg | 2 | 100/0/0 [7] | 100 / 100 | 86/0/14 [7] | 100 / 96 | 100/0/0 [7] | - |
-| jpeg | 3 | 100/0/0 [7] | 100 / 100 | 86/0/14 [7] | 0 / 0 | 100/0/0 [7] | - |
+| noise_gauss | 2 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 0 / 67 | 100/0/0 [7] | - |
+| noise_gauss | 3 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
+| jpeg | 1 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
+| jpeg | 2 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 100 / 96 | 100/0/0 [7] | - |
+| jpeg | 3 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
 | faded | 1 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
 | faded | 2 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
 | faded | 3 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
-| illumination | 1 | 100/0/0 [7] | 50 / 50 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
-| illumination | 2 | 0/100/0 [7] | 0 / 0 | 100/0/0 [7] | 0 / 0 | 0/100/0 [7] | - |
-| illumination | 3 | 0/86/14 [7] | 0 / 0 | 0/100/0 [7] | 0 / 0 | 0/100/0 [7] | - |
+| illumination | 1 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
+| illumination | 2 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
+| illumination | 3 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
 | stamp | 1 | 100/0/0 [7] | 100 / 96 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
-| stamp | 2 | 71/29/0 [7] | 50 / 79 | 100/0/0 [7] | 0 / 0 | 71/29/0 [7] | - |
+| stamp | 2 | 71/29/0 [7] | 50 / 79 | 100/0/0 [7] | 0 / 0 | 71/14/14 [7] | - |
 | stamp | 3 | 57/43/0 [7] | 50 / 81 | 86/14/0 [7] | 0 / 0 | 71/29/0 [7] | - |
 | handwriting | 1 | 86/14/0 [7] | 88 / 92 | 86/0/14 [7] | 0 / 0 | 100/0/0 [7] | - |
-| handwriting | 2 | 29/57/14 [7] | 0 / 2 | 43/43/14 [7] | 0 / 0 | 43/29/29 [7] | - |
-| handwriting | 3 | 43/57/0 [7] | 0 / 0 | 43/57/0 [7] | 0 / 0 | 29/71/0 [7] | - |
+| handwriting | 2 | 43/43/14 [7] | 0 / 2 | 57/29/14 [7] | 0 / 0 | 43/29/29 [7] | - |
+| handwriting | 3 | 43/57/0 [7] | 0 / 0 | 43/43/14 [7] | 0 / 0 | 43/57/0 [7] | - |
 | crop | 1 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
 | crop | 2 | 100/0/0 [7] | 100 / 100 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
-| crop | 3 | 100/0/0 [7] | 50 / 85 | 71/14/14 [7] | 0 / 0 | 100/0/0 [7] | - |
+| crop | 3 | 100/0/0 [7] | 50 / 85 | 86/0/14 [7] | 0 / 0 | 100/0/0 [7] | - |
 | perspective | 1 | 86/14/0 [7] | 50 / 17 | 100/0/0 [7] | 100 / 96 | 100/0/0 [7] | - |
 | perspective | 2 | 86/14/0 [7] | 0 / 33 | 100/0/0 [7] | 100 / 96 | 86/0/14 [7] | - |
-| perspective | 3 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
+| perspective | 3 | 86/14/0 [7] | 0 / 0 | 100/0/0 [7] | 0 / 0 | 100/0/0 [7] | - |
 
 ## WRONG values (non-empty prediction that differs from gold)
 
 | scope | degradation | field/column | levels | n | example (gold -> predicted) |
 |---|---|---|---|---|---|
-| contract | noise_sp | contract_number | 1,2,3 | 6 | `contract_ru__noise_sp__L2`: 15/CMP-2025 -> 15/CMP |
-| contract | noise_sp | total_amount | 1,2,3 | 4 | `contract_kk__noise_sp__L1`: 3480500.5 -> 3480 |
-| contract | dpi | completion_deadline | 1,2,3 | 3 | `contract_kk__dpi__L1`: {'kind': 'duration', 'amount': 90, 'unit': 'calend -> {'amount': 90, 'kind': 'duration', 'unit': 'day'} |
-| contract | jpeg | completion_deadline | 1,2,3 | 3 | `contract_kk__jpeg__L1`: {'kind': 'duration', 'amount': 90, 'unit': 'calend -> {'amount': 90, 'kind': 'duration', 'unit': 'day'} |
 | boq(ot) | handwriting | line1.unit | 2,3 | 2 | `boq_ru_grid__handwriting__L2`: m3 -> раздел 1. земляные и фундаментные работы |
 | boq(ot) | handwriting | line2.quantity | 2,3 | 2 | `boq_ru_grid__handwriting__L2`: 40.5 -> 500 |
 | boq(ot) | handwriting | line3.quantity | 2,3 | 2 | `boq_ru_grid__handwriting__L2`: 2.5 -> 40.5 |
@@ -160,10 +156,10 @@ Cell format: contract `correct/not_found/WRONG` fields in % (n fields in bracket
 | boq(ot) | handwriting | line4.item_code | 2 | 1 | `boq_ru_grid__handwriting__L2`: 4 -> 3ИPOBAHИEФYHДAMEHTA |
 | boq(ot) | handwriting | line4.line_total | 2 | 1 | `boq_ru_grid__handwriting__L2`: 95000 -> 300000 |
 | boq(ot) | handwriting | line4.unit_price | 2 | 1 | `boq_ru_grid__handwriting__L2`: 500 -> 120000 |
-| boq(ot) | noise_sp | line3.quantity | 1 | 1 | `boq_ru_grid__noise_sp__L1`: 2.5 -> 25 |
 | boq(ot) | perspective | line1.unit | 1 | 1 | `boq_ru_grid__perspective__L1`: m3 -> в |
 | boq(ot) | perspective | line3.unit | 1 | 1 | `boq_ru_grid__perspective__L1`: t -> m3 |
 | boq(ot) | perspective | line4.unit | 1 | 1 | `boq_ru_grid__perspective__L1`: m2 -> t |
+| boq(ot) | rotation | line1.quantity | 2 | 1 | `boq_ru_grid__rotation__L2`: 500 -> 1 |
 | boq(ot) | skew | line1.unit | 1 | 1 | `boq_ru_grid__skew__L1`: m3 -> № наименование работ |
 | boq(ot) | skew | line2.unit | 1 | 1 | `boq_ru_grid__skew__L1`: m3 -> раздел 1. земляные и фундаментные работы |
 | boq(ot) | skew | line3.line_total | 1 | 1 | `boq_ru_grid__skew__L1`: 300000 -> 200000 |
@@ -171,90 +167,184 @@ Cell format: contract `correct/not_found/WRONG` fields in % (n fields in bracket
 | boq(ot) | skew | line3.unit | 1 | 1 | `boq_ru_grid__skew__L1`: t -> m3 |
 | boq(ot) | skew | line3.unit_price | 1 | 1 | `boq_ru_grid__skew__L1`: 120000 -> 400 |
 | boq(ot) | skew | line4.unit | 1 | 1 | `boq_ru_grid__skew__L1`: m2 -> 1 разработка грунта экскаватором |
-| contract | blur | completion_deadline | 3 | 1 | `contract_kk__blur__L3`: {'kind': 'duration', 'amount': 90, 'unit': 'calend -> {'amount': 90, 'kind': 'duration', 'unit': 'day'} |
 | contract | crop | contract_number | 3 | 1 | `contract_kk__crop__L3`: 27/ҚҰP-2025 -> 27/K |
+| contract | dpi | completion_deadline | 3 | 1 | `contract_kk__dpi__L3`: {'kind': 'duration', 'amount': 90, 'unit': 'calend -> {'amount': 80, 'kind': 'duration', 'unit': 'calend |
+| contract | handwriting | completion_deadline | 3 | 1 | `contract_kk__handwriting__L3`: {'kind': 'duration', 'amount': 90, 'unit': 'calend -> {'amount': 90, 'kind': 'duration', 'unit': 'day'} |
 | contract | handwriting | contract_number | 2 | 1 | `contract_mixed__handwriting__L2`: 33-2025 -> 5 |
-| contract | illumination | contract_number | 3 | 1 | `contract_ru__illumination__L3`: 15/CMP-2025 -> 1 |
-| contract | noise_gauss | completion_deadline | 2 | 1 | `contract_kk__noise_gauss__L2`: {'kind': 'duration', 'amount': 90, 'unit': 'calend -> {'amount': 90, 'kind': 'duration', 'unit': 'day'} |
-| contract | noise_sp | completion_deadline | 2 | 1 | `contract_kk__noise_sp__L2`: {'kind': 'duration', 'amount': 90, 'unit': 'calend -> {'amount': 90, 'kind': 'duration', 'unit': 'day'} |
-| contract | noise_sp | contract_date | 2 | 1 | `contract_ru__noise_sp__L2`: 2025-03-15 -> 2026-03-15 |
-| contract | noise_sp | contractor | 1 | 1 | `contract_mixed__noise_sp__L1`: LLP/тест монтаж сервис -> LLP/тест монтаж:сервис |
 | contract | perspective | customer | 2 | 1 | `contract_mixed__perspective__L2`: LLP/демо құрылыс -> LLP/демо курылыс |
-| contract | skew | contract_number | 3 | 1 | `contract_kk__skew__L3`: 27/ҚҰP-2025 -> 2T/ҚҰP-2025 |
+| contract | stamp | total_amount | 2 | 1 | `contract_mixed__stamp__L2`: 12000000 -> 120 |
 
 ## Kazakh letter loss in OCR output
 
-Keyword vocabulary: 135 words containing Kazakh-specific letters scanned from `extraction/rules/*.py`, `tables/vocab.py`, `tables/units.py` at report time, plus 8 KK words without such letters. A keyword counts only for a fixture whose ground-truth text layer contains it. 'Lost' = absent from the OCR text (case-folded substring); 'fold-ok' = would still match after folding әғқңөұүһі -> агкноуухи on both sides.
+Keyword vocabulary: 145 words containing Kazakh-specific letters scanned from `extraction/rules/*.py`, `tables/vocab.py`, `tables/units.py` at report time, plus 8 KK words without such letters. A keyword counts only for a fixture whose ground-truth text layer contains it. 'Lost' = absent from the OCR text (case-folded substring); 'fold-ok' = would still match after folding әғқңөұүһі -> агкноуухи on both sides.
 
 Letter recall = sum over letters of min(OCR count, GT count) / GT count of the Kazakh-specific letters (multiset overlap, so spurious letters cannot inflate it).
 
 | degradation | level | contract_kk: letters % / kw lost (fold-ok) | boq_kk_grid: letters % / kw lost (fold-ok) | contract_mixed: letters % / kw lost (fold-ok) |
 |---|---|---|---|---|
-| clean | 0 | 100 / 0/17 (0) | 79 / 2/11 (0) | 90 / 0/11 (0) |
-| dpi | 1 | 98 / 0/17 (0) | 92 / 2/11 (0) | 100 / 0/11 (0) |
-| dpi | 2 | 98 / 0/17 (0) | 92 / 0/11 (0) | 90 / 0/11 (0) |
-| dpi | 3 | 96 / 0/17 (0) | 88 / 3/11 (0) | 100 / 0/11 (0) |
-| rotation | 1 | 34 / 17/17 (0) | 29 / 11/11 (0) | 50 / 11/11 (0) |
-| rotation | 2 | 42 / 17/17 (0) | 29 / 11/11 (0) | 50 / 11/11 (0) |
-| rotation | 3 | 100 / 0/17 (0) | 79 / 2/11 (0) | 90 / 0/11 (0) |
-| skew | 1 | 100 / 0/17 (0) | 88 / 2/11 (0) | 100 / 0/11 (0) |
-| skew | 2 | 100 / 0/17 (0) | 100 / 0/11 (0) | 100 / 0/11 (0) |
-| skew | 3 | 100 / 0/17 (0) | 96 / 0/11 (0) | 95 / 0/11 (0) |
-| blur | 1 | 100 / 0/17 (0) | 92 / 0/11 (0) | 100 / 0/11 (0) |
-| blur | 2 | 100 / 0/17 (0) | 50 / 8/11 (0) | 100 / 0/11 (0) |
-| blur | 3 | 96 / 0/17 (0) | 25 / 9/11 (0) | 100 / 0/11 (0) |
-| noise_sp | 1 | 91 / 1/17 (1) | 83 / 0/11 (0) | 85 / 1/11 (0) |
-| noise_sp | 2 | 87 / 1/17 (0) | 83 / 2/11 (0) | 95 / 0/11 (0) |
-| noise_sp | 3 | 89 / 1/17 (0) | 50 / 5/11 (2) | 90 / 0/11 (0) |
-| noise_gauss | 1 | 100 / 0/17 (0) | 83 / 2/11 (0) | 100 / 0/11 (0) |
-| noise_gauss | 2 | 98 / 0/17 (0) | 96 / 0/11 (0) | 90 / 0/11 (0) |
-| noise_gauss | 3 | 0 / 17/17 (0) | 96 / 0/11 (0) | 0 / 11/11 (0) |
-| jpeg | 1 | 98 / 0/17 (0) | 83 / 2/11 (0) | 100 / 0/11 (0) |
-| jpeg | 2 | 98 / 0/17 (0) | 92 / 0/11 (0) | 90 / 0/11 (0) |
-| jpeg | 3 | 98 / 0/17 (0) | 83 / 2/11 (0) | 100 / 0/11 (0) |
-| faded | 1 | 100 / 0/17 (0) | 83 / 2/11 (0) | 100 / 0/11 (0) |
-| faded | 2 | 100 / 0/17 (0) | 83 / 2/11 (0) | 100 / 0/11 (0) |
-| faded | 3 | 100 / 0/17 (0) | 79 / 2/11 (0) | 100 / 0/11 (0) |
-| illumination | 1 | 96 / 0/17 (0) | 83 / 2/11 (0) | 90 / 0/11 (0) |
-| illumination | 2 | 100 / 0/17 (0) | 0 / 11/11 (0) | 30 / 10/11 (0) |
-| illumination | 3 | 0 / 17/17 (0) | 0 / 11/11 (0) | 0 / 11/11 (0) |
-| stamp | 1 | 100 / 0/17 (0) | 79 / 2/11 (0) | 90 / 0/11 (0) |
-| stamp | 2 | 93 / 0/17 (0) | 83 / 2/11 (0) | 90 / 2/11 (0) |
-| stamp | 3 | 91 / 1/17 (0) | 67 / 3/11 (0) | 85 / 0/11 (0) |
-| handwriting | 1 | 98 / 0/17 (0) | 88 / 2/11 (0) | 90 / 0/11 (0) |
-| handwriting | 2 | 89 / 2/17 (0) | 83 / 2/11 (0) | 90 / 2/11 (0) |
-| handwriting | 3 | 56 / 8/17 (0) | 83 / 2/11 (0) | 25 / 8/11 (0) |
-| crop | 1 | 100 / 0/17 (0) | 79 / 2/11 (0) | 90 / 0/11 (0) |
-| crop | 2 | 100 / 0/17 (0) | 79 / 2/11 (0) | 90 / 0/11 (0) |
-| crop | 3 | 96 / 0/17 (0) | 83 / 2/11 (0) | 90 / 0/11 (0) |
-| perspective | 1 | 100 / 0/17 (0) | 96 / 0/11 (0) | 100 / 0/11 (0) |
-| perspective | 2 | 100 / 0/17 (0) | 92 / 0/11 (0) | 70 / 0/11 (0) |
-| perspective | 3 | 100 / 0/17 (0) | 88 / 0/11 (0) | 100 / 0/11 (0) |
+| clean | 0 | 100 / 0/19 (0) | 79 / 2/11 (0) | 90 / 0/11 (0) |
+| dpi | 1 | 98 / 0/19 (0) | 92 / 2/11 (0) | 100 / 0/11 (0) |
+| dpi | 2 | 98 / 0/19 (0) | 92 / 0/11 (0) | 90 / 0/11 (0) |
+| dpi | 3 | 96 / 0/19 (0) | 88 / 3/11 (0) | 100 / 0/11 (0) |
+| rotation | 1 | 100 / 0/19 (0) | 79 / 2/11 (0) | 90 / 0/11 (0) |
+| rotation | 2 | 100 / 0/19 (0) | 79 / 2/11 (0) | 90 / 0/11 (0) |
+| rotation | 3 | 100 / 0/19 (0) | 79 / 2/11 (0) | 90 / 0/11 (0) |
+| skew | 1 | 100 / 0/19 (0) | 88 / 2/11 (0) | 100 / 0/11 (0) |
+| skew | 2 | 100 / 0/19 (0) | 100 / 0/11 (0) | 100 / 0/11 (0) |
+| skew | 3 | 100 / 0/19 (0) | 96 / 0/11 (0) | 100 / 0/11 (0) |
+| blur | 1 | 100 / 0/19 (0) | 92 / 0/11 (0) | 100 / 0/11 (0) |
+| blur | 2 | 100 / 0/19 (0) | 50 / 8/11 (0) | 100 / 0/11 (0) |
+| blur | 3 | 96 / 1/19 (0) | 25 / 9/11 (0) | 100 / 0/11 (0) |
+| noise_sp | 1 | 100 / 0/19 (0) | 83 / 2/11 (0) | 100 / 0/11 (0) |
+| noise_sp | 2 | 100 / 0/19 (0) | 83 / 2/11 (0) | 100 / 0/11 (0) |
+| noise_sp | 3 | 100 / 0/19 (0) | 100 / 0/11 (0) | 100 / 0/11 (0) |
+| noise_gauss | 1 | 100 / 0/19 (0) | 83 / 2/11 (0) | 100 / 0/11 (0) |
+| noise_gauss | 2 | 98 / 0/19 (0) | 96 / 0/11 (0) | 90 / 0/11 (0) |
+| noise_gauss | 3 | 100 / 0/19 (0) | 88 / 2/11 (0) | 90 / 0/11 (0) |
+| jpeg | 1 | 98 / 0/19 (0) | 83 / 2/11 (0) | 100 / 0/11 (0) |
+| jpeg | 2 | 98 / 0/19 (0) | 92 / 0/11 (0) | 90 / 0/11 (0) |
+| jpeg | 3 | 98 / 0/19 (0) | 83 / 2/11 (0) | 100 / 0/11 (0) |
+| faded | 1 | 100 / 0/19 (0) | 83 / 2/11 (0) | 100 / 0/11 (0) |
+| faded | 2 | 100 / 0/19 (0) | 83 / 2/11 (0) | 100 / 0/11 (0) |
+| faded | 3 | 100 / 0/19 (0) | 79 / 2/11 (0) | 100 / 0/11 (0) |
+| illumination | 1 | 100 / 0/19 (0) | 83 / 2/11 (0) | 90 / 0/11 (0) |
+| illumination | 2 | 100 / 0/19 (0) | 83 / 2/11 (0) | 90 / 0/11 (0) |
+| illumination | 3 | 100 / 0/19 (0) | 83 / 2/11 (0) | 90 / 0/11 (0) |
+| stamp | 1 | 100 / 0/19 (0) | 79 / 2/11 (0) | 90 / 0/11 (0) |
+| stamp | 2 | 93 / 0/19 (0) | 83 / 2/11 (0) | 90 / 2/11 (0) |
+| stamp | 3 | 91 / 2/19 (0) | 67 / 3/11 (0) | 85 / 0/11 (0) |
+| handwriting | 1 | 98 / 0/19 (0) | 88 / 2/11 (0) | 90 / 0/11 (0) |
+| handwriting | 2 | 89 / 2/19 (0) | 83 / 2/11 (0) | 90 / 2/11 (0) |
+| handwriting | 3 | 56 / 9/19 (0) | 83 / 2/11 (0) | 25 / 8/11 (0) |
+| crop | 1 | 100 / 0/19 (0) | 79 / 2/11 (0) | 90 / 0/11 (0) |
+| crop | 2 | 100 / 0/19 (0) | 79 / 2/11 (0) | 90 / 0/11 (0) |
+| crop | 3 | 96 / 0/19 (0) | 83 / 2/11 (0) | 90 / 0/11 (0) |
+| perspective | 1 | 100 / 0/19 (0) | 96 / 0/11 (0) | 100 / 0/11 (0) |
+| perspective | 2 | 100 / 0/19 (0) | 92 / 0/11 (0) | 70 / 0/11 (0) |
+| perspective | 3 | 100 / 0/19 (0) | 88 / 0/11 (0) | 100 / 0/11 (0) |
 
 Keywords lost most often (number of runs in which the keyword is in the ground truth but missing from OCR text):
 
-- `contract_kk` (17 relevant keywords, 40 runs): екінші (6/40), жылғы (6/40), мерзімі (6/40), ққс (6/40), бір (5/40), бұдан (5/40), жұмыстарды (5/40), күнтізбелік (5/40), теңге (5/40), әрі (5/40), беруші (4/40), жұмыс (4/40)
-- `boq_kk_grid` (11 relevant keywords, 40 runs): бір (29/40), өлш (28/40), бөлім (7/40), барлығ (7/40), барлығы (7/40), бағасы (7/40), баға (6/40), жиыны (6/40), ққс (6/40), көлем (5/40), жұмыс (4/40)
-- `contract_mixed` (11 relevant keywords, 40 runs): баға (7/40), бағасы (7/40), мердігер (7/40), мерзімі (7/40), шарттың (7/40), беруші (6/40), бұдан (6/40), жұмыс (5/40), тапсырыс (5/40), шарт (5/40), әрі (5/40)
+- `contract_kk` (19 relevant keywords, 40 runs): екі (2/40), екінші (2/40), жылғы (2/40), мерзімі (2/40), тоқсан (1/40), бір (1/40), бұдан (1/40), жұмыстарды (1/40), күнтізбелік (1/40), әрі (1/40)
+- `boq_kk_grid` (11 relevant keywords, 40 runs): бір (30/40), өлш (29/40), бағасы (3/40), бөлім (2/40), барлығ (2/40), барлығы (2/40), баға (2/40), жиыны (2/40), ққс (2/40), көлем (1/40)
+- `contract_mixed` (11 relevant keywords, 40 runs): мерзімі (2/40), шарттың (2/40), баға (2/40), бағасы (2/40), беруші (1/40), бұдан (1/40), жұмыс (1/40), мердігер (1/40)
 
 Retention of each Kazakh letter over all OCR'd runs (kept/GT):
 
-- `і`: 1059/1200 (88%)
-- `ғ`: 346/400 (86%)
-- `қ`: 759/920 (82%)
-- `ң`: 138/160 (86%)
-- `ү`: 64/80 (80%)
-- `ұ`: 631/760 (83%)
-- `ә`: 230/280 (82%)
-- `ө`: 116/160 (72%)
+- `і`: 1121/1200 (93%)
+- `ғ`: 387/400 (97%)
+- `қ`: 863/920 (94%)
+- `ң`: 156/160 (98%)
+- `ү`: 72/80 (90%)
+- `ұ`: 711/760 (94%)
+- `ә`: 249/280 (89%)
+- `ө`: 127/160 (79%)
 
 Most frequent Kazakh-letter substitutions (GT letter -> OCR char) in near-miss words (difflib ratio >= 0.6, same length or one dropped letter), all OCR'd runs:
 
-`і->(dropped)` x27, `қ->к` x24, `ө->(dropped)` x18, `ү->у` x8, `ә->е` x5, `ғ->қ` x3, `ұ->у` x2, `ң->н` x1, `ғ->п` x1, `қ->(dropped)` x1, `ө->е` x1, `ө->ә` x1, `і->1` x1, `ғ->г` x1
+`і->(dropped)` x36, `қ->к` x31, `ө->(dropped)` x25, `ү->у` x7, `ә->е` x3, `ғ->қ` x3, `ғ->п` x1, `қ->(dropped)` x1, `ө->е` x1, `ө->ә` x1, `ұ->у` x1
 
 ## Findings and proposals
 
 <!-- FINDINGS:BEGIN -->
+## BEFORE / AFTER the OCR-layer fixes (same 240 files, same seeds)
+
+BEFORE = the run in `var/robustness/results_before.json` (pipeline without orientation detection, one
+preprocessing, skew +-5 deg). AFTER = this document's tables (regenerated by `run_benchmark.py`).
+Contract fields only (7 x 3 files per row; n = 21). Per-row numbers are counts, not percentages.
+
+Implemented in `document_processing/ocr/` (+ `pipeline.py`, `jobs/pymupdf_runner.py`):
+1. Orientation 0/90/180/270 before OCR: Tesseract OSD (`--psm 0`, `osd.traineddata` copied from the system
+   tessdata into `var/tessdata`, 2x downscaled page, accepted at confidence >= 2); without a confident OSD
+   verdict the page is OCRed upright and only if its quality score misses the gate the dictionary fallback runs
+   (4 small OCR calls on a downscaled central band, most RU/KK dictionary hits wins, needs a 1.5x margin).
+   Boxes are mapped back to the ORIGINAL rendered page (`QuarterTurn` + `Deskew` chain; unit tests check a known
+   word box on 90/180/270 scans, with real Tesseract too). Rotation applied is stored in `PipelineResult.ocr_page_meta`.
+2. Variants: background normalisation (block means -> grey dilation -> blur -> bilinear, numpy), Sauvola, 3x3 median
+   (sorting network). Statistics (isolated-pixel density, Immerkaer noise sigma) choose the FIRST variant only for
+   impulse/heavy noise; everything else starts with the plain page and escalates by quality score.
+3. Skew search +-10 deg (1 deg -> 0.1 -> 0.05) with a minimum profile-gain rejection (1.03).
+4. Time: per-page budget 25 s (also capped by the document deadline), at most 3 variants, later OCR calls get the
+   remaining budget as timeout, first good variant stops the loop. Each page records every trial (variant, score, seconds).
+5. Quality gate `ocr/quality.py`: score = mean confidence x dictionary factor x garbage-symbol factor x ink-per-character
+   factor (clean pages carry 225-404 ink px per recognised char, illumination-destroyed pages 57 000+). Variant with the
+   best score wins; below 0.30 the page gets stage error `ocr_low_quality` and its fields the flag `ocr_low_quality`.
+   Nothing is ever invented or repaired. Thresholds were set from these synthetic files; treat as unvalidated on real scans.
+6. False alarm "BoQ incomplete" on contracts: `_looks_like_boq_header` pooled header roles over the whole page (3 roles on
+   ordinary prose in 62 of 115 contract scans). Now >= 3 roles inside two consecutive OCR lines, or >= 4 roles page-wide.
+   Contract scans with a `tables` stage error: contract_kk 34/40 -> 0/40, contract_mixed 27/40 -> 0/40, contract_ru 0 -> 0;
+   BoQ scans keep the honest message (boq_kk_grid 34 -> 38, boq_ru_borderless 36 -> 39, boq_ru_grid 34 -> 37 of 40; more
+   because rotated BoQ pages are now read, not because of new false positives).
+
+| degradation | level | contract correct before -> after | not_found b -> a | WRONG b -> a | chars % of GT b -> a | s/file b -> a | stage-err files b -> a |
+|---|---|---|---|---|---|---|---|
+| clean | 0 (300 dpi image-only control) | 21/21 -> 21/21 | 0 -> 0 | 0 -> 0 | 96 -> 96 | 1.2 -> 3.0 | 5 -> 3 |
+| dpi | 1 (200 dpi) | 20/21 -> 21/21 | 0 -> 0 | 1 -> 0 | 95 -> 95 | 1.4 -> 2.9 | 5 -> 3 |
+| dpi | 2 (150 dpi) | 18/21 -> 19/21 | 2 -> 2 | 1 -> 0 | 92 -> 92 | 1.3 -> 2.7 | 4 -> 3 |
+| dpi | 3 (100 dpi) | 16/21 -> 16/21 | 4 -> 4 | 1 -> 1 | 95 -> 95 | 1.7 -> 2.9 | 4 -> 3 |
+| rotation | 1 (90) | 0/21 -> 21/21 | 21 -> 0 | 0 -> 0 | 97 -> 96 | 3.0 -> 2.5 | 0 -> 3 |
+| rotation | 2 (180) | 0/21 -> 21/21 | 21 -> 0 | 0 -> 0 | 97 -> 96 | 2.9 -> 2.6 | 0 -> 3 |
+| rotation | 3 (270) | 0/21 -> 21/21 | 21 -> 0 | 0 -> 0 | 96 -> 96 | 1.6 -> 2.6 | 4 -> 3 |
+| skew | 1 (1 deg) | 21/21 -> 21/21 | 0 -> 0 | 0 -> 0 | 96 -> 96 | 1.6 -> 2.7 | 5 -> 3 |
+| skew | 2 (3 deg) | 21/21 -> 21/21 | 0 -> 0 | 0 -> 0 | 97 -> 97 | 1.5 -> 2.7 | 5 -> 3 |
+| skew | 3 (7 deg) | 17/21 -> 21/21 | 3 -> 0 | 1 -> 0 | 98 -> 96 | 1.5 -> 3.0 | 5 -> 3 |
+| blur | 1 (sigma 1) | 21/21 -> 21/21 | 0 -> 0 | 0 -> 0 | 96 -> 96 | 1.4 -> 2.6 | 5 -> 3 |
+| blur | 2 (sigma 2) | 21/21 -> 21/21 | 0 -> 0 | 0 -> 0 | 84 -> 77 | 1.8 -> 5.5 | 3 -> 1 |
+| blur | 3 (sigma 3) | 18/21 -> 19/21 | 2 -> 2 | 1 -> 0 | 59 -> 61 | 1.5 -> 4.0 | 2 -> 1 |
+| noise_sp | 1 (1%) | 12/21 -> 21/21 | 6 -> 0 | 3 -> 0 | 99 -> 96 | 2.1 -> 2.7 | 4 -> 3 |
+| noise_sp | 2 (3%) | 10/21 -> 21/21 | 5 -> 0 | 6 -> 0 | 108 -> 96 | 2.8 -> 2.8 | 5 -> 3 |
+| noise_sp | 3 (6%) | 6/21 -> 21/21 | 11 -> 0 | 4 -> 0 | 95 -> 97 | 2.8 -> 2.9 | 5 -> 3 |
+| noise_gauss | 1 (sigma 15) | 21/21 -> 21/21 | 0 -> 0 | 0 -> 0 | 96 -> 96 | 6.0 -> 9.7 | 5 -> 3 |
+| noise_gauss | 2 (sigma 30) | 20/21 -> 21/21 | 0 -> 0 | 1 -> 0 | 96 -> 96 | 5.9 -> 10.1 | 5 -> 3 |
+| noise_gauss | 3 (sigma 50) | 6/21 -> 21/21 | 15 -> 0 | 0 -> 0 | 49 -> 96 | 28.0 -> 9.8 | 2 -> 3 |
+| jpeg | 1 (q60) | 20/21 -> 21/21 | 0 -> 0 | 1 -> 0 | 96 -> 96 | 1.6 -> 3.0 | 5 -> 3 |
+| jpeg | 2 (q30) | 20/21 -> 21/21 | 0 -> 0 | 1 -> 0 | 96 -> 96 | 1.4 -> 2.9 | 5 -> 3 |
+| jpeg | 3 (q15) | 20/21 -> 21/21 | 0 -> 0 | 1 -> 0 | 96 -> 96 | 1.4 -> 2.8 | 5 -> 3 |
+| faded | 1 (c0.6) | 21/21 -> 21/21 | 0 -> 0 | 0 -> 0 | 96 -> 96 | 1.5 -> 2.8 | 5 -> 3 |
+| faded | 2 (c0.4) | 21/21 -> 21/21 | 0 -> 0 | 0 -> 0 | 96 -> 96 | 1.5 -> 2.8 | 5 -> 3 |
+| faded | 3 (c0.25) | 21/21 -> 21/21 | 0 -> 0 | 0 -> 0 | 96 -> 96 | 1.4 -> 2.7 | 5 -> 3 |
+| illumination | 1 (30%) | 21/21 -> 21/21 | 0 -> 0 | 0 -> 0 | 93 -> 96 | 1.6 -> 3.5 | 5 -> 3 |
+| illumination | 2 (50%) | 7/21 -> 21/21 | 14 -> 0 | 0 -> 0 | 34 -> 96 | 1.3 -> 4.9 | 2 -> 3 |
+| illumination | 3 (70%) | 0/21 -> 21/21 | 20 -> 0 | 1 -> 0 | 3 -> 96 | 1.1 -> 4.5 | 0 -> 3 |
+| stamp | 1 (a0.55 r150) | 21/21 -> 21/21 | 0 -> 0 | 0 -> 0 | 96 -> 96 | 1.5 -> 3.4 | 5 -> 3 |
+| stamp | 2 (a0.75 r190) | 17/21 -> 17/21 | 4 -> 3 | 0 -> 1 | 96 -> 96 | 1.8 -> 3.5 | 4 -> 3 |
+| stamp | 3 (a0.95 r230) | 15/21 -> 15/21 | 6 -> 6 | 0 -> 0 | 96 -> 96 | 2.0 -> 3.5 | 4 -> 3 |
+| handwriting | 1 (3 strokes) | 19/21 -> 19/21 | 1 -> 1 | 1 -> 1 | 94 -> 94 | 1.8 -> 3.3 | 5 -> 3 |
+| handwriting | 2 (8 strokes) | 8/21 -> 10/21 | 9 -> 7 | 4 -> 4 | 89 -> 89 | 1.5 -> 2.9 | 3 -> 3 |
+| handwriting | 3 (15 strokes) | 8/21 -> 9/21 | 13 -> 11 | 0 -> 1 | 76 -> 76 | 1.7 -> 2.9 | 4 -> 2 |
+| crop | 1 (<=3%) | 21/21 -> 21/21 | 0 -> 0 | 0 -> 0 | 96 -> 96 | 1.5 -> 2.6 | 5 -> 3 |
+| crop | 2 (<=6%) | 21/21 -> 21/21 | 0 -> 0 | 0 -> 0 | 96 -> 96 | 1.5 -> 2.5 | 5 -> 3 |
+| crop | 3 (<=10%) | 19/21 -> 20/21 | 1 -> 0 | 1 -> 1 | 94 -> 94 | 1.6 -> 2.7 | 5 -> 3 |
+| perspective | 1 (1%) | 20/21 -> 20/21 | 1 -> 1 | 0 -> 0 | 96 -> 96 | 1.7 -> 3.0 | 5 -> 3 |
+| perspective | 2 (2%) | 19/21 -> 19/21 | 1 -> 1 | 1 -> 1 | 96 -> 96 | 1.7 -> 3.4 | 5 -> 3 |
+| perspective | 3 (3.5%) | 21/21 -> 20/21 | 0 -> 1 | 0 -> 0 | 98 -> 94 | 1.9 -> 3.8 | 5 -> 3 |
+| **all** | | 629/840 -> 791/840 | 181 -> 39 | 30 -> 10 | | | |
+
+Reading the table:
+- Rotation 90/180/270: 0/63 -> 63/63 contract fields correct (acceptance >= 90%: met). Clean control: 21/21 -> 21/21.
+- WRONG fields overall 30/840 (3.6%) -> 10/840 (1.2%); correct 629/840 (75%) -> 791/840 (94%); not_found 181 -> 39.
+  WRONG per cell can still rise by one (stamp L2: total 12000000 -> `120`, handwriting L3 deadline unit); n = 21 per row,
+  so single fields are noise.
+- Also fixed by the preprocessing: illumination 50/70% (7/21, 0/21 -> 21/21), salt-and-pepper (12, 10, 6 -> 21/21),
+  gaussian sigma 50 (6/21 -> 21/21 and 28.0 -> 9.8 s/file), skew 7 deg (17/21 -> 21/21).
+- Not fixed: stamp L2/L3 (17/21, 15/21), handwriting >= 8 strokes (10/21, 9/21), dpi 100 (16/21).
+- One regression: perspective 3.5% 21 -> 20 (contract_ru: the date line is split differently, field `contract_date` not_found).
+  The page now gets a deskew of about -2 deg (contract_mixed L3 measures -2.2 deg) from the wider search; a perspective-distorted page
+  is not a rotated one, so the angle is a compromise. Cause not isolated further (single file).
+- OCR chars % of GT on blur sigma 2: 84 -> 77 although contract fields stayed 21/21; not investigated. The gate flagged exactly one of the
+  240 pages `ocr_low_quality` (boq_kk_grid blur L3, score 0.28).
+- Timing: the benchmark (3 parallel workers on a shared laptop at load 4-38) shows median 1.49 -> 2.78 s/file and is NOT a
+  controlled comparison. Controlled A/B on 45 files (interleaved, one process, same engine call): old path median 1.16 s,
+  new `ocr_page_best` 1.57 s = 1.36x (mean 1.22x, max 4.1 s). The OSD call (~0.36 s) is the main overhead on a clean page.
+- Confound: the extraction rules / table vocabulary were edited concurrently by another change (Kazakh folding). The
+  AFTER column includes those edits, so the contract_kk deadline-unit fixes (9 WRONG before) are not attributable to the OCR layer.
+  OCR-layer effects are visible in OCR-only metrics (chars % of GT, rotation, noise, illumination), which rules cannot change.
+
+Remaining KK failures (reported separately; keyword folding is the other change's job): contract_kk/mixed WRONG after the
+fixes: deadline `calendar_day` unit lost to `кункизбелк` (handwriting L3), digit slip 90 -> 80 (dpi L3), `ҚҰР` number read
+as `27/K` (crop L3), `Құрылыс` -> `Курылыс` in a party name (perspective L2, mixed), handwriting/stamp digit corruption
+(`3 480 540,50`, `120`). Kazakh letter retention in OCR itself is unchanged by this work (see the Kazakh section).
+
 Measured over 240 degraded files + 6 controls. Contract totals over all non-OCR-table runs: 840 fields,
 629 correct (75%), 181 not_found (22%), **30 WRONG (3.6%)**. The clean image-only control is 21/21 correct,
 so every loss below is caused by the degradation, not by the fixtures.
@@ -300,7 +390,7 @@ degradation (dpi 100-200, jpeg, noise) `күнтізбелік`, `жылғы`, `
 (mixed); see the per-level table. "fold-ok" is mostly 0: simple letter folding rescues only a minority of lost
 keywords (dropped letters are not substitutions), so folding must be combined with fuzzy/edit-distance matching.
 
-**Top failure modes and deterministic fix proposals (not implemented; this task is measure-only).**
+**Top failure modes and deterministic fix proposals (BEFORE state; items 1, 2, 4, 5 and the BoQ false alarm were implemented, see the BEFORE / AFTER section above; item 3 is the keyword-folding change).**
 1. No page-orientation detection (rotation 90/180: 100% loss). Fix: before OCR, detect orientation
    deterministically: (a) Tesseract OSD (`--psm 0`; `osd.traineddata` is installed in /opt/homebrew/share/tessdata
    but absent from `var/tessdata`, so copy it locally rather than downloading) or (b) numpy: horizontal vs

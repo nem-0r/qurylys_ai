@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import shutil
 import struct
@@ -150,6 +151,40 @@ class TesseractCli:
             out = (proc.stdout or proc.stderr).strip().splitlines()
             self._version = out[0] if out else "unknown"
         return self._version
+
+    def with_timeout(self, timeout_s: float) -> TesseractCli:
+        """Shallow copy with another per-call timeout (used to bound preprocessing variants)."""
+        clone = copy.copy(self)
+        clone.timeout_s = max(1.0, timeout_s)
+        return clone
+
+    def has_osd(self) -> bool:
+        return (self.tessdata_dir / "osd.traineddata").is_file()
+
+    def detect_orientation(self, image_png: bytes) -> str | None:
+        """Raw ``--psm 0`` OSD report (``Rotate: N`` = clockwise degrees to make the page
+        upright) or None when OSD is unavailable / fails ("Too few characters" etc.)."""
+        if not self.has_osd():
+            return None
+        env = dict(os.environ)
+        if self.omp_thread_limit is not None:
+            env["OMP_THREAD_LIMIT"] = str(self.omp_thread_limit)
+        cmd = [
+            self.resolve_binary(), "stdin", "stdout",
+            "--tessdata-dir", str(self.tessdata_dir), "--psm", "0",
+        ]  # fmt: skip
+        try:
+            proc = subprocess.run(
+                cmd, input=image_png, capture_output=True, timeout=min(self.timeout_s, 30.0),
+                env=env, check=False,
+            )  # fmt: skip
+        except subprocess.TimeoutExpired as exc:
+            raise OcrTimeoutError("tesseract OSD timed out") from exc
+        except OSError as exc:
+            raise OcrUnavailableError(f"cannot execute tesseract: {exc}") from exc
+        if proc.returncode != 0:
+            return None
+        return proc.stdout.decode("utf-8", "replace")
 
     def recognize(self, image_png: bytes, langs: Sequence[str]) -> OcrPage:
         binary = self.resolve_binary()

@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict
 
 from qurylys.document_processing.ocr.base import OcrPage
 from qurylys.document_processing.ocr.convert import _to_points
-from qurylys.document_processing.ocr.preprocess import Deskew
+from qurylys.document_processing.ocr.preprocess import BBoxMapper
 
 
 class OcrWordBox(BaseModel):
@@ -36,7 +36,7 @@ def is_ruling_token(text: str) -> bool:
 
 
 def ocr_page_to_word_boxes(
-    page: OcrPage, dpi: float, deskew: Deskew | None = None
+    page: OcrPage, dpi: float, deskew: BBoxMapper | None = None
 ) -> list[OcrWordBox]:
     return [
         OcrWordBox(text=w.text, bbox=_to_points(w.bbox, dpi, deskew), confidence=w.confidence)

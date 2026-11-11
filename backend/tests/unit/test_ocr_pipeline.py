@@ -62,7 +62,7 @@ class FakeEngine:
 
 def scan_pdf(path: Path, pages: int = 1, rotation: int = 0) -> Path:
     doc = pymupdf.open()
-    png = pymupdf.Pixmap(pymupdf.csGRAY, 40, 40, bytes([200]) * 1600, False).tobytes("png")
+    png = pymupdf.Pixmap(pymupdf.csGRAY, 40, 40, bytes([255]) * 1600, False).tobytes("png")
     for _ in range(pages):
         page = doc.new_page(width=595, height=842)
         page.insert_image(page.rect, stream=png)
@@ -179,8 +179,8 @@ def test_enable_ocr_false_skips_stage(tmp_path: Path) -> None:
 
 def test_force_ocr_runs_on_text_pages() -> None:
     eng = FakeEngine()
-    run(SYN / "contract_ru.pdf", ocr_engine=eng, force_ocr=True)
-    assert eng.calls == 1
+    r = run(SYN / "contract_ru.pdf", ocr_engine=eng, force_ocr=True)
+    assert eng.calls >= 1 and r.ocr_pages == [1]
 
 
 def test_missing_binary_is_stage_error_not_crash(tmp_path: Path) -> None:
@@ -196,7 +196,7 @@ def test_missing_binary_is_stage_error_not_crash(tmp_path: Path) -> None:
 class FlakyEngine(FakeEngine):
     def recognize(self, image_png: bytes, langs: Sequence[str]) -> OcrPage:
         self.calls += 1
-        if self.calls == 1:
+        if self.calls <= 3:  # every preprocessing variant of page 1 fails
             raise OcrFailedError("tesseract exit 1: boom")
         return page_of([words_line("ДОГОВОР № 7-2025", 300, 600)])
 

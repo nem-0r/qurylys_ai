@@ -11,6 +11,7 @@ import time
 from collections.abc import Sequence
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -18,7 +19,7 @@ from qurylys.document_processing import cancel, pdf
 from qurylys.document_processing.ocr.base import OcrEngine, OcrError, OcrUnavailableError
 from qurylys.document_processing.ocr.boxes import OcrWordBox, ocr_page_to_word_boxes
 from qurylys.document_processing.ocr.convert import ocr_page_to_blocks
-from qurylys.document_processing.ocr.preprocess import preprocess
+from qurylys.document_processing.ocr.page_ocr import ocr_page_best
 from qurylys.document_processing.ocr.tesseract import TesseractCli
 from qurylys.extraction.models import Evidence, ExtractedField
 from qurylys.extraction.rules.contract import extract_contract_fields
@@ -71,6 +72,15 @@ class PipelineResult(BaseModel):
         default_factory=dict,
         description="Per OCR page word boxes (PDF points) with engine confidence, for tables",
     )
+    ocr_page_meta: dict[int, dict[str, Any]] = Field(
+        default_factory=dict,
+        description="Per OCR page: rotation applied (clockwise degrees, 0/90/180/270), skew, "
+        "winning preprocessing variant, quality score components, trials. Boxes in "
+        "ocr_word_boxes/evidence are already mapped back to the ORIGINAL page.",
+    )
+    ocr_low_quality_pages: list[int] = Field(
+        default_factory=list, description="OCR pages whose best variant scored below the gate"
+    )
     ocr_mean_confidence: dict[int, float] = Field(
         default_factory=dict,
         description="Per OCR page mean word confidence, engine-native and UNCALIBRATED",
@@ -117,10 +127,13 @@ def _run_ocr(
             try:
                 eff_dpi = pdf.clamp_dpi(dpi, info.width, info.height)
                 png = pdf.render_page(pdf_path, info.page_no, eff_dpi)
-                prep = preprocess(png, deskew=deskew, binarize_image=binarize_image)
-                ocr_page = engine.recognize(prep.png, list(langs))
-                blocks = ocr_page_to_blocks(ocr_page, info.page_no, eff_dpi, prep.deskew)
-                boxes = ocr_page_to_word_boxes(ocr_page, eff_dpi, prep.deskew)
+                outcome = ocr_page_best(
+                    png, engine, langs, deskew=deskew, binarize_image=binarize_image,
+                    deadline=deadline,
+                )  # fmt: skip
+                ocr_page = outcome.page
+                blocks = ocr_page_to_blocks(ocr_page, info.page_no, eff_dpi, outcome.mapper)
+                boxes = ocr_page_to_word_boxes(ocr_page, eff_dpi, outcome.mapper)
             except OcrUnavailableError as exc:
                 result.errors.append(StageError(stage="ocr", page_no=info.page_no,
                                                 error_type="ocr_unavailable",
@@ -141,6 +154,14 @@ def _run_ocr(
             if confs:
                 result.ocr_mean_confidence[info.page_no] = round(sum(confs) / len(confs), 2)
             result.ocr_pages.append(info.page_no)
+            result.ocr_page_meta[info.page_no] = outcome.metadata()
+            if outcome.low_quality:
+                result.ocr_low_quality_pages.append(info.page_no)
+                result.errors.append(StageError(
+                    stage="ocr", page_no=info.page_no, error_type="ocr_low_quality",
+                    message=f"OCR quality score {outcome.quality.score:.2f} < gate after "
+                            f"{len(outcome.trials)} variant(s) (best: {outcome.variant}); "
+                            "text on this page is unreliable"))  # fmt: skip
             result.ocr_word_boxes[info.page_no] = boxes
             new_text = PageText.from_blocks(info.page_no, info.width, info.height, blocks)
             replaced = False
@@ -162,14 +183,21 @@ def _run_ocr(
         result.timings_ms["ocr"] = _ms(t0)
 
 
-def _mark_ocr_fields(fields: list[ExtractedField], ocr_pages: set[int]) -> list[ExtractedField]:
-    """Fields whose evidence lies on an OCR page get ``method='ocr'`` (rule_id is kept)."""
+def _mark_ocr_fields(
+    fields: list[ExtractedField], ocr_pages: set[int], low_quality: set[int] | None = None
+) -> list[ExtractedField]:
+    """Fields whose evidence lies on an OCR page get ``method='ocr'`` (rule_id is kept); on a
+    page that failed the OCR quality gate they also get the review flag ``ocr_low_quality``."""
     out: list[ExtractedField] = []
     for f in fields:
         ev: Evidence | None = f.evidence
         if ev is not None and ev.page_no in ocr_pages:
-            f = f.model_copy(update={"method": "ocr", "evidence": ev.model_copy(
-                update={"source": "ocr"})})  # fmt: skip
+            update: dict[str, Any] = {
+                "method": "ocr", "evidence": ev.model_copy(update={"source": "ocr"})
+            }  # fmt: skip
+            if ev.page_no in (low_quality or set()) and "ocr_low_quality" not in f.flags:
+                update["flags"] = (*f.flags, "ocr_low_quality")
+            f = f.model_copy(update=update)
         out.append(f)
     return out
 
@@ -290,7 +318,11 @@ def run(
     cancel.raise_if_cancelled(should_cancel)
     t0 = time.perf_counter()
     try:
-        result.fields = _mark_ocr_fields(extract_contract_fields(page_texts), set(result.ocr_pages))
+        result.fields = _mark_ocr_fields(
+            extract_contract_fields(page_texts),
+            set(result.ocr_pages),
+            set(result.ocr_low_quality_pages),
+        )
     except Exception as exc:
         result.errors.append(StageError(stage="rules", error_type=type(exc).__name__,
                                         message=str(exc)))  # fmt: skip

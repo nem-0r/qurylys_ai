@@ -4,18 +4,18 @@ text-layer path produces, so the contract rules run unchanged on OCR text.
 Coordinates: pages are rendered in *displayed* orientation (``render_page`` applies /Rotate),
 so a pixel box maps to displayed top-left-origin points by a pure scale of 72/dpi
 (``pdf.bbox_pixels_to_points``). If the image was deskewed, boxes are first mapped back into
-the un-rotated render with ``Deskew.to_original_bbox``.
+the un-rotated render with the transform chain (``BBoxMapper``: quarter turn + deskew).
 """
 
 from __future__ import annotations
 
 from qurylys.document_processing import pdf
 from qurylys.document_processing.ocr.base import OcrLine, OcrPage
-from qurylys.document_processing.ocr.preprocess import Deskew
+from qurylys.document_processing.ocr.preprocess import BBoxMapper
 
 
 def _to_points(
-    bbox: tuple[float, float, float, float], dpi: float, deskew: Deskew | None
+    bbox: tuple[float, float, float, float], dpi: float, deskew: BBoxMapper | None
 ) -> pdf.BBox:
     if deskew is not None:
         bbox = deskew.to_original_bbox(bbox)
@@ -33,7 +33,7 @@ def _union(boxes: list[pdf.BBox]) -> pdf.BBox:
 
 
 def ocr_page_to_blocks(
-    page: OcrPage, page_no: int, dpi: float, deskew: Deskew | None = None
+    page: OcrPage, page_no: int, dpi: float, deskew: BBoxMapper | None = None
 ) -> list[pdf.TextBlock]:
     """One TextBlock per OCR block, one TextLine per OCR line, one TextSpan per WORD.
 

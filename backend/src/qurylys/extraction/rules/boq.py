@@ -24,6 +24,7 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from typing import Any
 
+from qurylys.core.textnorm import FLAG_FOLDED, FLAG_FUZZY
 from qurylys.document_processing.tables.extract import BBox, Cell, ExtractedTable, TableRow
 from qurylys.document_processing.tables.numbers import (
     NUMERIC_PRECISION,
@@ -31,15 +32,17 @@ from qurylys.document_processing.tables.numbers import (
     in_numeric_range,
     parse_number,
 )
-from qurylys.document_processing.tables.units import normalize_unit
+from qurylys.document_processing.tables.units import normalize_unit_ex
 from qurylys.document_processing.tables.vocab import (
-    classify_label,
+    classify_label_ex,
     header_role,
+    header_role_ex,
     is_cost_summary,
     is_header_roles,
-    is_section_label,
+    is_section_label_ex,
     is_thousand_unit,
     norm_header,
+    total_start_label,
 )
 
 ROW_KINDS = ("item", "section", "subtotal", "total", "vat", "total_with_vat")
@@ -389,6 +392,9 @@ class _Builder:
             if not t["quantity"] and (money_unit or not t["unit"]):
                 flags += cost_component_flags(t["description"], money_unit=money_unit)
         unit_raw = t["unit"] or None
+        unit_normalized, unit_flag = normalize_unit_ex(unit_raw) if kind == "item" else (None, None)
+        if unit_flag:
+            flags.append(unit_flag)
         rec = BoqLineRecord(
             row_index=len(self.records),
             row_kind=kind,
@@ -397,7 +403,7 @@ class _Builder:
             item_code=t["code"] or None if kind == "item" else None,
             description=(t["description"] or None) if kind == "item" else (_label(d) or None),
             unit_raw=unit_raw if kind == "item" else None,
-            unit_normalized=normalize_unit(unit_raw) if kind == "item" else None,
+            unit_normalized=unit_normalized if kind == "item" else None,
             quantity=parsed["quantity"],
             unit_price=parsed["unit_price"],
             line_total=parsed["line_total"],
@@ -489,15 +495,20 @@ class _Builder:
             self._flush_pending()
 
         label = _label(d)
-        if no_qty_price and label and _TOTAL_START.match(label):
-            kind = classify_label(label)
+        total_label, total_flag = total_start_label(label, _TOTAL_START) if label else (None, None)
+        if no_qty_price and total_label:
+            kind, kind_flag = classify_label_ex(total_label)
             if kind:
+                d.flags.extend(f for f in (total_flag, kind_flag) if f)
                 self._set_total_value(d)
                 self._emit(d, kind)
                 self.last_was_item = False
                 return
         if no_qty_price and not d.texts["line_total"] and not d.texts["unit"]:
-            if is_section_label(label) or (not d.texts["code"] and not self.last_was_item):
+            is_section, section_flag = is_section_label_ex(label)
+            if is_section or (not d.texts["code"] and not self.last_was_item):
+                if section_flag:
+                    d.flags.append(section_flag)
                 self.section = label
                 self._emit(d, "section")
                 self.last_was_item = False
@@ -543,7 +554,10 @@ class _Builder:
         t = d.texts
         if not _has_number(d):
             full = " ".join(c.text for c in row.cells if c.text.strip())
-            if is_section_label(" ".join(full.split())):
+            is_section, section_flag = is_section_label_ex(" ".join(full.split()))
+            if is_section:
+                if section_flag:
+                    d.flags.append(section_flag)
                 self._flush_pending()
                 d.texts["description"] = " ".join(full.split())
                 for role in ("code", "unit", *_NUMERIC_ROLES):
@@ -722,7 +736,10 @@ class _SummaryBuilder:
         if not in_numeric_range(value, *NUMERIC_PRECISION["line_total"]):
             row_flags += ["unparseable:line_total", "numeric_out_of_range:line_total"]
             value = None
-        kind = classify_label(label) or "subtotal"
+        kind, kind_flag = classify_label_ex(label)
+        kind = kind or "subtotal"
+        if kind_flag:
+            row_flags.append(kind_flag)
         refs: dict[str, CellRef] = {}
         if desc_cell is not None:
             refs["description"] = CellRef(label, desc_cell.bbox, row.page_no)
@@ -828,6 +845,19 @@ def _numbers_items(table: ExtractedTable) -> bool:
     return numbered >= NUMBERED_TABLE_MIN_ITEMS
 
 
+def _header_match_flags(table: ExtractedTable) -> tuple[str, ...]:
+    """``match:folded`` / ``match:fuzzy`` when a column role was mapped only by a tolerant reading
+    of its header (the exact reading failed); empty for exactly matched headers."""
+    flags: set[str] = set()
+    for col, role in table.roles.items():
+        mapped, flag = header_role_ex(table.header_texts.get(col, ""))
+        if flag and mapped == role:
+            flags.add(flag)
+    if FLAG_FUZZY in flags:
+        return (FLAG_FUZZY,)
+    return (FLAG_FOLDED,) if flags else ()
+
+
 def build_boq_lines(tables: Sequence[ExtractedTable]) -> list[BoqLineRecord]:
     """Structured BoQ lines from the extracted tables, in document order."""
     b = _Builder()
@@ -845,6 +875,7 @@ def build_boq_lines(tables: Sequence[ExtractedTable]) -> list[BoqLineRecord]:
         schema_flags: tuple[str, ...] = (
             f"table_schema:{table.schema}",
             f"column_confidence:{table.confidence:.2f}",
+            *_header_match_flags(table),
         )
         if table.cost_unit_evidence:  # amounts printed in thousands: validation reads the flag
             schema_flags += (THOUSAND_FLAG, f"cost_unit_evidence:{table.cost_unit_evidence}")

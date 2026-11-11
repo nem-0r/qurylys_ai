@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from qurylys.core.textnorm import TextView
 from qurylys.document_processing.pdf import BBox, TextBlock
 
 # Replaced one-for-one so character offsets stay aligned with the original text.
@@ -63,3 +64,34 @@ class PageText:
             max(s.bbox[2] for s in hit),
             max(s.bbox[3] for s in hit),
         )
+
+    def orig_range(self, start: int, end: int) -> tuple[int, int]:
+        """Range in the original page text for ``[start, end)`` (identity unless a view)."""
+        return start, end
+
+    def orig_text(self, start: int, end: int) -> str:
+        a, b = self.orig_range(start, end)
+        return self.text[a:b]
+
+
+class PageView(PageText):
+    """A matching copy of a page (keywords repaired, see ``core.textnorm``).
+
+    ``text`` is the repaired view the rules run on; ``bbox_for`` / ``orig_range`` /
+    ``orig_text`` map back to the original page so evidence and raw values never come from the
+    repaired copy."""
+
+    def __init__(self, source: PageText, view: TextView) -> None:
+        super().__init__(source.page_no, source.width, source.height, view.text)
+        self.source = source
+        self.view = view
+
+    def bbox_for(self, start: int, end: int) -> BBox | None:
+        a, b = self.view.original_range(start, end)
+        return self.source.bbox_for(a, b)
+
+    def orig_range(self, start: int, end: int) -> tuple[int, int]:
+        return self.view.original_range(start, end)
+
+    def orig_text(self, start: int, end: int) -> str:
+        return self.view.original_text(start, end)

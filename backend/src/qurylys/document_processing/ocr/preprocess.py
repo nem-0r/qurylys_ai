@@ -7,8 +7,10 @@
 * deskew by projection-profile search: for a candidate angle we rotate the *coordinates* of the
   foreground pixels (cheap, no image resampling) and score how "peaky" the horizontal row
   histogram is. Text lines that are level produce a few very dense rows and many empty rows, so
-  the sum of squared row counts is maximal at the true skew. Search is +-5 deg (scanner
-  feed skew is small; larger angles are page rotation, a different problem) coarse-to-fine.
+  the sum of squared row counts is maximal at the true skew. Search is +-10 deg coarse-to-fine
+  (1 deg, then 0.1, then 0.05 steps); an estimate whose profile gain over the unrotated page
+  is below ``MIN_GAIN`` is rejected (returns 0.0). Quarter turns are a different problem and are
+  handled by ``orientation.py`` before skew estimation.
   Chosen over Hough/FFT because it needs only numpy, is deterministic and is accurate to
   ~0.05 deg on text pages. It is unreliable on pages without text lines (photos, stamps only),
   so deskew is applied only when |angle| >= ``MIN_APPLY_DEG``.
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Protocol
 
 import numpy as np
 import pymupdf
@@ -29,8 +32,9 @@ from qurylys.document_processing.ocr.base import PixelBBox
 pymupdf.TOOLS.mupdf_display_errors(False)
 
 Gray = NDArray[np.uint8]
-MAX_SKEW_DEG = 5.0
+MAX_SKEW_DEG = 10.0
 MIN_APPLY_DEG = 0.3
+MIN_GAIN = 1.03  # best/zero-angle profile score; below this the estimate is noise
 _MAX_POINTS = 300_000
 
 
@@ -92,16 +96,33 @@ def _profile_score(xs: NDArray[np.float64], ys: NDArray[np.float64], deg: float)
 
 def estimate_skew(gray: Gray, max_deg: float = MAX_SKEW_DEG) -> float:
     """Skew angle in degrees; positive = text baselines descend to the right (clockwise in
-    image coordinates). Returns 0.0 for (almost) blank pages. Rotating the content by this
-    angle with ``rotate`` levels it."""
+    image coordinates). Returns 0.0 for (almost) blank pages or when the best angle does not
+    beat the unrotated profile by ``MIN_GAIN``. Rotating the content by this angle with
+    ``rotate`` levels it. Coarse (1 deg) -> medium (0.1 deg) -> fine (0.05 deg)."""
     xs, ys = _foreground_points(gray)
     if len(xs) < 100:
         return 0.0
-    coarse = np.arange(-max_deg, max_deg + 1e-9, 0.5)
-    best = max(coarse, key=lambda a: _profile_score(xs, ys, float(a)))
-    fine = np.arange(best - 0.5, best + 0.5 + 1e-9, 0.05)
-    best = max(fine, key=lambda a: _profile_score(xs, ys, float(a)))
-    return round(float(max(-max_deg, min(max_deg, best))), 3)
+
+    def score(a: float) -> float:
+        return _profile_score(xs, ys, a)
+
+    coarse = np.arange(-max_deg, max_deg + 1e-9, 1.0)
+    best = float(max(coarse, key=lambda a: score(float(a))))
+    mid = np.arange(best - 1.0, best + 1.0 + 1e-9, 0.1)
+    best = float(max(mid, key=lambda a: score(float(a))))
+    fine = np.arange(best - 0.1, best + 0.1 + 1e-9, 0.05)
+    best = float(max(fine, key=lambda a: score(float(a))))
+    best = max(-max_deg, min(max_deg, best))
+    base = score(0.0)
+    if base > 0 and score(best) / base < MIN_GAIN:
+        return 0.0
+    return round(best, 3)
+
+
+class BBoxMapper(Protocol):
+    """Maps a pixel box of a transformed image back to the previous (original) image."""
+
+    def to_original_bbox(self, bbox: PixelBBox) -> PixelBBox: ...
 
 
 @dataclass(frozen=True)

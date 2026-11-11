@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import re
 
+from qurylys.core.textnorm import FLAG_FOLDED, fold_key
+
 # Canonical codes are the short Cyrillic forms used in BoQs: м, м2, м3, т, кг, шт, ...
 _CANON: dict[str, tuple[str, ...]] = {
     "м3": (
@@ -70,6 +72,18 @@ for _s_key in list(_LOOKUP):
     _LOOKUP.setdefault(_s_key.replace(".", ""), _LOOKUP[_s_key])
 
 
+# The same spellings under ``fold_key`` (Latin look-alikes and Kazakh letters folded). A folded key
+# shared by two different codes is dropped: a tolerant reading never picks between units.
+_FOLDED: dict[str, str] = {}
+_AMBIGUOUS: set[str] = set()
+for _k, _v in _LOOKUP.items():
+    _fk = fold_key(_k)
+    if _FOLDED.setdefault(_fk, _v) != _v:
+        _AMBIGUOUS.add(_fk)
+for _fk in _AMBIGUOUS:
+    del _FOLDED[_fk]
+
+
 # Estimate pricing bases: "100 м2", "1000 м3", "10 шт" price the work per that many units. The
 # base is part of the canonical code ("100 м2") because the quantity is expressed in it; a base
 # of 1 is a no-op and drops out ("1 т" -> "т"). Any other number is not a base (never a guess).
@@ -85,21 +99,21 @@ _DISTINCT = ("чел.-ч", "маш.-ч", "т·км", "чел.-дн")
 _WORD = re.compile(r"[^\W\d_]+(?:[-.][^\W\d_]+)*\.?", re.UNICODE)
 
 
-def _lookup(raw: str) -> str | None:
+def _lookup(raw: str, table: dict[str, str] = _LOOKUP) -> str | None:
     k = _key(raw)
     if not k:
         return None
-    return _LOOKUP.get(k) or _LOOKUP.get(k.replace(".", ""))
+    return table.get(k) or table.get(k.replace(".", ""))
 
 
-def _with_base(raw: str) -> str | None:
+def _with_base(raw: str, table: dict[str, str] = _LOOKUP) -> str | None:
     k = _key(raw)
     m = _BASE_PREFIX.match(k)
     if m is None:
         return None
     base, rest = (
         int(m.group(1)),
-        _LOOKUP.get(m.group(2)) or _LOOKUP.get(m.group(2).replace(".", "")),
+        table.get(m.group(2)) or table.get(m.group(2).replace(".", "")),
     )
     if rest is None or rest == "%":
         return None
@@ -186,6 +200,25 @@ def split_trailing_unit(raw: str) -> tuple[str, str] | None:
 
 
 def normalize_unit(raw: str | None) -> str | None:
+    """Canonical unit code (see :func:`normalize_unit_ex`), or None for an unknown spelling."""
+    return normalize_unit_ex(raw)[0]
+
+
+def normalize_unit_ex(raw: str | None) -> tuple[str | None, str | None]:
+    """``(code, flag)``: the exact reading first; when it finds nothing, a reading with Latin
+    look-alike letters and Kazakh letters folded (``m3`` for ``м3``, ``шaршы м``), flagged
+    ``match:folded``. Unknown spellings give ``(None, None)``."""
+    code = _normalize_exact(raw)
+    if code is not None or raw is None:
+        return code, None
+    folded = fold_key(raw)
+    code = _lookup(folded, _FOLDED) or _with_base(folded, _FOLDED)
+    if code is not None and code != "%":
+        return code, FLAG_FOLDED
+    return None, None
+
+
+def _normalize_exact(raw: str | None) -> str | None:
     """Canonical unit code, or None when the spelling is unknown (never a guess).
 
     Accepts the exact spellings in ``_CANON`` (RU and KK), a pricing base in front ("100 м2",

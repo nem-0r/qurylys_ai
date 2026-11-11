@@ -159,8 +159,17 @@ def adapt(result: pipeline.PipelineResult) -> PipelineOutput:
 
 
 def _looks_like_boq_header(text: str) -> bool:
+    """A BoQ header: >= 3 distinct column roles inside two consecutive OCR lines, or a page-wide
+    spread of >= 4 roles (garbled/wrapped header). Roles pooled over a whole contract page reach
+    3 on ordinary prose words (measured: 62/115 contract scans), so a plain page-wide check
+    raised a false "BoQ incomplete" error for contracts."""
+    lines = text.splitlines() or [text]
+    for i in range(len(lines)):
+        tokens = " ".join(lines[i : i + 2]).split()
+        if is_header_roles({r for token in tokens if (r := header_role(token))}):
+            return True
     roles = {r for token in text.split() if (r := header_role(token))}
-    return is_header_roles(roles)
+    return len(roles) >= 4 and is_header_roles(roles)
 
 
 def extract_boq(
