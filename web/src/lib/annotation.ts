@@ -158,3 +158,22 @@ export function labelErrorsOf(problem: { errors?: unknown } | undefined): Record
   }
   return out;
 }
+
+/** Groups with fewer scored units than this are flagged as "not enough data". */
+export const SMALL_N = 10;
+export const isSmallN = (n: number): boolean => n < SMALL_N;
+
+const LANGUAGE_ORDER = ["ru", "kk", "mixed", "und"] as const;
+/** Language buckets in a stable order (ru, kk, mixed, und); unknown keys last, alphabetically. */
+export function languageOrder(keys: readonly string[]): string[] {
+  const rank = (key: string) => {
+    const i = (LANGUAGE_ORDER as readonly string[]).indexOf(key);
+    return i < 0 ? LANGUAGE_ORDER.length : i;
+  };
+  return [...keys].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
+/** Normalises Document.language (ru|kk|mixed|unknown) to a bucket key (ru|kk|mixed|und). */
+export function languageBucket(value: string | null | undefined): string {
+  return value === "ru" || value === "kk" || value === "mixed" ? value : "und";
+}

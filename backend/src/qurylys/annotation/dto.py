@@ -89,6 +89,7 @@ class TaskDocumentOut(BaseModel):
     filename: str
     doc_type: str
     pages: int | None
+    language: str = Field(default="unknown", description="Document.language: ru|kk|mixed|unknown")
     sampled_pages: list[int] | None = Field(description="BoQ only: pages to label")
     assignments: list[AssignmentOut]
     status: Literal["unassigned", "in_progress", "disputed", "resolved"]
@@ -271,6 +272,12 @@ class GroupMetrics(BaseModel):
     lines: LineMetrics | None = None
 
 
+class EvidenceLanguageInfo(BaseModel):
+    rule: dict[str, Any] = Field(description="classification rule, thresholds and version")
+    units: dict[str, int] = Field(description="units per bucket (ru|kk|und), all unit kinds")
+    unavailable_documents: int = Field(description="documents whose page text could not be read")
+
+
 class ScoreResult(BaseModel):
     schema_: SchemaName = Field(alias="schema")
     mode: ModeName
@@ -282,6 +289,16 @@ class ScoreResult(BaseModel):
     docs_filtered_out: int
     groups: dict[str, GroupMetrics] = Field(description="keyed by extraction methods, e.g. 'rule'")
     warnings: list[str]
+    by_document_language: dict[str, dict[str, GroupMetrics]] = Field(
+        default_factory=dict,
+        description="method group -> Document.language (ru|kk|mixed|und) -> metrics",
+    )
+    by_evidence_language: dict[str, dict[str, GroupMetrics]] = Field(
+        default_factory=dict,
+        description="method group -> evidence page language (ru|kk|und) -> field metrics "
+        "(no line metrics)",
+    )
+    evidence_language: EvidenceLanguageInfo | None = None
     model_config = ConfigDict(populate_by_name=True)
 
 

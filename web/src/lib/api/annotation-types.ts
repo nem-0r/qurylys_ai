@@ -52,6 +52,8 @@ export interface TaskDocument {
   filename: string;
   doc_type: string;
   pages: number | null;
+  /** Document.language; absent on older servers. */
+  language?: string;
   sampled_pages: number[] | null;
   assignments: Assignment[];
   status: DocumentStatus;
@@ -213,6 +215,16 @@ export interface ScoreResult {
   docs_filtered_out: number;
   groups: Record<string, GroupMetrics>;
   warnings: string[];
+  /** method group -> document language (ru|kk|mixed|und) -> metrics. Absent on older runs. */
+  by_document_language?: Record<string, Record<string, GroupMetrics>>;
+  /** method group -> evidence page language (ru|kk|und) -> field metrics. Absent on older runs. */
+  by_evidence_language?: Record<string, Record<string, GroupMetrics>>;
+  evidence_language?: EvidenceLanguageInfo | null;
+}
+export interface EvidenceLanguageInfo {
+  rule: Record<string, unknown>;
+  units: Record<string, number>;
+  unavailable_documents: number;
 }
 export interface ScoreRun {
   id: string;

@@ -96,3 +96,83 @@ describe("copy and markdown", () => {
     expect(last.kind === "paragraph" && last.inline[0].text).toBe("<script>x</script>");
   });
 });
+
+import { readFileSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { isSmallN, languageBucket, languageOrder, SMALL_N } from "./annotation";
+import { languageLabel } from "./annotation-copy";
+import { LanguageBreakdown } from "@/components/annotation-metrics";
+import type { FieldMetrics, GroupMetrics, ScoreResult } from "@/lib/api/annotation-types";
+
+describe("language breakdown helpers", () => {
+  it("orders buckets ru, kk, mixed, und and normalises Document.language", () => {
+    expect(languageOrder(["und", "mixed", "kk", "ru", "zz"])).toEqual(["ru", "kk", "mixed", "und", "zz"]);
+    expect(languageBucket("unknown")).toBe("und");
+    expect(languageBucket(undefined)).toBe("und");
+    expect(languageBucket("mixed")).toBe("mixed");
+  });
+  it("flags fewer than 10 units as small", () => {
+    expect(SMALL_N).toBe(10);
+    expect(isSmallN(9)).toBe(true);
+    expect(isSmallN(10)).toBe(false);
+  });
+  it("has RU and KK copy for every bucket", () => {
+    const ru = annotationCopy("ru");
+    const kk = annotationCopy("kk");
+    expect(languageLabel(ru, "mixed")).toBe("RU+KK");
+    expect(languageLabel(kk, "und")).toBe("анықталмаған");
+    expect(ru.colLanguage).toBe("Язык");
+    expect(kk.colLanguage).toBe("Тілі");
+    expect(kk.langSmallN).toBe("деректер аз");
+    expect(ru.langSmallN).toBe("мало данных");
+    expect(ru.langTitle).toBe("По языку / Тіл бойынша");
+  });
+});
+
+const metrics = (n: number): FieldMetrics => ({
+  n, tp: n, fp: 0, fp_wrong: 0, fp_spurious: 0, fn: 0, tn: 0, precision: 1, recall: 1, f1: 1, accuracy: 1,
+  ci95: { precision: null, recall: null, accuracy: null }, excluded_ambiguous: 0, disputed: 0, pending: 0,
+});
+const group = (docs: number, n: number): GroupMetrics => ({ docs, fields: { customer: metrics(n) } });
+const result: ScoreResult = {
+  schema: "contract_v1", mode: "blind", assisted_biased: false, gold_complete: true, docs_total: 3, docs_scored: 3,
+  docs_without_extraction: 0, docs_filtered_out: 0, groups: { rule: group(3, 3) }, warnings: [],
+  by_document_language: { rule: { kk: group(1, 1), ru: group(12, 12) } },
+  by_evidence_language: { rule: { ru: group(2, 2), und: group(1, 1) } },
+  evidence_language: { rule: {}, units: { ru: 2, kk: 0, und: 1 }, unavailable_documents: 0 },
+};
+
+describe("LanguageBreakdown rendering", () => {
+  it("renders document-language tables in order with small-n warnings only below 10", () => {
+    const html = renderToStaticMarkup(createElement(LanguageBreakdown, { result, copy: annotationCopy("ru") }));
+    expect(html).toContain("По языку / Тіл бойынша");
+    expect(html.indexOf("rule:ru")).toBeGreaterThan(-1);
+    expect(html.indexOf("data-group=\"rule:ru\"")).toBeLessThan(html.indexOf("data-group=\"rule:kk\""));
+    expect((html.match(/data-small-n/g) ?? []).length).toBe(1); // kk (n=1); ru has n=12
+    expect(html).toContain("мало данных");
+    expect(html).toContain('value="document"');
+  });
+  it("renders KK copy and tolerates old runs without breakdown keys", () => {
+    const old = { ...result, by_document_language: undefined, by_evidence_language: undefined, evidence_language: undefined };
+    const html = renderToStaticMarkup(createElement(LanguageBreakdown, { result: old, copy: annotationCopy("kk") }));
+    expect(html).toContain("Тіл бойынша / По языку");
+    expect(html).toContain("Бұл есептеу үшін тіл бойынша деректер жоқ.");
+  });
+});
+
+describe(".ident typography", () => {
+  const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+  const block = /\.ident\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  it("turns off every feature that can restyle an ASCII hyphen", () => {
+    expect(block).toMatch(/font-variant-numeric:\s*normal/);
+    expect(block).toMatch(/font-variant-ligatures:\s*none/);
+    for (const tag of ["tnum", "case", "calt", "liga", "dlig", "zero", "ss01"]) {
+      expect(block).toContain(`"${tag}" 0`);
+    }
+    expect(block).toMatch(/hyphens:\s*none/);
+  });
+  it("is declared after the code/tabular-nums rule so it wins at equal-or-higher specificity", () => {
+    expect(css.indexOf(".ident {")).toBeGreaterThan(css.indexOf("code,\npre,\n.tabular-nums"));
+  });
+});

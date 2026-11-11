@@ -2,13 +2,33 @@
 real accuracy. Separate from research gold. Errors are problem+json."""
 
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Depends, Response
 from fastapi.responses import StreamingResponse
 
-from qurylys.annotation import dto, forms, scoring, service
+from qurylys.annotation import dto, forms, language, scoring, service
+from qurylys.api.deps import get_storage
 from qurylys.api.errors import ApiProblem
 from qurylys.api.v1.projects import Db
+from qurylys.db.models import Document
+from qurylys.storage import Storage
+
+Store = Annotated[Storage, Depends(get_storage)]
+
+
+def page_text_loader(storage: Storage) -> language.PageTextLoader:
+    """Re-extract page text from the stored original (page text is not persisted); used only
+    to classify evidence-page language when scoring."""
+
+    def load(document: Document, ocr: bool) -> dict[int, str]:
+        from qurylys.retrieval.indexing import default_text_source
+
+        source = default_text_source(storage.local_path("originals", document.storage_key), ocr)
+        return dict(source.pages)
+
+    return load
+
 
 router = APIRouter(prefix="/eval", tags=["eval"])
 
@@ -105,12 +125,17 @@ def get_agreement(task_id: uuid.UUID, db: Db) -> dto.AgreementOut:
     response_model=dto.ScoreRunOut,
     response_model_by_alias=True,
 )
-def score(task_id: uuid.UUID, db: Db, body: dto.ScoreRequest | None = None) -> dto.ScoreRunOut:
+def score(
+    task_id: uuid.UUID, db: Db, storage: Store, body: dto.ScoreRequest | None = None
+) -> dto.ScoreRunOut:
     """Score resolved gold against the latest extraction run of every document and store an
     append-only ScoreRun. Only resolved gold counts; disputed/ambiguous/pending units are
     counted separately. Assisted tasks are flagged as biased."""
     row = scoring.score_task(
-        db, service.get_task(db, task_id), body.method_filter if body is not None else None
+        db,
+        service.get_task(db, task_id),
+        body.method_filter if body is not None else None,
+        page_text_loader(storage),
     )
     return scoring.score_run_out(row)
 
@@ -125,12 +150,12 @@ def list_scores(task_id: uuid.UUID, db: Db) -> list[dto.ScoreRunOut]:
 
 
 @router.get("/tasks/{task_id}/export", response_class=StreamingResponse)
-def export(task_id: uuid.UUID, db: Db) -> StreamingResponse:
+def export(task_id: uuid.UUID, db: Db, storage: Store) -> StreamingResponse:
     """JSONL (application/x-ndjson): meta line, resolved gold units, scored errors. Contains
     labelled document values: for local analysis only, never commit."""
     service.get_task(db, task_id)
     return StreamingResponse(
-        scoring.export_lines(db, task_id),
+        scoring.export_lines(db, task_id, page_text_loader(storage)),
         media_type="application/x-ndjson",
         headers={"Content-Disposition": f'attachment; filename="annotation-{task_id}.jsonl"'},
     )

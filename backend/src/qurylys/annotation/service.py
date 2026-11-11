@@ -53,6 +53,7 @@ from qurylys.evaluation.resolution import (
 
 UnitKey = tuple[str, str]  # (field_name, line_key)
 MAX_MISSING_LISTED = 50
+_DOC_LANGS = ("ru", "kk", "mixed")
 
 
 def not_found(what: str) -> ApiProblem:
@@ -232,6 +233,7 @@ def task_detail(state: TaskState) -> dto.TaskDetail:
             filename=ds.document.filename_original,
             doc_type=ds.document.doc_type,
             pages=ds.document.page_count or ds.document.processed_page_count,
+            language=ds.document.language if ds.document.language in _DOC_LANGS else "unknown",
             sampled_pages=ds.task_document.sampled_pages,
             assignments=[
                 dto.AssignmentOut(

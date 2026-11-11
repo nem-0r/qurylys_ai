@@ -13,7 +13,7 @@ and pending units are tallied separately and never enter n.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -168,11 +168,13 @@ def score_boq_page(
     score: BoqScore,
     gold_lines: Sequence[GoldBoqLine],
     pred_lines: Sequence[Mapping[str, str | None]],
+    on_unit: Callable[[str, str, GoldUnit, str | None], None] | None = None,
 ) -> None:
     """Match the gold lines of ONE page to the predicted item lines of that page (reuses the
     research matcher: item_code first, then reading order) and tally per-column outcomes on the
     matched lines. ``pred_lines`` hold canonical values per field plus ``item_code_raw`` for
-    the matcher; fields absent from a predicted line count as not found."""
+    the matcher; fields absent from a predicted line count as not found. ``on_unit`` (line_key,
+    field, gold unit, predicted value) observes every tallied unit, e.g. for breakdowns."""
     result = match_lines(
         [g.item_code for g in gold_lines], [p.get("item_code_raw") for p in pred_lines]
     )
@@ -192,6 +194,8 @@ def score_boq_page(
             unit = gold_line.values.get(f, GoldUnit(PENDING))
             pv = pred.get(f)
             outcome = score.per_field[f].add(unit, pv)
+            if on_unit is not None:
+                on_unit(gold_line.line_key, f, unit, pv)
             if outcome is not None and score.outcomes is not None:
                 score.outcomes.append(
                     BoqOutcome(gold_line.line_key, f, unit.canonical, pv, outcome)

@@ -2310,10 +2310,16 @@ button.ann-chip { cursor: pointer; }
   .ann-pdf { position: static; max-height: none; }
 }
 
-/* Identifiers (e.g. guideline version ag-1) must render verbatim: no ligatures, no hyphenation. */
+/* Identifiers (e.g. guideline version ag-1) must render verbatim: ASCII hyphen-minus U+002D stays a
+ * short hyphen. `code` inherits `font-variant-numeric: tabular-nums` (tnum), which in UI/mono fonts
+ * widens "-" to a dash-like tabular glyph; also turn off case-sensitive forms, stylistic sets,
+ * slashed zero, contextual alternates, ligatures and hyphenation. */
 .ident {
+  font-variant-numeric: normal;
   font-variant-ligatures: none;
-  font-feature-settings: "liga" 0, "calt" 0, "dlig" 0;
+  font-variant-caps: normal;
+  font-feature-settings: "tnum" 0, "case" 0, "calt" 0, "liga" 0, "dlig" 0, "zero" 0,
+    "ss01" 0, "ss02" 0, "ss03" 0, "ss04" 0, "ss05" 0, "ss06" 0, "ss07" 0, "ss08" 0;
   hyphens: none;
   white-space: nowrap;
 }

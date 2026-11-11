@@ -234,6 +234,29 @@ const pairs = {
     "ДИ — доверительный интервал Уилсона 95%. Для F1 интервал не вычисляется.",
     "СИ — 95% Уилсон сенімділік аралығы. F1 үшін аралық есептелмейді.",
   ],
+  langTitle: ["По языку / Тіл бойынша", "Тіл бойынша / По языку"],
+  langBasis: ["Язык", "Тіл"],
+  langBasisDocument: ["Язык документа", "Құжат тілі"],
+  langBasisEvidence: ["Язык страницы-доказательства", "Дәлел беті тілі"],
+  langNone: ["Нет данных по языкам для этого расчёта.", "Бұл есептеу үшін тіл бойынша деректер жоқ."],
+  langSmallN: ["мало данных", "деректер аз"],
+  langSmallNote: [
+    "Группы с n < 10 помечены «мало данных»: оценки по ним ненадёжны.",
+    "n < 10 топтар «деректер аз» деп белгіленген: олардың бағасы сенімсіз.",
+  ],
+  langUnits: ["Единиц эталона по языку страницы", "Бет тілі бойынша эталон бірліктері"],
+  langRule: ["Правило определения языка страницы", "Бет тілін анықтау ережесі"],
+  langTextUnavailable: [
+    "Текст страниц недоступен: все единицы отнесены к «не определён».",
+    "Бет мәтіні қолжетімсіз: барлық бірліктер «анықталмаған» тобына жатқызылды.",
+  ],
+  langRu: ["RU", "RU"],
+  langKk: ["KK", "KK"],
+  langMixed: ["RU+KK", "RU+KK"],
+  langUnd: ["не определён", "анықталмаған"],
+  colLanguage: ["Язык", "Тілі"],
+  langFilter: ["Язык документа", "Құжат тілі"],
+  langFilterAll: ["Все языки", "Барлық тілдер"],
   lineMetrics: ["Сопоставление строк сметы", "Смета жолдарын сәйкестендіру"],
   goldLines: ["Эталонных строк", "Эталон жолдар"],
   matched: ["Сопоставлено", "Сәйкестендірілді"],
@@ -290,6 +313,15 @@ export function annotationCopy(locale: Locale): AnnotationCopy {
 }
 export function fieldLabel(copy: AnnotationCopy, name: string): string {
   return (copy as unknown as Record<string, string>)[`field_${name}`] ?? name;
+}
+/** Label of a language bucket (ru|kk|mixed|und; Document.language "unknown" counts as und). */
+export function languageLabel(copy: AnnotationCopy, bucket: string): string {
+  switch (bucket) {
+    case "ru": return copy.langRu;
+    case "kk": return copy.langKk;
+    case "mixed": return copy.langMixed;
+    default: return copy.langUnd;
+  }
 }
 export function rowKindLabel(copy: AnnotationCopy, kind: string): string {
   return (copy as unknown as Record<string, string>)[`kind_${kind}`] ?? kind;

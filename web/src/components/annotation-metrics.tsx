@@ -3,13 +3,14 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { annotationApi } from "@/lib/api/annotation";
 import type { FieldMetrics, GroupMetrics, ScoreResult, ScoreRun, TaskDetail } from "@/lib/api/annotation-types";
-import { formatInterval, formatKappa, formatPercent, groupOrder } from "@/lib/annotation";
-import { annotationCopy, fieldLabel, type AnnotationCopy } from "@/lib/annotation-copy";
+import { formatInterval, formatKappa, formatPercent, groupOrder, isSmallN, languageOrder } from "@/lib/annotation";
+import { annotationCopy, fieldLabel, languageLabel, type AnnotationCopy } from "@/lib/annotation-copy";
 import { formatNumber } from "@/lib/number-format";
 import { AnnotationProblem } from "./annotation-problem";
 import { DisplayDate } from "./display-date";
 import { Empty, ErrorState, Loading } from "./feedback";
 import { useI18n } from "./i18n-provider";
+import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 
 export function AnnotationMetrics({ task }: { task: TaskDetail }) {
@@ -89,6 +90,7 @@ export function ScoreView({ run }: { run: ScoreRun }) {
         {copy.docsTotal}: {formatNumber(result.docs_total)} · {copy.docsScored}: {formatNumber(result.docs_scored)} · {copy.bannerNoExtraction}: {formatNumber(result.docs_without_extraction)}
       </p>
       {groupOrder(Object.keys(result.groups)).map((key) => <GroupTable key={key} name={key} group={result.groups[key]} copy={copy} />)}
+      <LanguageBreakdown result={result} copy={copy} />
       <p className="muted">{copy.ciNote}</p>
     </div>
   );
@@ -101,13 +103,62 @@ function ci(metrics: FieldMetrics, key: string): string {
   return formatInterval(metrics.ci95[key]);
 }
 
-export function GroupTable({ name, group, copy }: { name: string; group: GroupMetrics; copy: AnnotationCopy }) {
+type LanguageBasis = "document" | "evidence";
+
+/** "По языку / Тіл бойынша": the same per-field table, grouped by document language or by the
+ * language of the evidence page. Older runs without these keys show an empty notice. */
+export function LanguageBreakdown({ result, copy }: { result: ScoreResult; copy: AnnotationCopy }) {
+  const [basis, setBasis] = useState<LanguageBasis>("document");
+  const source = basis === "document" ? result.by_document_language : result.by_evidence_language;
+  const methods = groupOrder(Object.keys(source ?? {}));
+  const info = result.evidence_language;
+  return (
+    <section className="ann-language" aria-labelledby="ann-language-title" data-basis={basis}>
+      <h3 id="ann-language-title">{copy.langTitle}</h3>
+      <label className="inline-label">{copy.langBasis}
+        <select name="language-basis" value={basis} onChange={(e) => setBasis(e.target.value as LanguageBasis)}>
+          <option value="document">{copy.langBasisDocument}</option>
+          <option value="evidence">{copy.langBasisEvidence}</option>
+        </select>
+      </label>
+      {basis === "evidence" && result.warnings.includes("evidence_page_text_unavailable") && (
+        <p className="notice" role="status" data-banner="evidence_page_text_unavailable">{copy.langTextUnavailable}</p>
+      )}
+      {basis === "evidence" && info && (
+        <p className="muted tabular-nums">
+          {copy.langUnits}: {languageOrder(Object.keys(info.units)).map((lang) => `${languageLabel(copy, lang)} ${formatNumber(info.units[lang])}`).join(" · ")}
+        </p>
+      )}
+      {!methods.length ? <Empty title={copy.langNone} /> : (
+        <>
+          {methods.map((method) => {
+            const buckets = source?.[method] ?? {};
+            return languageOrder(Object.keys(buckets)).map((lang) => (
+              <GroupTable
+                key={`${method}:${lang}`}
+                name={`${method}:${lang}`}
+                title={`${groupTitle(method, copy)} · ${languageLabel(copy, lang)}`}
+                group={buckets[lang]}
+                copy={copy}
+                warnSmallN
+              />
+            ));
+          })}
+          <p className="muted">{copy.langSmallNote}</p>
+        </>
+      )}
+    </section>
+  );
+}
+
+export function GroupTable({ name, group, copy, title, warnSmallN = false }: { name: string; group: GroupMetrics; copy: AnnotationCopy; title?: string; warnSmallN?: boolean }) {
+  const heading = title ?? groupTitle(name, copy);
   return (
     <div className="ann-group" data-group={name}>
-      <h3>{groupTitle(name, copy)} <span className="muted tabular-nums">· {formatNumber(group.docs)} {copy.groupDocs}</span></h3>
+      <h3>{heading} <span className="muted tabular-nums">· {formatNumber(group.docs)} {copy.groupDocs}</span></h3>
       <div className="table-scroll">
         <table>
-          <caption className="sr-only">{groupTitle(name, copy)}</caption>
+          <caption className="sr-only">{heading}</caption>
           <thead><tr>
             <th scope="col">{copy.colField}</th><th scope="col">{copy.colN}</th>
             <th scope="col">{copy.colPrecision}</th><th scope="col">{copy.colRecall}</th><th scope="col">{copy.colF1}</th>
@@ -119,7 +170,10 @@ export function GroupTable({ name, group, copy }: { name: string; group: GroupMe
             {Object.entries(group.fields).map(([field, m]) => (
               <tr key={field}>
                 <th scope="row">{fieldLabel(copy, field)}</th>
-                <td className="tabular-nums">{formatNumber(m.n)}</td>
+                <td className="tabular-nums">
+                  {formatNumber(m.n)}
+                  {warnSmallN && isSmallN(m.n) && <> <span data-small-n><Badge tone="warning">{copy.langSmallN}</Badge></span></>}
+                </td>
                 <td className="tabular-nums">{formatPercent(m.precision)}</td>
                 <td className="tabular-nums">{formatPercent(m.recall)}</td>
                 <td className="tabular-nums">{formatPercent(m.f1)}</td>

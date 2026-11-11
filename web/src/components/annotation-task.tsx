@@ -4,8 +4,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { annotationApi } from "@/lib/api/annotation";
 import type { AnnotatorRole, DocumentStatus, TaskDetail, TaskDocument } from "@/lib/api/annotation-types";
-import { loadAnnotatorName, saveAnnotatorName } from "@/lib/annotation";
-import { annotationCopy, type AnnotationCopy } from "@/lib/annotation-copy";
+import { languageBucket, languageOrder, loadAnnotatorName, saveAnnotatorName } from "@/lib/annotation";
+import { annotationCopy, languageLabel, type AnnotationCopy } from "@/lib/annotation-copy";
 import type { BadgeTone } from "@/lib/status";
 import { formatNumber } from "@/lib/number-format";
 import { AnnotationDisputes } from "./annotation-disputes";
@@ -77,6 +77,9 @@ function DocumentsSection({ task }: { task: TaskDetail }) {
   const client = useQueryClient();
   const [name, setName] = useState(() => (typeof window === "undefined" ? "" : loadAnnotatorName()));
   const [nameError, setNameError] = useState(false);
+  const [language, setLanguage] = useState("");
+  const languages = languageOrder([...new Set(task.documents.map((d) => languageBucket(d.language)))]);
+  const documents = language ? task.documents.filter((d) => languageBucket(d.language) === language) : task.documents;
   const assign = useMutation({
     mutationFn: (input: { document_id: string; role: AnnotatorRole }) =>
       annotationApi.assign(task.id, { ...input, annotator: name.trim() }),
@@ -98,15 +101,21 @@ function DocumentsSection({ task }: { task: TaskDetail }) {
       </label>
       {nameError && <p className="error" role="alert">{copy.nameRequiredAssign}</p>}
       <AnnotationProblem error={assign.error} />
+      <label className="inline-label">{copy.langFilter}
+        <select name="document-language" value={language} onChange={(e) => setLanguage(e.target.value)}>
+          <option value="">{copy.langFilterAll}</option>
+          {languages.map((l) => <option key={l} value={l}>{languageLabel(copy, l)}</option>)}
+        </select>
+      </label>
       <div className="table-scroll">
         <table>
           <thead><tr>
-            <th scope="col">{copy.colDocument}</th><th scope="col">{copy.colPages}</th>
+            <th scope="col">{copy.colDocument}</th><th scope="col">{copy.colLanguage}</th><th scope="col">{copy.colPages}</th>
             {task.schema === "boq_v1" && <th scope="col">{copy.colSample}</th>}
             <th scope="col">{copy.colAssignments}</th><th scope="col">{copy.colStatus}</th><th scope="col">{copy.colActions}</th>
           </tr></thead>
           <tbody>
-            {task.documents.map((doc) => <DocRow key={doc.document_id} task={task} doc={doc} name={name} busy={assign.isPending} assign={run} />)}
+            {documents.map((doc) => <DocRow key={doc.document_id} task={task} doc={doc} name={name} busy={assign.isPending} assign={run} />)}
           </tbody>
         </table>
       </div>
@@ -122,6 +131,7 @@ function DocRow({ task, doc, name, busy, assign }: { task: TaskDetail; doc: Task
   return (
     <tr>
       <td><strong>{doc.filename}</strong> <span className="muted">{doc.doc_type}</span></td>
+      <td data-language={languageBucket(doc.language)}>{languageLabel(copy, languageBucket(doc.language))}</td>
       <td className="tabular-nums">{doc.pages === null ? "—" : formatNumber(doc.pages)}</td>
       {task.schema === "boq_v1" && <td className="tabular-nums">{doc.sampled_pages?.map((p) => formatNumber(p)).join(", ") ?? "—"}</td>}
       <td>
