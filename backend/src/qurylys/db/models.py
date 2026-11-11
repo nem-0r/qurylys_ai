@@ -342,6 +342,11 @@ class ExtractedField(Base):
     rule_id: Mapped[str | None] = mapped_column(Text)
     uncalibrated_confidence: Mapped[Decimal | None] = mapped_column(Numeric(5, 4))
     evidence_status: Mapped[str] = mapped_column(Text, default="unlocated")
+    # Review flags from extraction (ocr_low_quality, amount_words_mismatch, needs_review,
+    # match:folded / match:fuzzy ...). Written once with the row, like other prediction columns.
+    flags: Mapped[list[str] | None] = mapped_column(
+        ARRAY(Text), nullable=True, default=list, server_default=text("'{}'")
+    )
     created_at: Mapped[datetime] = _ts()
 
     evidence: Mapped[list["FieldEvidence"]] = relationship(

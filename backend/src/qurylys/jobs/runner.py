@@ -63,6 +63,8 @@ class FieldOutput:
     rule_id: str | None = None
     uncalibrated_confidence: Decimal | None = None
     evidence: tuple[EvidenceOutput, ...] = ()
+    # Review flags (ocr_low_quality, amount_words_mismatch, needs_review, match:*, ...).
+    flags: tuple[str, ...] = ()
     # False: the rule ran but found nothing. Stored as a row with no value, never a guess.
     found: bool = True
 

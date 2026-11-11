@@ -114,6 +114,7 @@ def _adapt_field(f: ExtractedField) -> FieldOutput:
         normalized_date=_date(f.normalized_value) if f.value_type == "date" else None,
         rule_id=f.rule_id,
         evidence=evidence,
+        flags=tuple(f.flags),
     )
 
 

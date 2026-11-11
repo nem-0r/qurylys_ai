@@ -71,6 +71,7 @@ _GROUP_OF_RULE = {
     "boq": "boq",
     "contract": "contract",
     "llm": "contract",
+    "field": "contract",
     "compare": "compare",
     "rule_error": "",
 }
@@ -255,6 +256,7 @@ def _contract_of(b: _Batch, doc: Document, *, supplementary: bool = False) -> Co
     ids: dict[str, uuid.UUID] = {}
     evidence: dict[str, list[dict[str, Any]]] = {}
     unlocated: list[tuple[str, str | None]] = []
+    flagged: list[tuple[str, tuple[str, ...]]] = []
     for f in b.fields.get(run_id, []):
         ids[f.field_name] = f.id
         latest = b.latest.get((doc.id, f.field_name))
@@ -262,6 +264,8 @@ def _contract_of(b: _Batch, doc: Document, *, supplementary: bool = False) -> Co
         # Any human decision on the field (approve / correct / reject) settles the question.
         if f.method == "llm" and f.evidence_status == "unlocated" and latest is None:
             unlocated.append((f.field_name, f.normalized_value))
+        if f.flags and latest is None:
+            flagged.append((f.field_name, tuple(f.flags)))
         evidence[f.field_name] = [
             {
                 "document_id": str(doc.id),
@@ -299,6 +303,7 @@ def _contract_of(b: _Batch, doc: Document, *, supplementary: bool = False) -> Co
         evidence=evidence,
         llm_unlocated=tuple(sorted(unlocated)),
         supplementary=supplementary,
+        field_flags=tuple(sorted(flagged)),
     )
 
 
@@ -345,7 +350,7 @@ def _inputs_of(b: _Batch) -> tuple[list[BoqDoc], list[ContractDoc]]:
         if d.doc_type in ("boq", "contract"):
             continue
         extra = _contract_of(b, d, supplementary=True)
-        if extra.llm_unlocated:
+        if extra.llm_unlocated or extra.field_flags:
             contracts.append(extra)
     return boqs, contracts
 

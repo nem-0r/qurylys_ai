@@ -12,6 +12,7 @@ import { FieldReviewHistory } from "./field-review-history";
 import { FieldValidationFindings } from "./field-validation-findings";
 import { Badge, EvidenceBadge, MethodBadge } from "./ui/badge";
 import { locatedFieldEvidence } from "@/lib/evidence";
+import { fieldFlagBadges } from "@/lib/field-flags";
 import { statusTone, VALIDATION_TONES } from "@/lib/status";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent } from "./ui/dialog";
@@ -154,6 +155,9 @@ function FieldCardContent({
         <EvidenceBadge field={field} />
         {field.current_value === null && field.normalized_value === null && field.review_seq === 0 && <Badge>{t.ui.notFound}</Badge>}
         {field.review_seq === 0 && <Badge>{t.ui.reviewPending}</Badge>}
+        {fieldFlagBadges(field, locale).map((flag) => (
+          <Badge key={flag.kind} tone={flag.tone}>{flag.text}</Badge>
+        ))}
       </div>
       {projectId && (field.validation_status === "warning" || field.validation_status === "error") && (
         <FieldValidationFindings projectId={projectId} field={field} />

@@ -54,6 +54,15 @@ afterEach(async () => {
 });
 
 describe("Analyzer field decision lifecycle", () => {
+  it.each(["ru", "kk"] as const)("shows localized extraction flag badges in %s", async (locale) => {
+    await show({ ...original, flags: ["ocr_low_quality", "amount_words_mismatch", "match:fuzzy"] }, "doc-a", locale);
+    const text = container.querySelector(".field-statuses")!.textContent!;
+    const ru = ["Низкое качество скана — проверьте по оригиналу", "Сумма прописью не совпадает с цифрами", "Найдено с учётом ошибок OCR"];
+    if (locale === "ru") ru.forEach((s) => expect(text).toContain(s));
+    else { expect(text).toContain("төмен"); ru.forEach((s) => expect(text).not.toContain(s)); }
+    await show({ ...original, flags: [] }, "doc-a", locale);
+    expect(container.querySelector(".field-statuses")!.textContent).not.toContain("OCR");
+  });
   it.each(["ru", "kk"] as const)("keeps corrected review and warning/error validation chips prominent in %s", async (locale) => {
     for (const status of ["warning", "error", "ok", "unchecked"] as const) {
       await show({ ...original, validation_status: status, reviews: [{ ...receipt, action: "correct" }] }, "doc-a", locale);

@@ -160,7 +160,8 @@ def _run_ocr(
                 result.errors.append(StageError(
                     stage="ocr", page_no=info.page_no, error_type="ocr_low_quality",
                     message=f"OCR quality score {outcome.quality.score:.2f} < gate after "
-                            f"{len(outcome.trials)} variant(s) (best: {outcome.variant}); "
+                            f"{len(outcome.trials)} variant(s) (best: {outcome.variant}, "
+                            f"rotation {outcome.rotation_deg} deg); "
                             "text on this page is unreliable"))  # fmt: skip
             result.ocr_word_boxes[info.page_no] = boxes
             new_text = PageText.from_blocks(info.page_no, info.width, info.height, blocks)

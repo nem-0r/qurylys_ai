@@ -16,7 +16,12 @@ from decimal import Decimal
 from functools import partial
 from typing import Any
 
-from qurylys.extraction.rules.contract import homoglyph_candidate
+from qurylys.core.textnorm import FLAG_FUZZY
+from qurylys.extraction.rules.contract import (
+    AMOUNT_WORDS_MISMATCH,
+    AMOUNT_WORDS_VALUE_PREFIX,
+    homoglyph_candidate,
+)
 from qurylys.extraction.rules.units import normalize_unit
 from qurylys.validation import vat as vat_mod
 from qurylys.validation.arithmetic import (
@@ -691,6 +696,85 @@ def contract_findings(doc: ContractDoc, cfg: ValidationConfig) -> list[FindingDr
                 field_ids=(fid,) if fid else (),
             )
         )
+    out.extend(_field_flag_findings(doc))
+    return out
+
+
+OCR_LOW_QUALITY_FLAG = "ocr_low_quality"
+AMOUNT_WORDS_RULE = "contract.amount_words_mismatch.v1"
+OCR_LOW_QUALITY_RULE = "field.ocr_low_quality.v1"
+FUZZY_MATCH_RULE = "field.fuzzy_match.v1"
+
+
+def _words_value(flags: Sequence[str]) -> Decimal | None:
+    for flag in flags:
+        if flag.startswith(AMOUNT_WORDS_VALUE_PREFIX):
+            try:
+                return Decimal(flag[len(AMOUNT_WORDS_VALUE_PREFIX) :])
+            except ArithmeticError:
+                return None
+    return None
+
+
+def _field_flag_findings(doc: ContractDoc) -> list[FindingDraft]:
+    """Deterministic findings from review flags the extraction stage attached to fields.
+
+    Values are never changed. ``field_flags`` only holds fields no human has reviewed yet, so a
+    review settles the question (the finding is not reproduced and is auto-resolved)."""
+    out: list[FindingDraft] = []
+    for name, flags in doc.field_flags:
+        fid = doc.field_ids.get(name)
+        ev = tuple(doc.evidence.get(name, []))
+        common: dict[str, Any] = {
+            "document_id": doc.document_id,
+            "affected_fields": (name,),
+            "evidence": ev,
+            "field_ids": (fid,) if fid else (),
+        }
+        if name == "total_amount" and AMOUNT_WORDS_MISMATCH in flags:
+            words = _words_value(flags)
+            out.append(
+                FindingDraft(
+                    AMOUNT_WORDS_RULE,
+                    f"contract.amount_words_mismatch:{doc.document_id}",
+                    "requires_review",
+                    "warning",
+                    render(
+                        "contract.amount_words_mismatch",
+                        digits=fmt_ru(doc.total_amount) if doc.total_amount is not None else "—",
+                        words=fmt_ru(words) if words is not None else "не определена",
+                    ),
+                    expected=words,
+                    actual=doc.total_amount,
+                    details={"field": name, "flag": AMOUNT_WORDS_MISMATCH},
+                    **common,
+                )
+            )
+        if OCR_LOW_QUALITY_FLAG in flags:
+            page = ev[0]["page_no"] if ev else None
+            out.append(
+                FindingDraft(
+                    OCR_LOW_QUALITY_RULE,
+                    f"field.ocr_low_quality:{doc.document_id}:{name}",
+                    "requires_review",
+                    "info",
+                    render("field.ocr_low_quality", field=name, page=page if page else "—"),
+                    details={"field": name, "flag": OCR_LOW_QUALITY_FLAG, "page_no": page},
+                    **common,
+                )
+            )
+        if FLAG_FUZZY in flags:
+            out.append(
+                FindingDraft(
+                    FUZZY_MATCH_RULE,
+                    f"field.fuzzy_match:{doc.document_id}:{name}",
+                    "requires_review",
+                    "info",
+                    render("field.fuzzy_match", field=name),
+                    details={"field": name, "flag": FLAG_FUZZY},
+                    **common,
+                )
+            )
     return out
 
 
@@ -918,6 +1002,7 @@ def inputs_digest(boqs: Sequence[BoqDoc], contracts: Sequence[ContractDoc]) -> s
                 "deadline": c.deadline,
                 "llm_unlocated": c.llm_unlocated,
                 "supplementary": c.supplementary,
+                **({"field_flags": c.field_flags} if c.field_flags else {}),
             }
             for c in contracts
         ],

@@ -229,6 +229,7 @@ def _persist_results(
             method=f.method,
             rule_id=f.rule_id,
             uncalibrated_confidence=f.uncalibrated_confidence,
+            flags=list(f.flags),
             evidence_status=(
                 "located" if f.evidence else ("unlocated" if f.found else "not_applicable")
             ),

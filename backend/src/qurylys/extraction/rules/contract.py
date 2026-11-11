@@ -1315,6 +1315,7 @@ def _recheck_unqualified_duration(
 
 AMOUNT_WORDS_MISMATCH = "amount_words_mismatch"
 NEEDS_REVIEW = "needs_review"
+AMOUNT_WORDS_VALUE_PREFIX = "amount_words_value:"  # integer part read from the words
 _WORDS_AFTER_AMOUNT = re.compile(r"[ \t]*\n?[ \t]*\((?P<words>[^()\d]{3,250})\)")
 
 
@@ -1331,7 +1332,15 @@ def _check_amount_words(hit: _Hit | None) -> _Hit | None:
         return hit
     if spoken == int(Decimal(hit.normalized)):
         return hit
-    return replace(hit, flags=(*hit.flags, AMOUNT_WORDS_MISMATCH, NEEDS_REVIEW))
+    return replace(
+        hit,
+        flags=(
+            *hit.flags,
+            AMOUNT_WORDS_MISMATCH,
+            NEEDS_REVIEW,
+            f"{AMOUNT_WORDS_VALUE_PREFIX}{spoken}",
+        ),
+    )
 
 
 def _extract_exact(pages: Sequence[PageText]) -> list[ExtractedField]:

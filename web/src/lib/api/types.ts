@@ -134,6 +134,8 @@ export interface ExtractedField {
   rule_id: string | null;
   uncalibrated_confidence: string | null;
   evidence_status: string;
+  /** Extraction review flags (ocr_low_quality, amount_words_mismatch, match:fuzzy ...). Older API processes omit it. */
+  flags?: string[];
   evidence: Evidence[];
   validation_status: "ok" | "warning" | "error" | "unchecked";
   reviews: Review[];

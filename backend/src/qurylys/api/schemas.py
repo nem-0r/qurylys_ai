@@ -170,6 +170,8 @@ class FieldOut(BaseModel):
     rule_id: str | None
     uncalibrated_confidence: Decimal | None
     evidence_status: str
+    # Extraction review flags, e.g. ocr_low_quality, amount_words_mismatch, match:fuzzy.
+    flags: list[str] = []
     evidence: list[EvidenceOut]
     validation_status: Literal["ok", "warning", "error", "unchecked"] = "unchecked"
     # At most the newest REVIEWS_INLINE_CAP reviews; page the rest via

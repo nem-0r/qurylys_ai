@@ -76,6 +76,9 @@ class ContractDoc:
     # A document of unknown/other type that only carries model-extracted fields to be reviewed:
     # it gets per-field findings but never takes part in the contract<->BoQ comparison.
     supplementary: bool = False
+    # (field_name, flags) of fields that carry extraction review flags and that no human has
+    # reviewed yet (a review settles the question, as for llm_unlocated).
+    field_flags: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 @dataclass(frozen=True)

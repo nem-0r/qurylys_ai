@@ -332,6 +332,7 @@ def _field_out(
         rule_id=field.rule_id,
         uncalibrated_confidence=field.uncalibrated_confidence,
         evidence_status=field.evidence_status,
+        flags=list(field.flags or []),
         evidence=[
             EvidenceOut(
                 page_no=e.page.page_no,
