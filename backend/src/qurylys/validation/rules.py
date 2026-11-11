@@ -12,7 +12,7 @@ import json
 import re
 from collections import defaultdict
 from collections.abc import Callable, Sequence
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from functools import partial
 from typing import Any
 
@@ -178,10 +178,35 @@ def _tolerance(
     )
 
 
+_PLAIN_DECIMAL = re.compile(r"[-−–]?\d+(?:[.,]\d+)?")
+
+
+def unrounded(ln: LineIn, role: str, stored: Decimal | None) -> Decimal | None:
+    """The cell's printed value when the database rounded it to the column scale (flag
+    ``numeric_scale_rounded:<role>``, e.g. quantity "0,0004805" stored as 0.000481), else
+    ``stored``. The printed digits are used only if they round back to the stored value."""
+    raw = getattr(ln, f"{role}_raw")
+    if stored is None or raw is None or f"numeric_scale_rounded:{role}" not in ln.flags:
+        return stored
+    s = re.sub(r"[\s\u00a0\u202f]", "", raw)
+    if not _PLAIN_DECIMAL.fullmatch(s):
+        return stored
+    exact = Decimal(s.replace(",", ".").replace("−", "-").replace("–", "-"))
+    places = stored.as_tuple().exponent
+    if not isinstance(places, int):
+        return stored
+    # PostgreSQL NUMERIC rounds half away from zero
+    if exact.quantize(Decimal(1).scaleb(places), ROUND_HALF_UP) != stored:
+        return stored
+    return exact
+
+
 def _line_arithmetic(
     doc: BoqDoc, ln: LineIn, cfg: ValidationConfig, base: dict[str, Any]
 ) -> FindingDraft | None:
-    q, p, t = ln.quantity, ln.unit_price, ln.line_total
+    q = unrounded(ln, "quantity", ln.quantity)
+    p = unrounded(ln, "unit_price", ln.unit_price)
+    t = ln.line_total
     if q is None or p is None or t is None:
         return None
     did = doc.document_id

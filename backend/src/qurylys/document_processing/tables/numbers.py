@@ -97,7 +97,8 @@ def parse_number(raw: str | None) -> ParsedNumber:
                 head, tail = s.split(sep)
                 if not head or not tail:
                     return ParsedNumber(None)
-                if len(tail) == 3 and len(head) <= 3:
+                # "0,089" is never a grouping: a thousands group cannot follow a lone zero
+                if len(tail) == 3 and len(head) <= 3 and not head.startswith("0"):
                     ambiguous = True
                 s = f"{head}.{tail}"
     try:
@@ -139,14 +140,15 @@ def _separator_votes(raw: str) -> tuple[str | None, str | None]:
     head, tail = parts
     if not head or not tail:
         return None, None
-    if len(tail) == 3 and len(head) <= 3:
+    if len(tail) == 3 and len(head) <= 3 and not head.startswith("0"):
         return None, None  # the ambiguous case itself
     return None, sep
 
 
 def infer_group_separator(raws: Iterable[str]) -> str | None:
-    """',' or '.' when a document's numeric cells use it as a thousands separator at least
-    ``GROUP_STYLE_MIN_EVIDENCE`` times and NEVER as a decimal mark; otherwise None.
+    """',' or '.' when a document's numeric cells NEVER use it as a decimal mark and either use
+    it as a thousands separator, or the other mark as the decimal mark, at least
+    ``GROUP_STYLE_MIN_EVIDENCE`` times; otherwise None.
 
     Deterministic and conservative: one contrary cell keeps every ambiguous value ambiguous."""
     group = {",": 0, ".": 0}
@@ -159,8 +161,17 @@ def infer_group_separator(raws: Iterable[str]) -> str | None:
             group[g] += 1
         if d:
             decimal[d] += 1
+    # A mark proves to be grouping by grouped uses ("2,750,432"), or because the document
+    # writes its decimals with the other mark ("0.3068", "15.1688") and never with this one.
+    other = {",": ".", ".": ","}
     styles = [
-        sep for sep in (",", ".") if group[sep] >= GROUP_STYLE_MIN_EVIDENCE and decimal[sep] == 0
+        sep
+        for sep in (",", ".")
+        if decimal[sep] == 0
+        and (
+            group[sep] >= GROUP_STYLE_MIN_EVIDENCE
+            or decimal[other[sep]] >= GROUP_STYLE_MIN_EVIDENCE
+        )
     ]
     return styles[0] if len(styles) == 1 else None
 

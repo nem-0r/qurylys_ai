@@ -116,6 +116,38 @@ _CURRENCY_UNIT = re.compile(r"^(?:в)?(?:тенге|теңге|тг|тнг|ру�
 _LEADING_PUNCT = re.compile(r"^[\s\-–—•*·:.,;]+")
 
 
+_GROUPED_INT = re.compile(r"\d{1,3}(?:[ \u00a0\u202f]\d{3})+")
+_LEADING_GROUP = re.compile(r"\d{3}(?:[ \u00a0\u202f]|[.,]\d|$)")
+BLEED_FLAG = "column_bleed_repaired:quantity"
+# |quantity * price - total| a repaired split must reach: the total's whole-tenge rounding
+_BLEED_MATCH = Decimal(1)
+
+
+def split_bled_quantity(qty: str, price: str, total: str) -> tuple[str, str] | None:
+    """Repair a price whose leading thousands groups were cut into the quantity cell.
+
+    Narrow ruled columns cut "4 | 105 504 379,86" into quantity "4 105" and price
+    "504 379,86". The tail groups of the quantity move to the price only when the printed
+    numbers do not reconcile with the total and the repaired ones do (to the tenge); any other
+    shape returns None. Deterministic: the raw cell texts stay in ``cells``."""
+    qty, price = qty.strip(), price.strip()
+    if not _GROUPED_INT.fullmatch(qty) or not _LEADING_GROUP.match(price):
+        return None
+    q0, p0, t = parse_number(qty), parse_number(price), parse_number(total)
+    if None in (q0.value, p0.value, t.value) or t.ambiguous or p0.ambiguous:
+        return None
+    assert q0.value is not None and p0.value is not None and t.value is not None
+    if abs(q0.value * p0.value - t.value) <= _BLEED_MATCH:
+        return None
+    groups = re.split(r"[ \u00a0\u202f]", qty)
+    for k in range(1, len(groups)):
+        q_raw, p_raw = " ".join(groups[:-k]), " ".join([*groups[-k:], price])
+        q, p = parse_number(q_raw).value, parse_number(p_raw).value
+        if q is not None and p is not None and abs(q * p - t.value) <= _BLEED_MATCH:
+            return q_raw, p_raw
+    return None
+
+
 def is_currency_unit(unit: str | None) -> bool:
     """The unit cell holds a currency word ("Тенге", "т енге", "в тенге"), not a unit of work."""
     return bool(unit) and _CURRENCY_UNIT.match("".join((unit or "").split())) is not None
@@ -385,6 +417,11 @@ class _Builder:
     def _emit(self, d: _Draft, kind: str) -> None:
         t = d.texts
         flags = list(d.flags)
+        if kind == "item" and t["quantity"] and t["unit_price"] and t["line_total"]:
+            repaired = split_bled_quantity(t["quantity"], t["unit_price"], t["line_total"])
+            if repaired is not None:
+                t = {**t, "quantity": repaired[0], "unit_price": repaired[1]}
+                flags.append(BLEED_FLAG)
         parsed: dict[str, Decimal | None] = {}
         for role in _NUMERIC_ROLES:
             raw = t.get(role, "")

@@ -101,6 +101,7 @@ def printed_decimal_places(raw: str | None, value: Decimal | None) -> int | None
     if value is None or not value.is_finite():
         return None
     stored = max(0, -int(value.as_tuple().exponent))
+    value = value.copy_abs()  # the sign is not part of the printed digits ("-6 833")
     if not raw:
         return stored
     m = _NUMBER_TOKEN.search(raw)
@@ -165,6 +166,10 @@ def line_precision_tolerance(
     not a discrepancy. A quantity printed without decimals is an exact count and adds no
     rounding term (otherwise ``1 x 100 = 105`` would hide behind "quantity may be 1.5")."""
     tp = printed_decimal_places(line_total_raw, line_total)
+    if tp and line_total == line_total.to_integral_value():
+        # "13 868,00": estimates round line totals to whole tenge and print the zero kopecks, so
+        # all-zero decimals do not prove the total was computed to the kopeck.
+        tp = 0
     pp = printed_decimal_places(unit_price_raw, unit_price)
     qp = printed_decimal_places(quantity_raw, quantity)
     total_term = half_unit(tp) * total_scale if tp is not None else Decimal(0)
