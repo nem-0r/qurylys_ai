@@ -46,7 +46,8 @@ describe("validation presentation", () => {
     const html = renderToStaticMarkup(createElement(FindingSummary, { finding }));
     expect(html).toContain("Ошибка");
     expect(html).toContain("Количество, Стоимость позиции");
-    expect(html).toContain("2, 3");
+    // API row indices 2 and 3 correspond to analyzer rows 3 and 4.
+    expect(html).toContain("3, 4");
     expect(html).toContain("9\u00a0007\u00a0199\u00a0254\u00a0740\u00a0993,01");
     expect(html).toContain("0,00");
     expect(html).toContain("boq.line_arithmetic.v1");

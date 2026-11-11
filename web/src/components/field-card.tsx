@@ -21,6 +21,8 @@ interface FieldCardProps {
   projectId?: string;
   onSource: () => void;
   active: boolean;
+  reviewBlocked?: boolean;
+  retryFields?: () => void;
 }
 type EditingSnapshot = Pick<ExtractedField, "review_seq" | "current_value" | "value_type">;
 type FieldDecision = { documentId: string; fieldId: string; input: ReviewInput };
@@ -34,11 +36,15 @@ function FieldCardContent({
   projectId,
   onSource,
   active,
+  reviewBlocked = false,
+  retryFields,
 }: FieldCardProps) {
   const { t, locale } = useI18n();
   // Freeze the displayed value/type/version for this editing visit, not every query refresh.
   const [edit, setEdit] = useState<EditingSnapshot | null>(null);
   const sending = useRef(false);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const card = useRef<HTMLElement>(null);
   const client = useQueryClient();
   const mutation = useMutation({
     mutationFn: (action: FieldDecision) => api.review(action.documentId, action.fieldId, action.input),
@@ -85,7 +91,7 @@ function FieldCardContent({
   const approved = latestReview?.action === "approve";
   function send(input: ReviewInput) {
     // DOM events can repeat before React renders mutation.isPending.
-    if (sending.current || (input.action === "approve" && approved)) return;
+    if (reviewBlocked || sending.current || (input.action === "approve" && approved)) return;
     sending.current = true;
     mutation.mutate({ documentId, fieldId: field.id, input });
   }
@@ -109,6 +115,8 @@ function FieldCardContent({
   ];
   return (
     <article
+      ref={card}
+      tabIndex={-1}
       className={`field-card ${active ? "field-active" : ""}`}
       id={field.id}
     >
@@ -168,7 +176,7 @@ function FieldCardContent({
           <Button
             variant="outline"
             size="sm"
-            disabled={mutation.isPending || field.current_value === null || approved}
+            disabled={reviewBlocked || mutation.isPending || field.current_value === null || approved}
             onClick={() =>
               send({
                 action: "approve",
@@ -179,11 +187,12 @@ function FieldCardContent({
             {approved ? t.analyzer.approved : t.analyzer.approve}
           </Button>
           <Button
+            ref={editButton}
             variant="ghost"
             size="sm"
-            disabled={mutation.isPending}
+            disabled={reviewBlocked || mutation.isPending}
             onClick={() => {
-              if (sending.current) return;
+              if (reviewBlocked || sending.current) return;
               mutation.reset();
               setEdit({ review_seq: field.review_seq, current_value: field.current_value, value_type: field.value_type });
             }}
@@ -193,7 +202,7 @@ function FieldCardContent({
           <Button
             variant="ghost"
             size="sm"
-            disabled={mutation.isPending}
+            disabled={reviewBlocked || mutation.isPending}
             onClick={() =>
               send({
                 action: "reject",
@@ -225,13 +234,22 @@ function FieldCardContent({
         <DialogContent
           title={t.analyzer.editTitle}
           description={t.analyzer.editHelp}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            // While a decision is pending the opener is disabled. Keep a stable
+            // position in this field without moving focus again on completion.
+            const target = editButton.current?.disabled ? card.current : editButton.current;
+            if (target?.isConnected) target.focus();
+          }}
         >
           {edit && <form
             className="form-stack"
+            tabIndex={-1}
+            aria-label={t.analyzer.editTitle}
             aria-busy={mutation.isPending}
             onSubmit={(e) => {
               e.preventDefault();
-              if (changed || sending.current) return;
+              if (reviewBlocked || changed || sending.current) return;
               const data = new FormData(e.currentTarget);
               send({
                 action: "correct",
@@ -244,6 +262,13 @@ function FieldCardContent({
               });
             }}
           >
+            {retryFields && <div role="status">
+              <p>{t.analyzer.fieldsRefreshUncertain}</p>
+              <Button type="button" variant="outline" disabled={mutation.isPending} onClick={(event) => {
+                event.currentTarget.form?.focus();
+                retryFields();
+              }}>{t.common.retry}</Button>
+            </div>}
             {changed && <p role="alert">{t.analyzer.reviewChanged}</p>}
             <fieldset className="form-stack field-edit-inputs" disabled={mutation.isPending}>
               <FieldValueInputs
@@ -276,7 +301,7 @@ function FieldCardContent({
               >
                 {t.common.cancel}
               </Button>
-              <Button disabled={mutation.isPending || changed}>{t.common.save}</Button>
+              <Button disabled={reviewBlocked || mutation.isPending || changed}>{t.common.save}</Button>
             </div>
           </form>}
         </DialogContent>

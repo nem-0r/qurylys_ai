@@ -68,6 +68,101 @@ afterEach(async () => {
   vi.restoreAllMocks(); vi.unstubAllGlobals();
 });
 
+describe("validation snapshot refresh", () => {
+  it.each([401, 403, 404])("hides the cached project snapshot after HTTP %s and fences validation until successful retry", async (status) => {
+    for (const locale of ["ru", "kk"] as const) {
+      const t = dictionaries[locale];
+      await act(async () => client.setQueryData(["findings", "p", "list"], page));
+      await show(createElement(ValidationPage), locale);
+      expect(host.querySelector(".finding")).not.toBeNull();
+      vi.mocked(api.findingsPage).mockRejectedValue(new ApiError(status, { status, title: "Synthetic access failure" }));
+      await act(async () => client.refetchQueries({ queryKey: ["findings", "p", "list"], exact: true })); await flush();
+      expect(host.querySelector(".finding")).toBeNull();
+      expect(host.querySelector(".validation-run")).toBeNull();
+      expect(host.querySelector('[name="finding_category"]')).toBeNull();
+      expect(host.textContent).toContain(apiErrorCopy({ status, title: "Synthetic access failure" }, locale));
+      expect(host.textContent).not.toContain(t.validation.resultsRefreshUncertain);
+      expect(button(t.validation.start).disabled).toBe(true);
+      await act(async () => button(t.validation.start).click());
+      expect(api.validate).not.toHaveBeenCalled();
+      vi.mocked(api.findingsPage).mockRejectedValue(new ApiError(503, { status: 503, title: "Synthetic outage after refusal" }));
+      await act(async () => button(t.common.retry).click()); await flush();
+      expect(host.querySelector(".finding")).toBeNull();
+      expect(button(t.validation.start).disabled).toBe(true);
+      vi.mocked(api.findingsPage).mockResolvedValue(page);
+      await act(async () => button(t.common.retry).click()); await flush();
+      expect(host.querySelector(".finding")).not.toBeNull();
+      expect(button(t.validation.start).disabled).toBe(false);
+    }
+  });
+  it.each([401, 403])("hides a cached deep-linked finding after its own GET returns HTTP %s", async (status) => {
+    const key = ["findings", "p", "linked", finding.id];
+    client.setQueryData(key, page);
+    await show(createElement(ValidationPage, { findingId: finding.id }));
+    vi.mocked(api.finding).mockRejectedValue(new ApiError(status, { status, title: "Synthetic access failure" }));
+    await act(async () => client.refetchQueries({ queryKey: key, exact: true })); await flush();
+    expect(host.querySelector(".finding")).toBeNull();
+    expect(host.querySelector(".validation-run")).toBeNull();
+    expect(button(dictionaries.ru.validation.start).disabled).toBe(true);
+    vi.mocked(api.finding).mockRejectedValue(new ApiError(503, { status: 503, title: "Synthetic outage after refusal" }));
+    await act(async () => button(dictionaries.ru.common.retry).click()); await flush();
+    expect(host.querySelector(".finding")).toBeNull();
+    expect(button(dictionaries.ru.validation.start).disabled).toBe(true);
+    vi.mocked(api.finding).mockResolvedValue(finding);
+    await act(async () => button(dictionaries.ru.common.retry).click()); await flush();
+    expect(host.querySelector(".finding")).not.toBeNull();
+  });
+  it.each(["ru", "kk"] as const)("retains filters on retry and resets them only for a new run in %s", async (locale) => {
+    const t = dictionaries[locale];
+    await show(createElement(ValidationPage), locale);
+    const category = host.querySelector<HTMLSelectElement>('[name="finding_category"]')!;
+    await act(async () => { category.value = "missing"; category.dispatchEvent(new Event("change", { bubbles: true })); }); await flush();
+    category.focus();
+    vi.mocked(api.findingsPage).mockRejectedValue(new Error("Synthetic list read failure"));
+    await act(async () => client.refetchQueries({ queryKey: ["findings", "p", "list"], exact: true })); await flush();
+    expect(document.activeElement).toBe(category);
+    vi.mocked(api.findingsPage).mockResolvedValue(page);
+    await act(async () => button(t.common.retry).click()); await flush();
+    expect(host.querySelector('[name="finding_category"]')).toBe(category);
+    expect(category.value).toBe("missing");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(t.validation.title);
+    await act(async () => client.setQueryData(["findings", "p", "list"], { ...page, run: { ...run, id: "new-run" } })); await flush();
+    expect(host.querySelector('[name="finding_category"]')).not.toBe(category);
+    expect(host.querySelector<HTMLSelectElement>('[name="finding_category"]')!.value).toBe("");
+  });
+  it.each(["ru", "kk"] as const)("retains filters and an open decision draft after a failed list GET in %s", async (locale) => {
+    const t = dictionaries[locale];
+    await show(createElement(ValidationPage), locale);
+    const category = host.querySelector<HTMLSelectElement>('[name="finding_category"]')!;
+    await act(async () => {
+      category.value = "missing";
+      category.dispatchEvent(new Event("change", { bubbles: true }));
+    }); await flush();
+    await act(async () => button(t.validation.review).click()); await flush();
+    const comment = document.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(comment, "Retained list draft");
+      comment.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    comment.focus();
+    vi.mocked(api.findingsPage).mockRejectedValue(new Error("Synthetic list read failure"));
+    await act(async () => client.refetchQueries({ queryKey: ["findings", "p", "list"], exact: true })); await flush();
+    expect(document.querySelector("textarea")).toBe(comment);
+    expect(document.activeElement).toBe(comment);
+    expect(comment.value).toBe("Retained list draft");
+    expect(host.querySelector('[name="finding_category"]')).toBe(category);
+    expect(category.value).toBe("missing");
+    expect(host.textContent).toContain(locale === "kk" ? "Сақталған нәтижелер ескірген болуы мүмкін" : "Сохранённые результаты могут быть устаревшими");
+    expect(api.updateFinding).not.toHaveBeenCalled();
+    vi.mocked(api.findingsPage).mockResolvedValue(page);
+    await act(async () => client.refetchQueries({ queryKey: ["findings", "p", "list"], exact: true })); await flush();
+    expect(document.querySelector("textarea")).toBe(comment);
+    expect(comment.value).toBe("Retained list draft");
+    expect(category.value).toBe("missing");
+    expect(host.textContent).not.toContain(locale === "kk" ? "Сақталған нәтижелер ескірген болуы мүмкін" : "Сохранённые результаты могут быть устаревшими");
+  });
+});
+
 describe("validation action lifecycle", () => {
   it("opens a linked finding in its own project even when the active workspace differs", async () => {
     const linked = { ...finding, id: "linked-finding", project_id: "linked-project", explanation: "Linked project reason" };
@@ -139,6 +234,94 @@ describe("validation action lifecycle", () => {
 });
 
 describe("finding decision lifecycle", () => {
+  it.each(["ru", "kk"] as const)("keeps the finding draft mounted when reconciliation fails in %s", async (locale) => {
+    await openFinding();
+    await show(createElement(FindingCard, { finding }), locale);
+    const comment = document.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(comment, "Draft before failed read");
+      comment.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    comment.focus();
+    vi.mocked(api.finding).mockRejectedValueOnce(new Error("Synthetic read failure"));
+    await act(async () => client.refetchQueries({ queryKey: ["finding", "f"], exact: true })); await flush();
+    expect(document.querySelector("textarea")).toBe(comment);
+    expect(document.activeElement).toBe(comment);
+    expect(comment.value).toBe("Draft before failed read");
+    expect(button(dictionaries[locale].validation.save).disabled).toBe(true);
+    await act(async () => submit()); await flush();
+    expect(api.updateFinding).not.toHaveBeenCalled();
+    await act(async () => button(dictionaries[locale].common.retry).click()); await flush();
+    expect(document.querySelector("textarea")).toBe(comment);
+    expect(document.activeElement).toBe(document.querySelector("form.finding-review"));
+    expect(comment.value).toBe("Draft before failed read");
+    expect(button(dictionaries[locale].validation.save).disabled).toBe(false);
+    await act(async () => submit()); await flush();
+    expect(api.updateFinding).toHaveBeenCalledExactlyOnceWith("f", { status: "confirmed", expected_version: 1, comment: "Draft before failed read" });
+  });
+  it.each(["ru", "kk"] as const)("blocks an uncertain PATCH after failed readback until a new version is inspected in %s", async (locale) => {
+    await openFinding();
+    await show(createElement(FindingCard, { finding }), locale);
+    const comment = document.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(comment, "Uncertain draft");
+      comment.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    vi.mocked(api.updateFinding).mockRejectedValueOnce(new Error("Synthetic lost response"));
+    vi.mocked(api.finding).mockRejectedValueOnce(new Error("Synthetic failed readback"));
+    await act(async () => submit()); await flush();
+    expect(document.querySelector("textarea")).toBe(comment);
+    expect(comment.value).toBe("Uncertain draft");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(dictionaries[locale].validation.refreshUncertain);
+    expect(button(dictionaries[locale].validation.save).disabled).toBe(true);
+    await act(async () => submit()); await flush();
+    expect(api.updateFinding).toHaveBeenCalledTimes(1);
+    vi.mocked(api.finding).mockResolvedValueOnce(updated);
+    await act(async () => button(dictionaries[locale].common.retry).click()); await flush();
+    expect(document.querySelector("textarea")).toBe(comment);
+    expect(comment.value).toBe("Uncertain draft");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(dictionaries[locale].validation.draftChanged);
+    expect(button(dictionaries[locale].validation.save).disabled).toBe(true);
+    await act(async () => submit()); await flush();
+    expect(api.updateFinding).toHaveBeenCalledTimes(1);
+  });
+  it.each(["ru", "kk"] as const)("does not rebase a drafted decision onto a background finding version in %s", async (locale) => {
+    await openFinding();
+    await show(createElement(FindingCard, { finding }), locale);
+    const comment = document.querySelector<HTMLTextAreaElement>('textarea[name="finding_comment"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(comment, "Synthetic draft about v1");
+      comment.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => client.setQueryData(["finding", "f"], updated)); await flush();
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("v2");
+    expect(comment.value).toBe("Synthetic draft about v1");
+    expect(button(dictionaries[locale].validation.save).disabled).toBe(true);
+    await act(async () => submit()); await flush();
+    expect(api.updateFinding).not.toHaveBeenCalled();
+    const restart = button(locale === "kk" ? "Жаңа шешімді бастау" : "Начать новое решение");
+    restart.focus();
+    await act(async () => restart.click());
+    expect(document.activeElement).toBe(document.querySelector("form.finding-review"));
+    expect(document.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("");
+    expect(button(dictionaries[locale].validation.save).disabled).toBe(false);
+    await act(async () => submit()); await flush();
+    expect(api.updateFinding).toHaveBeenCalledExactlyOnceWith("f", { status: "open", expected_version: 2, comment: null });
+  });
+  it.each(["ru", "kk"] as const)("keeps a draft on an unchanged refresh and locale switch to %s", async (locale) => {
+    await openFinding();
+    const comment = document.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(comment, "Same-version draft");
+      comment.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => client.refetchQueries({ queryKey: ["finding", "f"], exact: true })); await flush();
+    await show(createElement(FindingCard, { finding }), locale);
+    expect(document.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("Same-version draft");
+    expect(button(dictionaries[locale].validation.save).disabled).toBe(false);
+    await act(async () => submit()); await flush();
+    expect(api.updateFinding).toHaveBeenCalledExactlyOnceWith("f", { status: "confirmed", expected_version: 1, comment: "Same-version draft" });
+  });
   it("sends one versioned PATCH for repeated submit events", async () => {
     const response = deferred<Finding>(); vi.mocked(api.updateFinding).mockReturnValue(response.promise);
     await openFinding(); await act(async () => { submit(); submit(); }); await flush();
@@ -177,6 +360,8 @@ describe("finding decision lifecycle", () => {
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("v2");
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(apiErrorCopy(undefined, locale));
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(dictionaries[locale].validation.decisionUncertain);
+    expect(button(dictionaries[locale].validation.save).disabled).toBe(true);
+    await act(async () => submit()); await flush();
     captureDialog("uncertain", locale);
     expect(api.updateFinding).toHaveBeenCalledTimes(1);
   });
@@ -192,6 +377,10 @@ describe("finding decision lifecycle", () => {
     await act(async () => submit()); await flush();
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("v3");
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain(dictionaries.ru.validation.conflict);
+    expect(button(dictionaries.ru.validation.save).disabled).toBe(true);
+    await act(async () => submit()); await flush();
+    expect(api.updateFinding).toHaveBeenCalledTimes(1);
+    await act(async () => button(dictionaries.ru.validation.newDecision).click());
     await act(async () => submit()); await flush();
     expect(api.updateFinding).toHaveBeenLastCalledWith("f", { status: "confirmed", expected_version: 3, comment: null });
   });

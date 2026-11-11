@@ -104,6 +104,17 @@ describe.each(["ru", "kk"] as const)("%s numeric cell coverage", (locale) => {
     expect(list).not.toContain(t.boq.schemaLine);
     expect(list).not.toContain("foo_bar");
   });
+  it.each(["future_schema", "constructor", "__proto__"])("uses localized fallback for unknown table schema %s", (schema) => {
+    const t = dictionaries[locale];
+    const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(BoqLineCard, {
+      line: { ...line, parse_flags: [`table_schema:${schema}`, "column_confidence:0.46"] }, pages, onSource: () => {},
+    })));
+    const host = new DOMParser().parseFromString(html, "text/html");
+    expect(host.querySelector(".boq-schema")?.textContent).toBe(`${t.boq.schemaLine}: ${t.ui.unknownType} · ${t.boq.columnConfidence} 46%`);
+    expect(host.body.textContent).not.toContain(schema);
+    expect(host.querySelectorAll(".boq-sources button")).toHaveLength(3);
+    expect(host.querySelectorAll(".boq-values dd")[2].textContent).toContain("9\u00a0007\u00a0199\u00a0254\u00a0740\u00a0993,0100");
+  });
   it("uses a neutral style for confident schemas", () => {
     const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(BoqLineCard, { line: { ...line, parse_flags: ["table_schema:resource", "column_confidence:0.90"] }, pages, onSource: () => {} })));
     expect(html).not.toContain("boq-schema-warning");
@@ -143,5 +154,24 @@ describe.each(["ru", "kk"] as const)("%s real-estimate metadata", (locale) => {
     const host = new DOMParser().parseFromString(html, "text/html");
     expect(host.querySelectorAll(".boq-line")).toHaveLength(1);
     expect(host.querySelectorAll(".boq-schema")).toHaveLength(1);
+  });
+});
+
+
+describe.each(["ru", "kk"] as const)("%s large row labels", (locale) => {
+  it("groups the same one-based row number in the heading and source controls", () => {
+    const t = dictionaries[locale];
+    const input = { ...line, row_index: 10282 };
+    const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(BoqLineCard, {
+      line: input, pages, onSource: () => {},
+    })));
+    const host = new DOMParser().parseFromString(html, "text/html");
+    expect(host.querySelector("h3")?.textContent).toBe(`${t.boq.row} 10\u00a0283 · ${t.boq.kinds.item}`);
+    expect(host.querySelector(".boq-sources")?.getAttribute("aria-label")).toBe(`${t.analyzer.source} · ${t.boq.row} 10\u00a0283`);
+    for (const button of host.querySelectorAll(".boq-sources button")) {
+      expect(button.getAttribute("aria-label")).toContain(`${t.boq.row.toLowerCase()} 10\u00a0283,`);
+    }
+    expect(input.row_index).toBe(10282);
+    expect(host.querySelector(".boq-code")?.textContent).toBe(`${t.boq.position}: 01`);
   });
 });

@@ -336,3 +336,264 @@
  promotion. FieldOutreason/JobStageOutsuccessnote still absent;otherhandoffs unchanged.
  No backend/models/corpus/reprocess/validate/upload/git/supervisorwrites; fullqueue/
  humangatesopen. Report20261106T212507Z.md.
+
+## 2026-11-07T08:53:04Z — history retry keyboard follow-up
+
+Retrying a failed final older-history page no longer loses keyboard position;
+2 pre-fix RU/KK failures,24 final focused passed. Final full1072passed/2skipped;
+lint/types/isolated build/restored-config check passed. Initial fullrun22failures
+with extreme pauses retained honestly in report20261107T085304Z.md. Ordinary3100:
+12 GET-only corpus UI+14 HTTP passed; native browser/mobile/PDF pixels remain
+unverified. Orchestrator independently integrated source in87e10a8; Codex no
+commit/restart. No owned server, corpus/model/backend writes or duplicate eval.
+
+## 2026-11-07T08:56:18Z — correction dialog keyboard return
+
+Six RU/KK pre-fix failures confirmed focus loss after cancel/save/pending close.
+Fixed with stable field/opener focus;50focused/1078fullpassed+2skipped;lint/types/
+isolatedbuild/restoredconfigchecks passed.14GET-onlyactualcorpusDOMchecks (including
+real-field editor cancellation) and14HTTPordinary3100passed. NativeChrome tool
+explicitly rejected access;mobile/nativekeyboard/PDFpixels remain unverified.
+No ownedserver,backend/model/corpus/reprocess/validation/git/supervisorwrites.
+.next-field-dialog awaits promotion;report20261107T085618Z.md;fullqueue/gates open.
+
+## 2026-11-07T09:00:26Z — finding/analyzer row identity
+
+Validation displayed zero-based affected_lines, analyzer displayed row_index+1.
+Fixed only visible finding labels with shared NBSP formatting;2pre-fixRU/KKfailures,
+61focused/1080fullpassed+2skipped;lint/types/isolatedbuild/restoredtypespassed.
+16GET-onlyactualcorpusUI+14HTTP eachordinary3100/new3120passed, including real
+linked-row identity. Nativebrowser/mobile/PDFpixelsunverified;noaccuracyclaim.
+Owned3120stopped/closed;3100PID56634retained;buildawaitspromotion. No backend/model/
+corpus/reprocess/validation/git/supervisorwrites. Future backend explanation text
+also receives zero-based row arguments; consider display-only+1, never rewrite
+history or APIindices. Safe not_found_reason/note_code still absent. Report
+20261107T090026Z.md;expandedqueue/gatesremainopen.
+
+## 2026-11-07T09:05:14Z — remaining numeric labels
+
+- BoQ row headings/source accessible labels and three review-progress counters now
+  share RU/KK NBSP grouping; original indices, item codes and money strings intact.
+-4pre-fix failures;49focused/1084fullpassed+2skipped;lint/types/buildpass.
+-18GET-only actual-corpus component checks+14HTTP pass each3100/new3120. New real
+  label check uses a verified2146-row document; stale784-row sample assumption
+  caused2initial harness failures, corrected without changing corpus data.
+- jsdom/PDFsimulation; native/mobile/keyboard/pixels remain unverified after prior
+  denial. Owned3120stopped/closed;3100retained;newbuildawaitspromotion.
+- FieldOut/JobStageOut reason/note still absent. No backend/models/corpus mutation.
+  Fullqueue/gates+21missing originals remain;report20261107T090514Z.md;noGOAL_DONE.
+
+
+## 2026-11-07T09:11:24Z — finding decision draft version
+
+Background finding GET previously adopted a newer version under an existing draft.
+Now version changes preserve comment, block sending and require explicit new
+decision; RU/KK copy, reset focus and same-version/locale preservation checked.
+2pre-fix failures;1088fullpassed/2skipped;lint/types/isolatedbuild passed.
+20GET-onlyactualcorpusDOM+14HTTP eachordinary3100/new3120passed;initial18/2live
+failure was React Query notification timing. Nativebrowser/mobile/PDFpixels remain
+unverified; concurrency cases synthetic, no accuracy claim. Owned3120closed;
+3100PID56634retained;.next-finding-draftawaitspromotion. No backend/models/corpus/
+git/supervisorwrites. Safe reason/note APIhandoffs still pending;fullqueue/gatesopen.
+Report20261107T091124Z.md.
+
+## 2026-11-07T09:16:25Z — finding failed-readback UI
+
+Preserved mounted comment/focus after failed detail GET; RU/KK notice and send
+fence until successful read. 2 pre-fix failures;1092 unit passed+2 skipped;lint/
+types/isolatedbuild passed.20 GET-only actual-corpus DOM+14 HTTP checks each
+ordinary3100/new3120 passed; GET failure injected, no corpus mutations or accuracy
+claim. Owned3120 stopped;newbuild awaits promotion;native browser unverified.
+Report 20261107T091625Z.md. No backend/model/reprocess/validation writes.
+
+## 2026-11-07T09:20:49Z — analyzer field readback
+
+Cached cards and open correction drafts now survive failed field refresh; RU/KK
+stale notice, read-error/fetch write fences and modal GET retry with stable focus.
+4 pre-fix failures;1096 full passed/2 skipped;lint/types/isolated build passed;
+22 GET-only actual corpus DOM +14 HTTP each ordinary3100/new3120 passed.
+Preview stopped130;new .next-analyzer-readback awaits promotion;native/mobile/
+PDFpixels unverified. No backend/corpus/model writes. Report 20261107T092049Z.md.
+
+## 2026-11-07T09:25:30Z — review-session correction refresh
+
+Cached correction value/comment/focus now survive failed review-fields GET;
+RU/KK stale notice and retry, direct-submit fence during error/pending read.
+2 pre-fix failures;1098 full passed/2 skipped;lint/types/isolatedbuild passed.
+24 GET-only corpus DOM +14 HTTP each ordinary3100/new3120 passed. New session
+checkpoint synthetic, selected actual contract fields;no live decisions/accuracy
+claim. Preview3120 stopped/130/closed;3100PID56634 retained. New build awaits
+promotion;native/mobile/PDFpixels unverified. Report20261107T092530Z.md.
+No backend/models/corpus/git/supervisor writes;fullqueue/human gates remain.
+
+## 2026-11-07T09:29:00Z — cached session refresh
+
+Failed session GET no longer discards decision drafts. RU/KK stale-state notice,
+write/recovery fence and retry focus;4new pre-fix failures + strengthened existing
+case.50focused/1102fullpassed+2skipped;lint/types/isolatedbuildpass.24GET-onlycorpus
+DOM+14HTTP each3100/new3120pass;failure itself synthetic, nativeacceptanceopen.
+Owned3120stopped;3100retained;promotionpending. No backend/corpus/model writes.
+Safe fieldreason/stagenote/packagefingerprint handoffs unchanged;fullgoalopen.
+Report20261107T092900Z.md.
+
+## 2026-11-07T09:32:25Z — localized session failures
+
+Removed raw backend start exception text from failed-session UI; RU/KK guidance,
+resumable recovery hint retained, snapshots unchanged.12pre-fix failures;
+60focused/1112fullpassed+2skipped;lint/types/isolatedbuild/restoredconfigs passed.
+24GET-onlycorpusDOM+14HTTP eachordinary3100/new3120passed;failure itself synthetic,
+nativebrowser/mobile/PDFpixels unverified afterprior denial. Owned3120stopped;
+3100PID56634retained;.next-session-errorawaitspromotion. No backend/model/corpus/
+reprocess/validation/git/supervisorwrites. Report20261107T093225Z.md;fullqueueopen.
+
+
+## 2026-11-07T09:37:13Z — retain cached BoQ after failed refresh
+
+Failed BoQ GET no longer discards rows, manual page or focused controls; RU/KK
+stale-snapshot notice and retry focus. New extraction still resets pagination;
+failed reads never claim empty extraction.2pre-fix failures;53focused/1116full
+passed+2skipped70files;lint/types/isolatedbuild/restoredconfigs passed.
+Initialfull2failures were new SSR no-cache error fixture retry-on-render; corrected.
+26GET-onlyactualcorpusDOM+14HTTP eachordinary3100/new3120passed; injected failure
+synthetic, native/mobile/PDFpixels unverified after prior denial. Owned3120stopped
+130/closed;3100PID56634retained;.next-boq-refreshawaitspromotion. No backend/model/
+corpus reprocess/validation/original/git/supervisorwrites. Existing reason/note/
+packagefingerprint handoffs,fullqueue/humangates+21originalsremain;noGOAL_DONE.
+Report20261107T093713Z.md.
+
+## 2026-11-07T09:42:03Z — validation list refresh preservation
+
+Failed list GET no longer discards filters/open decision drafts; RU/KK stale
+notice/retry focus, same-run preservation/new-run reset. Separate finding
+GET/version fences unchanged.2pre-fix failures;1120fullpassed+2skipped;
+lint/types/isolatedbuildpassed.28GET-onlyrealcorpusDOM+14HTTP each3100/new3120
+passed. Owned3120closed;3100retained;build.next-validation-snapshot awaits
+promotion. Native/mobile/PDFpixels unverified after explicit browser denial.
+No corpus reprocess/validation/backend/model writes. Report20261107T094203Z.md.
+
+## 2026-11-07T09:46:34Z — paged validation refresh preservation
+
+Failed later/filtered findings-page GET retains cached cards/open decision comment
+and focus. Existing RU/KK stale warning; retry retains region focus.4pre-fix
+failures;1126fullpassed+2skipped;lint/types/isolatedbuild/restoredconfigs passed.
+30GET-onlyactualcorpusDOM+14HTTP each3100/new3120passed;GETfailure synthetic.
+Owned3120stopped130;3100PID56634retained;buildawaitspromotion. Native/mobile/
+PDFpixels unverified after prior explicit denial;no retry/bypass. No backend/
+model/corpus reprocess/validation/original/git/supervisor writes. Fullqueue and
+existing safe reason/note/packagefingerprint handoffs remain. Report 20261107T094634Z.md.
+
+## 2026-11-07T09:51:01Z — analyzer metadata outage
+
+Cached document metadata now survives network/5xx GET failure, retaining manual
+BoQ page and correction draft/focus even on deep links. RU/KK warning/retry;
+401/403/404 remain blocking. Independent fields GET/sequence fences unchanged.
+3pre-fix failures;1129fullpassed+2skipped before2extra authcases;final13navigation
+passed;lint/types/isolatedbuild/restoredconfigspass.32GET-onlycorpusDOM+14HTTP
+checks each3100/new3120passed. Owned3120closed130/no listener;3100retained;
+promotion/nativeacceptancepending. No corpus/backend/model writes or accuracy
+claim. Report20261107T095101Z.md;fullqueue/human gates remain.
+
+
+## 2026-11-07T09:56:40Z — analyzer cached access refusal
+
+Document-scoped fields/BoQ/pages/jobs401/403/404 now hide cached results/PDF and
+retry the failing endpoint; only successful read restores them. Job401/403 blocks,
+individual job404 preserves document results. Network/5xx draft retention intact.
+12pre-fixfailures;final1146passed/2skipped71files;lint/types/isolatedbuild/restored
+configs pass.34GET-onlyrealcorpusDOM+14HTTPeach3100/new3120passed. Denials injected;
+native/mobile/PDFpixels remain unverified after prior explicit denial. Owned3120
+closed130/no listener;3100PID56634retained;.next-analyzer-accessawaitspromotion.
+No backend/model/corpus/reprocess/validate/original/git/supervisor writes;
+pre-existing dirty work preserved. Report20261107T095640Z.md;fullqueue/gates remain.
+
+
+## 2026-11-07T10:01:51Z — validation cached access refusal
+
+Definitive401/403/404 project/paged GET errors now hide cached findings, metadata,
+counts/filter facets; linked401/403 hide snapshot, linked404 remains missing finding.
+Retry restores only after success; project read refusal blocks validation start.
+Transient draft/filter/focus preservation remains covered.11pre-fixfailures;
+initial6focus regressions fixed;80focused/1157fullpassed+2skipped;lint/types/isolated
+build/restoredtypespass.36GET-onlyrealcorpusDOM+14HTTP each3100/new3120passed.
+Denials synthetic;native/mobile/PDFpixels unverified after prior explicit denial.
+Owned3120closed130/no listener;3100PID56634retained;.next-validation-accessawaits
+promotion. No backend/model/corpus/reprocess/validate/original/git/supervisorwrites.
+Fullqueue/humangates+21originalsremain;report20261107T100151Z.md;noGOAL_DONE.
+
+
+## 2026-11-07T10:06:29Z — review-session cached access refusal
+
+Session GET401/403/404 hides cached checkpoint/history/report/recovery. Refusal
+stays latched through failed503 retry until successful GET; transient-only draft
+retention unchanged.12original+6retry pre-fix failures;72focused/1169fullpassed+
+2skipped;lint/types/isolatedbuild/restoredtypes passed.36GET-onlyrealcorpusDOM+
+14HTTPeach3100/new3120passed;session refusals synthetic. Owned3120closed130;
+3100retained;.next-session-access awaits promotion;native/mobile/PDFpixels
+unverified after prior explicit denial. No backend/model/corpus/reprocess/
+validation/original/git/supervisorwrites. Next: analyzer/validation refusal→503
+retry regression, then remaining correction/package access handling. Fullqueue/
+humangates+21originals remain. Report20261107T100629Z.md;noGOAL_DONE.
+
+## 2026-11-07T10:12:31Z — failed retries retain refused visibility
+
+Analyzer/deep-link and validation list/linked/later-page snapshots stay hidden
+after401/403/404→503, until a successful read of that query. Unrelated successful
+GET cannot clear refusal; network-only draft/focus behavior retained.26pre-fix
+failures;111focused/1175fullpassed+2skip;lint/types/isolatedbuild/restoredtypespass.
+36GET-onlyactualcorpusDOM+14HTTP each3100/new3120passed; errors injected, PDF
+paint simulated, native/mobile acceptance still unverified after prior denial.
+Owned3120closed;3100preserved; .next-access-retry awaits promotion. No backend/
+corpus/model/original/git/supervisor writes. Fullqueue/gates+21originals remain.
+Next correction/package cached-access sweep; safe reason/note/packagefingerprint
+handoffs unchanged. Report20261107T101231Z.md.
+
+## 2026-11-07T10:16:38Z — correction cached access refusal
+
+Correction documents/fields401/403/404 now hide cached field values until same
+query succeeds; failed503 retry cannot restore. Network-only drafts retained.
+12validpre-fixfailures;84focused/1187fullpassed+2skip;lint/types/isolatedbuild/
+restoredtypes passed.38GET-onlyactualcorpusDOM+14HTTP each3100/new3120passed;
+failures/checkpoint synthetic, native/mobile/PDFpixels unverified after prior
+explicit denial. Owned3120closed130;3100retained;.next-correction-access awaits
+promotion. No backend/corpus/model/original/git/supervisor writes. Next package
+RunPanel cached refusal tests; existing safe API handoffs/fullqueue/human gates
+remain. Report20261107T101638Z.md;noGOAL_DONE.
+
+
+## 2026-11-07T10:20:05Z — package cached report refusal
+
+RunPanel now hides cached report/evidence/decision forms after GET 401/403/404;
+failed 503 retry or unrelated query success cannot restore visibility. Successful
+report data restores it; ordinary network-error drafts remain covered. Six valid
+pre-fix failures; final focused 24 passed / 1 skipped, full 1193 passed / 2 skipped;
+lint/types/isolated build/restored types passed. 38 GET-only actual-corpus DOM +
+14 HTTP checks each ordinary 3100/new 3120 passed; /packages 200 each. Package
+fault cases synthetic, native/mobile/PDF pixels remain unverified after prior
+browser denial. Owned 3120 stopped / 130, no listener; 3100 PID 56634 retained.
+Build .next-package-access awaits promotion. No backend/model/corpus/original/
+git/supervisor writes. Full queue/human gates remain. Report 20261107T102005Z.md.
+
+## 2026-11-07T10:24:08Z — localized unknown schema
+- Unknown BoQ table schema now uses a safe RU/KK label; 6 pre-fix counterexamples,
+  43 focused /1199 full tests passed+2skipped;lint/types/isolatedbuild passed.
+-40GET-onlycorpusDOM+14HTTP each3100/new3120 passed; new metadata synthetic.
+  Initial fixture removed unrelated flags; corrected to preserve them. Native/
+  compiled-client/mobile/PDFpixels remain unverified after prior browser denial.
+- No reprocess/validation/backend/models/corpus changes. Fieldreason DTO absent;
+  existing safe-reason/stagenote/packagefingerprint handoffs remain pending.
+  Owned3120closed;3100retained;build.next-schema-fallback awaits promotion.
+  Report20261107T102408Z.md; fullqueue/humangates/21originals remain;noGOAL_DONE.
+
+
+## 2026-11-07T10:27:55Z — PDF source reduced motion
+
+PDF source selection now uses instant scroll for prefers-reduced-motion, reads
+current preference on reselection, retains zoom/manual focus ownership. Two
+pre-fix failures;45focused/1201fullpassed+2skipped71files;lint/types/isolatedbuild/
+restoredtypes/diffcheck pass.40GET-onlycorpusDOM+14HTTP each3100/new3120 passed.
+Native/mobile/actualscroll/PDFpixels remain unverified after prior browser denial.
+Owned3120stoppedCtrl-C/130;3100PID56634retained;.next-pdf-motion awaits promotion.
+No backend/model/corpus/reprocess/validation/original/git/supervisor writes;
+pre-existing dirty work preserved. Fullqueue/humangates/21originals remain.
+Next latest-handoff raw-code/keyboard sweep; pending safe DTO handoffs unchanged.
+Report20261107T102755Z.md;logsweb/.smoke/pdf-motion-*;noGOAL_DONE.

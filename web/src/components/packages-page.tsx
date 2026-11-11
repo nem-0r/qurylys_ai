@@ -7,6 +7,7 @@ import { packagesApi, type Checklist, type ChecklistInput, type PackageDecision,
 import { ApiError, USE_MOCKS } from "@/lib/api/client";
 import { packageCopy } from "@/lib/packages-copy";
 import { enumLabel } from "@/lib/enum-label";
+import { useAccessRefusal } from "./use-access-refusal";
 import { useWorkspace } from "./providers";
 import { DisplayDate } from "./display-date";
 import { formatDisplayDateTime } from "@/lib/date-time";
@@ -105,8 +106,10 @@ function RunPanel({ projectId, runId }: { projectId: string; runId: string }) {
   const { locale } = useI18n(); const c = packageCopy(locale);
   const client = useQueryClient(); const key = ["package-run", projectId, runId];
   const query = useQuery({ queryKey: key, queryFn: () => packagesApi.run(projectId, runId) });
+  const accessRefusal = useAccessRefusal(key, query.error);
   const lock = useRef(false);
   const mutation = useMutation({ mutationFn: ({ row, body }: { row: string; body: Parameters<typeof packagesApi.decide>[3] }) => packagesApi.decide(projectId, runId, row, body), retry: false, onSuccess: (value) => client.setQueryData(key, value), onError: () => client.invalidateQueries({ queryKey: key }).then(() => {}).catch(() => {}), onSettled: () => { lock.current = false; } });
+  if (accessRefusal) return <ErrorState error={accessRefusal} retry={query.refetch} />;
   if (query.isPending) return <Loading />;
   if (!query.data) return <ErrorState error={query.error} retry={query.refetch} />;
   const uncertain = mutation.isError && (!(mutation.error instanceof ApiError) || mutation.error.status >= 500);

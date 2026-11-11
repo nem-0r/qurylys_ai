@@ -18,6 +18,7 @@ export function BoqLineCard({ line, pages, active, onSource, showSchema = true }
   onSource: (source: BoqSource) => void;
 }) {
   const { t } = useI18n();
+  const rowNumber = formatNumber(line.row_index + 1);
   const kind = enumLabel(t.boq.kinds, line.row_kind, t.ui.unknownType);
   const sources = boqSources(line, pages, t);
   const schema = summarizeBoqFlags(line.parse_flags, t);
@@ -27,7 +28,7 @@ export function BoqLineCard({ line, pages, active, onSource, showSchema = true }
   return (
     <article className={`field-card boq-line${summaryRow ? " boq-summary-row" : ""}${line.row_kind === "section" ? " boq-section-row" : ""}${active ? " field-active" : ""}`}>
       <div className="field-heading">
-        <h3>{t.boq.row} {line.row_index + 1} · {kind}</h3>
+        <h3>{t.boq.row} {rowNumber} · {kind}</h3>
         <MethodBadge method={line.method} />
       </div>
       {line.item_code !== null && <p className="boq-code">{t.boq.position}: {line.item_code}</p>}
@@ -52,10 +53,10 @@ export function BoqLineCard({ line, pages, active, onSource, showSchema = true }
       {schema.unknown.length > 0 && <ul className="boq-flags-unknown small muted">
         {schema.unknown.map((flag) => <li key={flag}>{boqFlagLabel(flag, t)}</li>)}
       </ul>}
-      <div className="boq-sources" role="group" aria-label={`${t.analyzer.source} · ${t.boq.row} ${line.row_index + 1}`}>
+      <div className="boq-sources" role="group" aria-label={`${t.analyzer.source} · ${t.boq.row} ${rowNumber}`}>
         {sources.length ? sources.map((source) => (
           <Button key={source.key} variant="ghost" size="sm" onClick={() => onSource(source)}
-            aria-label={`${t.analyzer.source}: ${source.label}, ${t.boq.row.toLowerCase()} ${line.row_index + 1}, ${t.pdf.page.toLowerCase()} ${source.page}`}>
+            aria-label={`${t.analyzer.source}: ${source.label}, ${t.boq.row.toLowerCase()} ${rowNumber}, ${t.pdf.page.toLowerCase()} ${source.page}`}>
             {source.label} · {t.pdf.page} {source.page}
           </Button>
         )) : <span className="muted">{t.analyzer.noSource}</span>}

@@ -36,6 +36,55 @@ beforeEach(() => {
 });
 afterEach(async () => { await act(async () => root.unmount()); client.clear(); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 describe.each(["ru", "kk"] as const)("%s bounded validation", (language) => {
+  it.each([401, 403, 404])("hides cached later-page findings and filters after HTTP %s until successful retry", async (status) => {
+    locale = language;
+    const t = dictionaries[locale];
+    await show(); await click(t.ui.nextPage);
+    expect(host.querySelectorAll(".finding")).toHaveLength(50);
+    vi.mocked(api.findingsPage).mockRejectedValue(new ApiError(status, { status, title: "Synthetic access failure" }));
+    await act(async () => client.refetchQueries({ queryKey: ["findings", "p", "page"] })); await flush();
+    expect(host.querySelector(".finding")).toBeNull();
+    expect(host.querySelector(".validation-run")).toBeNull();
+    expect(host.querySelector('[name="finding_category"]')).toBeNull();
+    expect(host.textContent).not.toContain("51–100");
+    expect(host.textContent).not.toContain(t.validation.resultsRefreshUncertain);
+    vi.mocked(api.findingsPage).mockRejectedValue(new ApiError(503, { status: 503, title: "Synthetic outage after refusal" }));
+    await click(t.common.retry);
+    expect(host.querySelector(".finding")).toBeNull();
+    expect(host.querySelector('[name="finding_category"]')).toBeNull();
+    vi.mocked(api.findingsPage).mockImplementation(async (_id, options) => page(Number(options?.cursor ?? 0)));
+    await click(t.common.retry);
+    expect(host.querySelectorAll(".finding")).toHaveLength(50);
+    expect(host.textContent).toContain("51–100");
+    expect(host.querySelector('[name="finding_category"]')).not.toBeNull();
+  });
+  it.each(["page", "filter"] as const)("retains an open decision after a failed %s refresh", async (mode) => {
+    locale = language;
+    const t = dictionaries[locale];
+    await show();
+    if (mode === "page") await click(t.ui.nextPage);
+    else await filter("status", "open");
+    vi.mocked(api.finding).mockResolvedValue(finding(mode === "page" ? 50 : 0));
+    await click(t.validation.review);
+    const comment = document.querySelector<HTMLTextAreaElement>("textarea")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(comment, "Preserved paged draft");
+      comment.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    comment.focus();
+    vi.mocked(api.findingsPage).mockRejectedValue(new Error("Synthetic page refresh failure"));
+    await act(async () => client.refetchQueries({ queryKey: ["findings", "p", "page"] })); await flush();
+    expect(document.querySelector("textarea")).toBe(comment);
+    expect(comment.value).toBe("Preserved paged draft");
+    expect(document.activeElement).toBe(comment);
+    expect(host.textContent).toContain(t.validation.resultsRefreshUncertain);
+    expect(buttons(t.ui.nextPage).every((button) => button.disabled)).toBe(true);
+    vi.mocked(api.findingsPage).mockImplementation(async (_id, options) => page(Number(options?.cursor ?? 0)));
+    await act(async () => client.refetchQueries({ queryKey: ["findings", "p", "page"] })); await flush();
+    expect(document.querySelector("textarea")).toBe(comment);
+    expect(comment.value).toBe("Preserved paged draft");
+    expect(host.textContent).not.toContain(t.validation.resultsRefreshUncertain);
+  });
   it("loads one page for 16865 findings independently of the complete field cache", async () => {
     locale = language; client.setQueryData(["findings", "p"], { ...page(), items: [finding(99999)] });
     vi.mocked(api.findingsPage).mockResolvedValue(page(0, 16865)); await show();
@@ -109,6 +158,24 @@ it("locks loading navigation and retries the same cursor after a failed read", a
   await act(async () => reject(new Error("Synthetic offline"))); await flush(); expect(host.querySelector('[role="alert"]')).not.toBeNull();
   await click(dictionaries.ru.common.retry); expect(api.findingsPage).toHaveBeenLastCalledWith("p", { cursor: "50", run_id: "run" }, expect.any(AbortSignal));
   expect(host.querySelectorAll(".finding")).toHaveLength(50);
+  expect(host.textContent).not.toContain(dictionaries.ru.validation.resultsRefreshUncertain);
+  expect(document.activeElement).toBe(host.querySelector('[role="region"]'));
+});
+it.each(["ru", "kk"] as const)("retains cached page and retry focus in %s", async (language) => {
+  locale = language;
+  const t = dictionaries[locale];
+  await show(); await click(t.ui.nextPage);
+  const card = host.querySelector(".finding");
+  vi.mocked(api.findingsPage).mockRejectedValue(new Error("Synthetic cached page failure"));
+  await act(async () => client.refetchQueries({ queryKey: ["findings", "p", "page"] })); await flush();
+  expect(host.querySelector(".finding")).toBe(card);
+  expect(host.textContent).toContain("51–100 / 121");
+  vi.mocked(api.findingsPage).mockResolvedValue(page(50));
+  await click(t.common.retry);
+  expect(api.findingsPage).toHaveBeenLastCalledWith("p", { cursor: "50", run_id: "run" }, expect.any(AbortSignal));
+  expect(host.querySelector(".finding")).toBe(card);
+  expect(host.textContent).not.toContain(t.validation.resultsRefreshUncertain);
+  expect(document.activeElement).toBe(host.querySelector('[role="region"]'));
 });
 it("rejects another run instead of displaying its rows", async () => {
   await show(); vi.mocked(api.findingsPage).mockResolvedValue({ ...page(50), run: { ...run, id: "foreign-run" } });

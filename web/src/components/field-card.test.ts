@@ -27,9 +27,9 @@ function deferred<T>() {
 }
 let root: Root, container: HTMLDivElement, client: QueryClient;
 let review: MockInstance<typeof api.review>;
-async function show(field = original, documentId = "doc-a", locale: Locale = "ru", projectId?: string) {
+async function show(field = original, documentId = "doc-a", locale: Locale = "ru", projectId?: string, reviewBlocked = false) {
   await act(async () => root.render(createElement(LocalePreview, { locale },
-    createElement(QueryClientProvider, { client }, createElement(FieldCard, { field, documentId, projectId, active: false, onSource: () => {} })))));
+    createElement(QueryClientProvider, { client }, createElement(FieldCard, { field, documentId, projectId, reviewBlocked, active: false, onSource: () => {} })))));
 }
 function button(text: string) {
   const found = [...document.querySelectorAll<HTMLButtonElement>("button")].find((node) => node.textContent === text);
@@ -344,4 +344,44 @@ it("reconciles an uncertain correction against its original document after navig
   expect(invalidations).toHaveBeenCalledWith({ queryKey: ["fields", "doc-a"] });
   expect(invalidations).not.toHaveBeenCalledWith({ queryKey: ["fields", "doc-b"] });
   expect(document.body.textContent).not.toContain("Ответ на решение не получен");
+});
+
+describe.each(["ru", "kk"] as const)("%s correction dialog keyboard return", (locale) => {
+  it.each(["cancel", "saved", "pending"] as const)("returns focus to its field after %s", async (outcome) => {
+    const response = deferred<Review>();
+    if (outcome === "pending") review.mockReturnValueOnce(response.promise);
+    await show(original, "doc-a", locale);
+    const editButton = button(dictionaries[locale].analyzer.edit);
+    editButton.focus();
+    await click(dictionaries[locale].analyzer.edit);
+    if (outcome !== "cancel") { await act(async () => submit()); await flush(); }
+    if (outcome !== "saved") await click(dictionaries[locale].common.cancel);
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(document.activeElement).toBe(outcome === "pending" ? container.querySelector("article") : editButton);
+    if (outcome === "pending") {
+      await act(async () => response.resolve(receipt)); await flush();
+      expect(document.activeElement).toBe(container.querySelector("article"));
+    }
+  });
+});
+
+it.each(["ru", "kk"] as const)("retains a draft but fences all decisions while field readback is unavailable in %s", async (locale) => {
+  const t = dictionaries[locale];
+  await show(original, "doc-a", locale); await click(t.analyzer.edit);
+  input().value = "101";
+  const draft = input(); draft.focus();
+  await show(original, "doc-a", locale, undefined, true);
+  expect(input()).toBe(draft);
+  expect(input().value).toBe("101");
+  expect(document.activeElement).toBe(draft);
+  expect(button(t.common.save).disabled).toBe(true);
+  await act(async () => submit()); await flush();
+  expect(review).not.toHaveBeenCalled();
+  await click(t.common.cancel);
+  expect(button(t.analyzer.approve).disabled).toBe(true);
+  expect(button(t.ui.reject).disabled).toBe(true);
+  expect(button(t.analyzer.edit).disabled).toBe(true);
+  await show(original, "doc-a", locale);
+  expect(button(t.analyzer.edit).disabled).toBe(false);
 });

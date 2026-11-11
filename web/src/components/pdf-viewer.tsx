@@ -58,7 +58,7 @@ function PdfDocumentViewer({
   // Query refreshes and locale changes recreate evidence objects. Compare source
   // values so they neither undo manual navigation nor steal keyboard focus.
   const sourceKey = JSON.stringify([targetPage, evidence?.bbox, evidence?.pageWidth, evidence?.pageHeight, selectionKey]);
-  const evidencePage = evidence?.page;
+  const pageOnlySource = evidence === undefined;
 
   useEffect(() => {
     let disposed = false;
@@ -164,20 +164,22 @@ function PdfDocumentViewer({
     // so it must leave focus on the control the reader is using.
     const key = JSON.stringify([resourceKey, sourceKey]);
     if (focusedSource.current.key !== key) focusedSource.current = { key, handled: false };
-    if (loading || error || evidencePage !== page || focusedSource.current.handled) return;
+    if (loading || error || targetPage !== page || focusedSource.current.handled) return;
     const frame = requestAnimationFrame(() => {
-      const highlight = highlightRef.current;
-      if (!highlight) return;
+      // Page-only citations have no defensible highlight. Focus the labelled
+      // rendered page instead, with the same one-time navigation ownership.
+      const source = pageOnlySource ? canvasRef.current : highlightRef.current;
+      if (!source) return;
       focusedSource.current.handled = true;
-      highlight.scrollIntoView({
+      source.scrollIntoView({
         block: "center",
         inline: "center",
-        behavior: "smooth",
+        behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
       });
-      highlight.focus({ preventScroll: true });
+      source.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [resourceKey, sourceKey, evidencePage, page, loading, error]);
+  }, [resourceKey, sourceKey, targetPage, pageOnlySource, page, loading, error]);
 
   let highlight: HighlightRect | undefined;
   let invalidEvidence = false;
@@ -273,6 +275,7 @@ function PdfDocumentViewer({
         >
           <canvas
             ref={canvasRef}
+            tabIndex={-1}
             style={{ display: "block" }}
             aria-label={`${t.pdf.page} ${page}`}
           />

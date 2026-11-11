@@ -9,11 +9,13 @@ export function DialogContent({
   description,
   children,
   dismissible = true,
+  onCloseAutoFocus,
 }: {
   title: string;
   description?: string;
   children: React.ReactNode;
   dismissible?: boolean;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const { t } = useI18n();
   return (
@@ -21,6 +23,7 @@ export function DialogContent({
       <Primitive.Overlay className="dialog-overlay" />
       <Primitive.Content
         className="dialog-content"
+        onCloseAutoFocus={onCloseAutoFocus}
         onEscapeKeyDown={(event) => { if (!dismissible) event.preventDefault(); }}
         onInteractOutside={(event) => { if (!dismissible) event.preventDefault(); }}
       >

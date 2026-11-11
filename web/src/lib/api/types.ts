@@ -219,6 +219,7 @@ export interface Finding {
   actual: string | null;
   details: Record<string, unknown>;
   affected_fields: string[];
+  /** Zero-based BoqLine.row_index values, not printed position codes. */
   affected_lines: number[];
   affected_field_ids: string[];
   affected_boq_line_ids: string[];

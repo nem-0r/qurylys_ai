@@ -52,7 +52,8 @@ export function FindingSummary({ finding }: { finding: Pick<Finding, "evidence" 
     <FindingExplanation finding={finding} />
     <dl>
       <div><dt>{t.validation.affected}</dt><dd>{finding.affected_fields.map((field) => enumLabel(t.fields, field, t.ui.unknownField)).join(", ") || t.validation.noFields}</dd></div>
-      {!!finding.affected_lines.length && <div><dt>{t.validation.lines}</dt><dd>{finding.affected_lines.join(", ")}</dd></div>}
+      {/* API indices are zero-based, matching BoqLine.row_index. */}
+      {!!finding.affected_lines.length && <div><dt>{t.validation.lines}</dt><dd>{finding.affected_lines.map((index) => formatNumber(index + 1)).join(", ")}</dd></div>}
       {finding.expected !== null && <div><dt>{t.validation.expected}</dt><dd>{number(finding.expected)}</dd></div>}
       {finding.actual !== null && <div><dt>{t.validation.actual}</dt><dd>{number(finding.actual)}</dd></div>}
       <div><dt>{t.validation.provenance}</dt><dd><code>{finding.provenance ? `${enumLabel(t.enums.provenance, finding.provenance, t.ui.unknownMethod)} · ` : ""}{finding.rule_id}</code></dd></div>
@@ -81,6 +82,11 @@ function FindingReview({ id, projectId, close, onSaving }: { id: string; project
   const query = useQuery({ queryKey: ["finding", id], queryFn: () => api.finding(id), staleTime: 0 });
   const [status, setStatus] = useState<FindingUserStatus>("confirmed");
   const [comment, setComment] = useState("");
+  const formRef = useRef<HTMLFormElement>(null);
+  // A draft belongs to the version first displayed, even when a background read
+  // replaces the query data. Only an explicit new decision can adopt that version.
+  const [draftVersion, setDraftVersion] = useState(query.data?.version);
+  if (draftVersion === undefined && query.data) setDraftVersion(query.data.version);
   const mounted = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const busy = useIsMutating({ mutationKey: validationActionKey(projectId) }) > 0;
@@ -105,28 +111,48 @@ function FindingReview({ id, projectId, close, onSaving }: { id: string; project
     onSettled: () => { if (mounted.current) onSaving(false); },
   });
   if (query.isPending) return <Loading />;
-  if (query.isError) return <ErrorState error={query.error} retry={query.refetch} />;
+  if (!query.data) return <ErrorState error={query.error} retry={query.refetch} />;
   const finding = query.data;
+  const changed = draftVersion !== finding.version;
   const options = Object.hasOwn(findingTransitions, finding.status) ? findingTransitions[finding.status] : [];
   const target = options.includes(status) ? status : options[0];
   return <>
     <FindingExplanation finding={finding} />
     <p className="small muted"><Badge tone={statusTone(FINDING_TONES, finding.status)}>{enumLabel(t.validation.statuses, finding.status, t.ui.unknownStatus)}</Badge> · v{finding.version}</p>
-    <form className="finding-review" aria-busy={mutation.isPending} onSubmit={(event) => {
+    {query.isError && <>
+      <p role="status">{t.validation.refreshUncertain}</p>
+      <ErrorState error={query.error} retry={() => {
+        // Retry disappears on success; keep keyboard position in the retained form.
+        formRef.current?.focus();
+        return query.refetch();
+      }} />
+    </>}
+    <form ref={formRef} className="finding-review" tabIndex={-1} aria-label={t.validation.reviewTitle} aria-busy={mutation.isPending} onSubmit={(event) => {
       event.preventDefault();
-      if (target && !query.isFetching && !client.isMutating({ mutationKey: validationActionKey(projectId) })) {
+      if (target && draftVersion !== undefined && !changed && !query.isError && !query.isFetching && !client.isMutating({ mutationKey: validationActionKey(projectId) })) {
         onSaving(true);
-        mutation.mutate({ version: finding.version, target });
+        mutation.mutate({ version: draftVersion, target });
       }
     }}>
-      <label>{t.validation.decision}<select name="finding_decision" value={target ?? ""} onChange={(e) => setStatus(e.target.value as FindingUserStatus)} disabled={busy || query.isFetching || !target}>
+      {changed && <div role="alert" className="small warning">
+        <p>{t.validation.draftChanged}</p>
+        <Button type="button" variant="outline" disabled={busy || query.isFetching || query.isError} onClick={(event) => {
+          // This control disappears after reset; retain keyboard position in the form.
+          event.currentTarget.form?.focus();
+          setDraftVersion(finding.version);
+          setStatus("confirmed");
+          setComment("");
+          mutation.reset();
+        }}>{t.validation.newDecision}</Button>
+      </div>}
+      <label>{t.validation.decision}<select name="finding_decision" value={target ?? ""} onChange={(e) => setStatus(e.target.value as FindingUserStatus)} disabled={busy || query.isFetching || query.isError || changed || !target}>
         {options.map((option) => <option key={option} value={option}>{t.validation.statuses[option]}</option>)}
       </select></label>
       <label>{t.validation.comment}<textarea name="finding_comment" value={comment} onChange={(e) => setComment(e.target.value)} maxLength={2000} rows={3} disabled={mutation.isPending} /></label>
       <ApiProblem error={mutation.error} />
       {mutation.error instanceof ApiError && mutation.error.status === 409 && <p role="alert">{t.validation.conflict}</p>}
       {mutation.error && (!(mutation.error instanceof ApiError) || mutation.error.status >= 500) && <p role="status" className="small muted">{t.validation.decisionUncertain}</p>}
-      <Button type="submit" disabled={busy || query.isFetching || !target}>{mutation.isPending ? t.validation.saving : t.validation.save}</Button>
+      <Button type="submit" disabled={busy || query.isFetching || query.isError || changed || !target}>{mutation.isPending ? t.validation.saving : t.validation.save}</Button>
     </form>
     <FindingHistory finding={finding} />
   </>;

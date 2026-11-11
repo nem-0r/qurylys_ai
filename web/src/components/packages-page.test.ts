@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, USE_MOCKS } from "@/lib/api/client";
 import { packagesApi, type Checklist, type PackageRun } from "@/lib/api/packages";
+import { apiErrorCopy } from "@/lib/api-error-copy";
+import { dictionaries } from "@/lib/locale-store";
 import { packageCopy } from "@/lib/packages-copy";
 import { LocalePreview } from "./i18n-provider";
 import { PackagesPage } from "./packages-page";
@@ -104,6 +106,34 @@ describe.skipIf(USE_MOCKS).each(["ru", "kk"] as const)("%s package workflow", (l
     expect(article().querySelector<HTMLButtonElement>('button[type="submit"]')!.disabled).toBe(committed);
     if (committed) expect(article().querySelector('[role="alert"]')?.textContent).toBe(c.decisionChanged);
     expect(decide).toHaveBeenCalledTimes(1);
+  });
+  it.each([401, 403, 404])("hides a cached report after %s through failed retries until its GET succeeds", async (status) => {
+    const decide = vi.spyOn(packagesApi, "decide");
+    await show(locale); await click(c.start);
+    expect(host.textContent).toContain("synthetic.pdf");
+    const key = ["package-run", "p", "run"];
+    vi.mocked(packagesApi.run).mockRejectedValue(new ApiError(status, { status, title: "Synthetic refusal" }));
+    await act(async () => { await client.refetchQueries({ queryKey: key, exact: true }); }); await flush();
+    const hidden = () => {
+      expect(host.textContent).not.toContain("synthetic.pdf");
+      expect(host.textContent).not.toContain("CONTRACT synthetic");
+      expect(host.querySelector('a[href*="analyzer"]')).toBeNull();
+      expect(host.querySelector("article form")).toBeNull();
+      expect(host.textContent).toContain(apiErrorCopy({ status, title: "Synthetic refusal" }, locale));
+    };
+    hidden();
+    // Success elsewhere and an outage retry cannot authorize this snapshot.
+    await act(async () => { client.setQueryData(["package-templates", "p"], [template]); }); await flush();
+    hidden();
+    const retry = () => [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === dictionaries[locale].common.retry)!;
+    vi.mocked(packagesApi.run).mockRejectedValue(new ApiError(503, { status: 503, title: "Synthetic retry outage" }));
+    await act(async () => retry().click()); await flush();
+    hidden();
+    vi.mocked(packagesApi.run).mockResolvedValue(run);
+    await act(async () => retry().click()); await flush();
+    expect(host.textContent).toContain("synthetic.pdf");
+    expect(host.querySelector<HTMLButtonElement>('article button[type="submit"]')!.disabled).toBe(false);
+    expect(decide).not.toHaveBeenCalled();
   });
   it("keeps a rejected draft and clears only the successfully saved row", async () => {
     const saved = structuredClone(run); saved.current.requirements[0].review_seq = 1;

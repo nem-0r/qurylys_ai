@@ -61,7 +61,7 @@ export function summarizeBoqFlags(flags: string[], ru: Dictionary = defaultRu): 
     else problems.push(flag);
   }
   const schema = schemaKind === undefined && confidence === undefined ? undefined : {
-    label: schemaKind === undefined ? "" : enumLabel(ru.boq.schemaKinds, schemaKind, schemaKind),
+    label: schemaKind === undefined ? "" : enumLabel(ru.boq.schemaKinds, schemaKind, ru.ui.unknownType),
     confidence,
   };
   return { problems, unknown, schema };

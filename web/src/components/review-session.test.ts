@@ -27,9 +27,10 @@ describe("review session presentation", () => {
     expect(html).toContain("<progress");
     expect(html).not.toContain("value=");
   });
-  it("shows the server error and recovery hint for failed resumable sessions", () => {
+  it("shows a localized failure and recovery hint for failed resumable sessions", () => {
     const html = render({ ...base, status: "failed", error: "boom", resumable: true });
-    expect(html).toContain("boom");
+    expect(html).not.toContain("boom");
+    expect(html).toContain("Сервер не смог завершить запуск сессии.");
     expect(html).toContain("можно восстановить");
   });
   it("backs off polling from 1 s to 3 s", () => {
@@ -110,5 +111,28 @@ describe("checkpoint-bound correction form", () => {
   });
   it("disables the whole form during a resume or session refetch", () => {
     expect(form({ amount: 0 }, 0, true)).toContain('<fieldset disabled="">');
+  });
+});
+
+
+describe.each(["ru", "kk"] as const)("%s large review progress", (locale) => {
+  it("groups all three progress counters without rounding their integer values", () => {
+    const session = { ...base, progress: { ...base.progress, decisions_made: 10283, decisions_applied: 1000, open_in_queue: 7229 } };
+    const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(ReviewSessionSummary, { session })));
+    const counters = [...html.matchAll(/<dd>([^<]*)<\/dd>/g)].slice(0, 3).map((match) => match[1]);
+    expect(counters).toEqual(["10\u00a0283", "1\u00a0000", "7\u00a0229"]);
+    expect(session.progress).toMatchObject({ decisions_made: 10283, decisions_applied: 1000, open_in_queue: 7229 });
+  });
+});
+
+
+describe.each(["ru", "kk"] as const)("%s failed session diagnostics", (locale) => {
+  it.each(["could not enqueue the background start", "RuntimeError: synthetic private diagnostic", "model-unavailable", null, ""])("explains failure without rendering arbitrary diagnostic %j", (error) => {
+    const session: ReviewSession = { ...base, status: "failed", error, resumable: false };
+    const html = renderToStaticMarkup(createElement(LocalePreview, { locale }, createElement(ReviewSessionSummary, { session })));
+    expect(html).toContain(locale === "kk" ? "Сервер сессияны іске қосуды аяқтай алмады. Сессияның күйін жаңартыңыз." : "Сервер не смог завершить запуск сессии. Обновите состояние сессии.");
+    if (error) expect(html).not.toContain(error);
+    expect(html).not.toContain(locale === "kk" ? "сақталған бақылау нүктесінен қалпына келтіруге болады" : "можно восстановить с сохранённой контрольной точки");
+    expect(session.error).toBe(error);
   });
 });

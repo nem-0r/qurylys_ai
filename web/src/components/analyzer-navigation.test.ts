@@ -23,7 +23,7 @@ const a: DocumentRecord = { id: "a", project_id: "project-a", filename_original:
 const b: DocumentRecord = { ...a, id: "b", project_id: "project-b", filename_original: "B.pdf" };
 const clients: QueryClient[] = [];
 afterEach(() => { clients.forEach((client) => client.clear()); clients.length = 0; state.requested = "b"; state.projectId = "project-a"; state.pending = false; });
-function render({ target = "success", ownList = "success" }: { target?: "success" | "pending" | "error"; ownList?: "success" | "pending" | "error" | "missing" } = {}) {
+function render({ target = "success", ownList = "success", errorStatus = 404 }: { errorStatus?: number; target?: "success" | "pending" | "error" | "refresh-error"; ownList?: "success" | "pending" | "error" | "missing" } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   clients.push(client);
   client.setQueryData(["documents", "project-a"], [a]);
@@ -34,7 +34,7 @@ function render({ target = "success", ownList = "success" }: { target?: "success
   client.setQueryData(["document", "a"], a);
   if (target !== "pending") {
     client.setQueryData(["document", "b"], b);
-    if (target === "error") client.getQueryCache().find({ queryKey: ["document", "b"] })!.setState({ status: "error", error: new ApiError(404, { status: 404, title: "Synthetic document missing" }) });
+    if (target === "error" || target === "refresh-error") client.getQueryCache().find({ queryKey: ["document", "b"] })!.setState({ status: "error", error: new ApiError(target === "refresh-error" ? 503 : errorStatus, { status: target === "refresh-error" ? 503 : errorStatus, title: "Synthetic document missing" }) });
   }
   for (const id of ["a", "b"]) {
     client.setQueryData(["jobs", id], []);
@@ -58,9 +58,9 @@ describe("Analyzer document links across projects", () => {
     expect(html).not.toContain("A.pdf");
     expect(html).not.toContain("Извлечённых полей пока нет");
   });
-  it("shows an unknown document error without falling back to a different document", () => {
-    const html = render({ target: "error" });
-    expect(html).toContain(apiErrorCopy({status:404,title:"Synthetic document missing"}, "ru"));
+  it.each([401, 403, 404])("blocks a cached document after definitive HTTP %s without falling back to another document", (errorStatus) => {
+    const html = render({ target: "error", errorStatus });
+    expect(html).toContain(apiErrorCopy({status:errorStatus,title:"Synthetic document missing"}, "ru"));
     expect(html).not.toContain("A.pdf");
     expect(html).not.toContain('<span>B.pdf</span>');
   });
@@ -105,4 +105,11 @@ describe("Analyzer document links across projects", () => {
     expect(html).toContain('<option value="a" selected="">A.pdf</option>');
     expect(html).toContain('<span>A.pdf</span>');
   });
+});
+
+it("keeps a cached deep-linked document scoped to its own project during metadata outage", () => {
+  const html = render({ target: "refresh-error" });
+  expect(html).toContain('<span>B.pdf</span>');
+  expect(html).toContain('<option value="b" selected="">B.pdf</option>');
+  expect(html).not.toContain("A.pdf");
 });

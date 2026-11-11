@@ -1,5 +1,6 @@
 "use client";
 import { formatNumber } from "@/lib/number-format";
+import { useAccessRefusal } from "./use-access-refusal";
 import { DisplayDate } from "./display-date";
 import { useI18n } from "./i18n-provider";
 import { enumLabel } from "@/lib/enum-label";
@@ -9,7 +10,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, USE_MOCKS } from "@/lib/api/client";
+import { api, ApiError, USE_MOCKS } from "@/lib/api/client";
 import type { ModelSuggestion, PendingReview, ReviewDecision, ReviewSession, SessionDecisionInput } from "@/lib/api/review-types";
 import { publicAnswer } from "@/lib/chat";
 import { citationHref } from "@/lib/chat";
@@ -23,6 +24,10 @@ import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 
 const sessionHref = (project: string, id?: string) => `/reviews?${new URLSearchParams({ project, ...(id ? { session: id } : {}) })}`;
+
+function sessionAccessRefused(error: unknown) {
+  return error instanceof ApiError && [401, 403, 404].includes(error.status);
+}
 
 function SessionWait() {
   const { locale } = useI18n();
@@ -74,15 +79,15 @@ export function ReviewSessionSummary({ session }: { session: ReviewSession }) {
     <div className="review-session-status" role="status">
       <h3><Badge tone={statusTone({ completed: "success", stalled: "danger", failed: "danger", starting: "warning", pending_decision: "warning" }, session.status)}>{enumLabel(text.statuses, session.status, t.ui.unknownStatus)}</Badge></h3>
       <dl className="review-progress">
-        <div><dt>{text.decisionsMade}</dt><dd>{session.progress.decisions_made}</dd></div>
-        <div><dt>{text.decisionsApplied}</dt><dd>{session.progress.decisions_applied}</dd></div>
-        <div><dt>{text.openCount}</dt><dd>{session.progress.open_in_queue}</dd></div>
+        <div><dt>{text.decisionsMade}</dt><dd>{formatNumber(session.progress.decisions_made)}</dd></div>
+        <div><dt>{text.decisionsApplied}</dt><dd>{formatNumber(session.progress.decisions_applied)}</dd></div>
+        <div><dt>{text.openCount}</dt><dd>{formatNumber(session.progress.open_in_queue)}</dd></div>
         <div><dt>{text.validation}</dt><dd>{session.progress.validation_status == null ? "—" : enumLabel(t.validation.runStatuses, session.progress.validation_status, t.ui.unknownStatus)}</dd></div>
       </dl>
     </div>
     {session.status === "starting" && <SessionStarting stage={session.progress.stage} />}
     {session.status === "failed" && <div role="alert" className="error">
-      <p>{text.failedNote}{session.error ? `: ${session.error}` : ""}</p>
+      <p>{text.failedNote}. {text.failedDetail}</p>
       {session.resumable && <p>{text.recoverFailed}</p>}
     </div>}
     {session.status === "stalled" && <p role="alert" className="error">{session.resumable
@@ -118,6 +123,7 @@ export function ReviewDecisionForm({ pending, projectId, busy, submit }: { pendi
   const [fieldId, setFieldId] = useState(pending.finding.field_ids[0] ?? "");
   const [error, setError] = useState<Error>();
   const heading = useRef<HTMLHeadingElement>(null);
+  const form = useRef<HTMLFormElement>(null);
   useEffect(() => { heading.current?.focus(); }, []);
   const fields = useQuery({
     queryKey: ["review-fields", projectId, pending.finding.id, pending.finding.version],
@@ -128,7 +134,8 @@ export function ReviewDecisionForm({ pending, projectId, busy, submit }: { pendi
     },
     enabled: decision === "correct", staleTime: 0,
   });
-  const field = fields.data?.find((f) => f.id === fieldId);
+  const accessRefusal = useAccessRefusal(["review-fields", projectId, pending.finding.id, pending.finding.version], fields.error);
+  const field = accessRefusal ? undefined : fields.data?.find((f) => f.id === fieldId);
   const expectedSeq = correctionFieldSeq(pending, fieldId);
   const correctionProblem = expectedSeq === undefined ? text.correctionSnapshotUnavailable : field && field.review_seq !== expectedSeq ? text.correctionSnapshotChanged : null;
   const correctionBlocked = !field || fields.isFetching || fields.isError || !!correctionProblem;
@@ -137,7 +144,7 @@ export function ReviewDecisionForm({ pending, projectId, busy, submit }: { pendi
     <FindingSummary finding={{ ...pending.finding, evidence: pending.evidence, affected_field_ids: pending.finding.field_ids }} />
     {pending.model_suggestion && <ReviewSuggestion suggestion={pending.model_suggestion} />}
     {!pending.finding.field_ids.length && <p className="small muted">{text.noCorrection}</p>}
-    <form className="form-stack" onSubmit={(event) => {
+    <form ref={form} tabIndex={-1} aria-label={text.pending} className="form-stack" onSubmit={(event) => {
       event.preventDefault();
       if (busy || (decision === "correct" && correctionBlocked)) return;
       const data = new FormData(event.currentTarget);
@@ -154,11 +161,20 @@ export function ReviewDecisionForm({ pending, projectId, busy, submit }: { pendi
         {decision === "correct" && <>
           <label>{text.field}<select id="review-field" name="review-field" value={fieldId} onChange={(event) => { setFieldId(event.target.value); setError(undefined); }}>
             {pending.finding.field_ids.map((id) => {
-              const candidate = fields.data?.find((f) => f.id === id);
+              const candidate = accessRefusal ? undefined : fields.data?.find((f) => f.id === id);
               return <option key={id} value={id}>{candidate ? (enumLabel(t.fields, candidate.field_name, t.ui.unknownField)) : id}</option>;
             })}
           </select></label>
-          {correctionProblem ? <p role="alert" className="error">{correctionProblem}</p> : fields.isPending ? <Loading /> : fields.isError ? <ErrorState error={fields.error} retry={fields.refetch} /> : field ? <FieldValueInputs key={`${field.id}:${field.review_seq}`} type={field.value_type} value={field.current_value} /> : <p role="alert" className="error">{text.invalidCorrection}</p>}
+          {(accessRefusal || fields.isError) && <>
+            {field && <p role="status">{t.analyzer.fieldsRefreshUncertain}</p>}
+            <ErrorState error={accessRefusal ?? fields.error} retry={() => {
+              // The retry control disappears after success; keep keyboard focus
+              // on the retained form before starting the read.
+              form.current?.focus();
+              void fields.refetch();
+            }} />
+          </>}
+          {accessRefusal ? null : correctionProblem ? <p role="alert" className="error">{correctionProblem}</p> : fields.isPending ? <Loading /> : field ? <FieldValueInputs key={`${field.id}:${field.review_seq}`} type={field.value_type} value={field.current_value} /> : !fields.isError && <p role="alert" className="error">{text.invalidCorrection}</p>}
           <p className="small muted">{text.correctionNote}</p>
         </>}
         <label>{text.comment}<textarea name="comment" maxLength={2000} rows={3} /></label>
@@ -175,8 +191,10 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
   const router = useRouter();
   const client = useQueryClient();
   const [restore, setRestore] = useState("");
+  const [accessError, setAccessError] = useState<unknown>(null);
   // One action owns both its request and reconciliation, including the event
   // batch before React renders disabled controls.
+  const section = useRef<HTMLElement>(null);
   const sending = useRef(false);
   const mounted = useRef(false);
   useEffect(() => {
@@ -187,12 +205,21 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
   // One idempotency key per user click; kept across failed retries, dropped on success.
   const startKey = useRef<string | null>(null);
   const query = useQuery({
-    queryKey, queryFn: () => api.reviewSession(sessionId), enabled: !!sessionId,
+    queryKey, queryFn: async () => {
+      try {
+        const session = await api.reviewSession(sessionId);
+        setAccessError(null);
+        return session;
+      } catch (error) {
+        if (sessionAccessRefused(error)) setAccessError(error);
+        throw error;
+      }
+    }, enabled: !!sessionId,
     staleTime: 0, refetchOnWindowFocus: false, retry: false,
     refetchIntervalInBackground: true,
     refetchInterval: (q) => {
       // Stateless backoff keyed on completed fetches, so repeated evaluations do not skip steps.
-      if (q.state.data?.status !== "starting") return false;
+      if (accessError || sessionAccessRefused(q.state.error) || q.state.data?.status !== "starting") return false;
       return startingPollDelay(Math.max(0, q.state.dataUpdateCount - 1));
     },
   });
@@ -232,11 +259,16 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
     onSettled: () => { sending.current = false; },
   });
   const wrongProject = query.data && query.data.project_id !== projectId;
+  // A definitive refusal invalidates visibility of the cached checkpoint,
+  // including its history/report and recovery actions. Transient failures still
+  // retain mounted drafts; only a successful read restores refused content.
+  const accessRefused = !!accessError || sessionAccessRefused(query.error);
   const active = (query.data?.status === "pending_decision" && !wrongProject) || start.data?.status === "pending_decision";
   const busy = start.isPending || resume.isPending || recover.isPending || query.isFetching;
+  const decisionBlocked = busy || query.isError;
   const startBlocked = busy || !!active || query.data?.status === "starting" || start.data?.status === "starting" || (!!sessionId && (!query.data || query.isError));
   const linkedSessionId = sessionId || start.data?.session_id;
-  return <section className="panel review-session" aria-label={text.title} aria-busy={busy}>
+  return <section ref={section} tabIndex={-1} className="panel review-session" aria-label={text.title} aria-busy={busy}>
     <h2>{text.title}</h2><p>{text.description}</p><p className="small muted">{USE_MOCKS ? text.mockNote : text.startNote}</p>
     <div className="validation-actions">
       <Button onClick={() => {
@@ -255,11 +287,18 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
     </form>}
     <ApiProblem error={start.error} />
     {(reviewRoutesUnavailable(start.error) || reviewRoutesUnavailable(query.error)) && <p className="error" role="alert">{text.unavailable}</p>}
-    {sessionId && (query.isPending ? <Loading /> : query.isError ? <ErrorState error={query.error} retry={query.refetch} /> : wrongProject ? <p role="alert" className="error">{text.wrongProject}</p> : query.data && <>
+    {sessionId && query.isError && <>
+      {query.data && !wrongProject && !accessRefused && <p role="status">{text.refreshUncertain}</p>}
+      <ErrorState error={query.error} retry={() => {
+        section.current?.focus();
+        void query.refetch();
+      }} />
+    </>}
+    {sessionId && !accessRefused && (query.isPending ? <Loading /> : wrongProject ? <p role="alert" className="error">{text.wrongProject}</p> : query.data && <>
       <p className="small muted">{text.sessionId}: <code>{query.data.session_id}</code></p>
       <ReviewSessionSummary session={query.data} />
-      {(query.data.status === "stalled" || query.data.status === "failed") && query.data.resumable === true && <Button disabled={busy} onClick={() => {
-        if (sending.current || busy || wrongProject) return;
+      {(query.data.status === "stalled" || query.data.status === "failed") && query.data.resumable === true && <Button disabled={decisionBlocked} onClick={() => {
+        if (sending.current || decisionBlocked || wrongProject) return;
         sending.current = true;
         recover.mutate();
       }}>{recover.isPending ? (locale === "kk" ? "Қалпына келтірілуде…" : "Восстановление…") : (locale === "kk" ? "Сессияны қалпына келтіру" : "Восстановить сессию")}</Button>}
@@ -268,8 +307,8 @@ function SessionController({ projectId, sessionId }: { projectId: string; sessio
       {resume.error && <p role="alert">{text.reloadError}</p>}
       {query.data.pending && query.data.status === "pending_decision" && <ReviewDecisionForm
         key={`${query.data.pending.finding.id}:${query.data.pending.finding.version}:${JSON.stringify(query.data.pending.finding.field_seqs)}:${query.data.history.length}`}
-        pending={query.data.pending} projectId={projectId} busy={busy} submit={(input, snapshot) => {
-          if (sending.current || busy || !active) return;
+        pending={query.data.pending} projectId={projectId} busy={decisionBlocked} submit={(input, snapshot) => {
+          if (sending.current || decisionBlocked || !active) return;
           sending.current = true;
           resume.mutate({ input, snapshot });
         }}

@@ -139,6 +139,25 @@ describe("PDF navigation with live Analyzer rerenders", () => {
     await show({ evidence: { ...evidence, bbox: [...evidence.bbox] } });
     expect(pageNumber()).toBe("Страница 2");
   });
+  it.each(["ru", "kk"] as const)("respects reduced motion on source selection and reselection in %s", async (locale) => {
+    const matchMedia = vi.fn().mockReturnValue({ matches: true });
+    vi.stubGlobal("matchMedia", matchMedia);
+    await show({ selectionKey: 1 }, locale);
+    expect(matchMedia).toHaveBeenCalledWith("(prefers-reduced-motion: reduce)");
+    expect(HTMLElement.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "center", inline: "center", behavior: "instant" });
+    expect(document.activeElement).toBe(container.querySelector(".pdf-highlight"));
+    const zoom = container.querySelector<HTMLButtonElement>(`button[aria-label="${dictionaries[locale].pdf.zoomIn}"]`)!;
+    zoom.focus();
+    const calls = vi.mocked(HTMLElement.prototype.scrollIntoView).mock.calls.length;
+    await click(dictionaries[locale].pdf.zoomIn);
+    expect(document.activeElement).toBe(zoom);
+    expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledTimes(calls);
+    // Read the current preference on each deliberate selection, not only on mount.
+    matchMedia.mockReturnValue({ matches: false });
+    await show({ selectionKey: 2 }, locale);
+    expect(HTMLElement.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "center", inline: "center", behavior: "smooth" });
+    expect(document.activeElement).toBe(container.querySelector(".pdf-highlight"));
+  });
   it("does not steal focus when equivalent evidence is recreated", async () => {
     await show();
     const next = container.querySelector<HTMLButtonElement>(`button[aria-label="${dictionaries.ru.pdf.next}"]`)!;
@@ -274,6 +293,66 @@ describe("PDF navigation with live Analyzer rerenders", () => {
     await click(dictionaries.ru.pdf.next);
     await show({ evidence: undefined, sourcePage: 2 });
     expect(pageNumber()).toBe("Страница 3");
+  });
+  it.each(["ru", "kk"] as const)("focuses page-only sources once, preserving manual controls in %s", async (locale) => {
+    vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: true }));
+    const props = { evidence: undefined, sourcePage: 2, selectionKey: 1 };
+    await show(props, locale);
+    const canvas = container.querySelector("canvas")!;
+    expect(document.activeElement).toBe(canvas);
+    expect(canvas.getAttribute("aria-label")).toBe(`${dictionaries[locale].pdf.page} 2`);
+    expect(HTMLElement.prototype.scrollIntoView).toHaveBeenLastCalledWith({ block: "center", inline: "center", behavior: "instant" });
+    expect(container.querySelector(".pdf-highlight")).toBeNull();
+    const zoom = container.querySelector<HTMLButtonElement>(`button[aria-label="${dictionaries[locale].pdf.zoomIn}"]`)!;
+    zoom.focus();
+    vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
+    await click(dictionaries[locale].pdf.zoomIn);
+    await show({ ...props }, locale);
+    expect(document.activeElement).toBe(zoom);
+    expect(HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled();
+    await click(dictionaries[locale].pdf.next);
+    const previous = container.querySelector<HTMLButtonElement>(`button[aria-label="${dictionaries[locale].pdf.previous}"]`)!;
+    previous.focus();
+    await click(dictionaries[locale].pdf.previous);
+    expect(document.activeElement).toBe(previous);
+    expect(HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled();
+    await show({ ...props, selectionKey: 2 }, locale);
+    expect(document.activeElement).toBe(canvas);
+    expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+  it.each(["ru", "kk"] as const)("waits for page-only source paint before focusing in %s", async (locale) => {
+    await show({ evidence: undefined }, locale);
+    const pending = deferred<void>();
+    pdf.render.mockImplementationOnce(() => ({ promise: pending.promise, cancel: pdf.cancel }));
+    const zoom = container.querySelector<HTMLButtonElement>(`button[aria-label="${dictionaries[locale].pdf.zoomIn}"]`)!;
+    zoom.focus();
+    vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
+    await show({ evidence: undefined, sourcePage: 2 }, locale);
+    expect(document.activeElement).toBe(zoom);
+    expect(HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled();
+    await act(async () => pending.resolve());
+    expect(document.activeElement).toBe(container.querySelector("canvas"));
+    expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+  it.each([undefined, 0, 4])("does not focus an unselected or unavailable page-only source %j", async (sourcePage) => {
+    await show();
+    const zoom = container.querySelector<HTMLButtonElement>(`button[aria-label="${dictionaries.ru.pdf.zoomIn}"]`)!;
+    zoom.focus();
+    vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
+    await show({ evidence: undefined, sourcePage });
+    expect(document.activeElement).toBe(zoom);
+    expect(HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled();
+  });
+  it("does not focus a page-only source whose paint failed", async () => {
+    await show();
+    const zoom = container.querySelector<HTMLButtonElement>(`button[aria-label="${dictionaries.ru.pdf.zoomIn}"]`)!;
+    zoom.focus();
+    vi.mocked(HTMLElement.prototype.scrollIntoView).mockClear();
+    pdf.render.mockImplementationOnce(() => ({ promise: Promise.reject(new Error("Synthetic paint failure")), cancel: pdf.cancel }));
+    await show({ evidence: undefined, sourcePage: 2 });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(dictionaries.ru.pdf.error);
+    expect(document.activeElement).toBe(zoom);
+    expect(HTMLElement.prototype.scrollIntoView).not.toHaveBeenCalled();
   });
   it("hides the old original immediately when the file changes", async () => {
     await show();

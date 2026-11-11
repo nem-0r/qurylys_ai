@@ -9,41 +9,57 @@ import { LocalePreview } from "./i18n-provider";
 import { dictionaries, type Locale } from "@/lib/locale-store";
 import { AnalyzerDocument } from "./analyzer-page";
 import { PdfViewer } from "./pdf-viewer";
+import type { ExtractedField } from "@/lib/api/types";
 import type { CitationLocation } from "@/lib/chat";
 
 vi.mock("./use-document-source", () => ({ useDocumentSource: () => ({ source: { url: "/synthetic.pdf" }, retry: vi.fn() }) }));
 vi.mock("./pdf-viewer", () => ({ PdfViewer: vi.fn(() => null) }));
 
-function render({ kind = "boq", state = "success", jobStatus = "COMPLETED", cancelRequested = false, jobsError = false, linkedRow = false, lineId, source = {}, pageMetadata = pages, pagesError = false, fieldId = null, fieldsState = "success", locale = "ru" }: {
+function render({ kind = "boq", state = "success", jobStatus = "COMPLETED", cancelRequested = false, jobsError = false, jobErrorStatus, linkedRow = false, lineId, source = {}, pageMetadata = pages, pagesError = false, fieldId = null, fieldsState = "success", cachedFields = [], locale = "ru", boqCache = "rows" }: {
   kind?: string; state?: "success" | "error" | "pending";
-  jobStatus?: import("@/lib/api/types").JobStatus; cancelRequested?: boolean; jobsError?: boolean; linkedRow?: boolean; lineId?: string;
+  jobStatus?: import("@/lib/api/types").JobStatus; cancelRequested?: boolean; jobsError?: boolean; jobErrorStatus?: number; linkedRow?: boolean; lineId?: string;
   fieldId?: string | null; fieldsState?: "success" | "pending" | "error"; locale?: Locale;
-  source?: CitationLocation; pageMetadata?: import("@/lib/api/types").DocumentPage[]; pagesError?: boolean;
+  cachedFields?: ExtractedField[]; source?: CitationLocation; pageMetadata?: import("@/lib/api/types").DocumentPage[]; pagesError?: boolean;
+  boqCache?: "rows" | "empty" | "none";
 } = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
   const id = "doc";
   const job = { id: "job", status: jobStatus, cancel_requested: cancelRequested, document_id: id };
   client.setQueryData(["jobs", id], [job]);
   if (jobsError) client.getQueryCache().find({ queryKey: ["jobs", id] })!.setState({ status: "error", error: new Error("jobs unavailable") });
   client.setQueryData(["job", job.id], job);
+  if (jobErrorStatus) client.getQueryCache().find({ queryKey: ["job", job.id] })!.setState({ status: "error", error: new ApiError(jobErrorStatus, { status: jobErrorStatus, title: "Synthetic job failure" }) });
   client.setQueryData(["document", id], { id, doc_type: kind, filename_original: "synthetic-boq.pdf" });
   client.setQueryData(["pages", id, job.id, job.status], pageMetadata);
   if (pagesError) client.getQueryCache().find({ queryKey: ["pages", id, job.id, job.status] })!.setState({ status: "error", error: new ApiError(503, { status: 503, title: "Metadata unavailable" }) });
   const fieldsKey = ["fields", id, job.id, job.status];
   if (fieldsState !== "pending") {
-    client.setQueryData(fieldsKey, []);
+    client.setQueryData(fieldsKey, cachedFields);
     if (fieldsState === "error") client.getQueryCache().find({ queryKey: fieldsKey })!.setState({ status: "error", error: new Error("Synthetic unavailable") });
   }
   const key = ["boq-lines", id, job.id, job.status];
   if (state !== "pending") {
     client.setQueryData(key, { extraction_run_id: "run", lines: linkedRow ? Array.from({ length: 205 }, (_, i) => ({ ...line, id: `row-${i}`, row_index: i, description: `Synthetic row ${i}` })) : [line] });
-    if (state === "error") client.getQueryCache().find({ queryKey: key })!.setState({ status: "error", error: new ApiError(503, { status: 503, title: "BoQ temporarily unavailable" }) });
+    if (boqCache === "empty") client.setQueryData(key, { extraction_run_id: "run", lines: [] });
+    if (state === "error") client.getQueryCache().find({ queryKey: key })!.setState({ ...(boqCache === "none" ? { data: undefined } : {}), status: "error", error: new ApiError(503, { status: 503, title: "BoQ temporarily unavailable" }) });
   }
   const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(LocalePreview, { locale }, createElement(AnalyzerDocument, { id, fieldId, lineId, source }))));
   client.clear();
   return html;
 }
 describe("Analyzer BoQ integration", () => {
+  it.each(["ru", "kk"] as const)("does not call a failed BoQ read an empty extraction in %s", (locale) => {
+    const t = dictionaries[locale];
+    for (const boqCache of ["empty", "none"] as const) {
+      const html = render({ locale, state: "error", boqCache });
+      expect(html).toContain(t.common.retry);
+      expect(html).not.toContain(t.boq.noRows);
+      expect(html).not.toContain(t.boq.notProcessed);
+      expect(html).not.toContain('class="field-card boq-line');
+      if (boqCache === "none") expect(html).not.toContain(t.analyzer.boqRefreshUncertain);
+      else expect(html).toContain(t.analyzer.boqRefreshUncertain);
+    }
+  });
   it.each([
     { page: 2 },
     { page: 2, bbox: [0, 0, 99999, 99999] as const },
@@ -143,4 +159,25 @@ describe("Analyzer stale source links", () => {
       expect(html).not.toContain(dictionaries.ru.analyzer.linkedFieldMissing);
     }
   });
+});
+
+it.each(["ru", "kk"] as const)("retains cached contract cards after failed field refresh in %s", (locale) => {
+  const field = { id: "cached", field_name: "contract_number", current_value: "SYNTHETIC-CACHED", normalized_value: "SYNTHETIC-CACHED", raw_value: "SYNTHETIC-CACHED", value_type: "string", candidate_value: null, evidence: [], evidence_status: "not_found", method: "rule", validation_status: "unchecked", review_seq: 0, reviews: [] } as unknown as ExtractedField;
+  const html = render({ kind: "contract", fieldsState: "error", cachedFields: [field], locale });
+  expect(html).toContain("SYNTHETIC-CACHED");
+  expect(html).toContain(dictionaries[locale].common.retry);
+});
+
+
+it.each([401, 403])("blocks the analyzer on job HTTP %s while keeping a missing individual job distinct", (jobErrorStatus) => {
+  const denied = render({ jobErrorStatus });
+  expect(denied).not.toContain("Құрылыс");
+  expect(denied).not.toContain("analyzer-document-bar");
+  expect(denied).toContain(apiErrorCopy({ status: jobErrorStatus, title: "Synthetic job failure" }, "ru"));
+});
+
+it("retains document results when only an individual processing job is missing", () => {
+  const html = render({ jobErrorStatus: 404 });
+  expect(html).toContain("Құрылыс");
+  expect(html).toContain("analyzer-document-bar");
 });

@@ -325,3 +325,101 @@ position. Fixed by returning focus to the category filter; RU/KK regressions fai
 before the fix and now pass. GET-only mounted UI checks against the current local
 6123-finding snapshot also pass. This is UI behavior evidence, not extraction accuracy
 or native-browser/mobile acceptance. See .orchestrator/codex_reports/20261106T211818Z.md.
+
+### UI follow-up — 2026-11-07T08:53:04Z
+
+Failed final history-page retry now preserves keyboard position, with RU/KK
+fault-injection regressions. Ordinary3100 retained12 GET-only corpus UI checks
+and14 HTTP checks. The retry failure itself is synthetic evidence; no extraction
+accuracy or native-browser/mobile acceptance claim. See
+.orchestrator/codex_reports/20261107T085304Z.md.
+
+### UI follow-up — 2026-11-07T09:00:26Z
+
+Validation row labels now agree with analyzer's one-based row labels; stored API
+indices remain zero-based. Two RU/KK checks against actual linked finding/BoQ IDs
+confirm identity, within16 GET-only corpus UI checks each on ordinary and new
+builds. This is display consistency evidence, not extraction accuracy or native
+browser/mobile acceptance. See .orchestrator/codex_reports/20261107T090026Z.md.
+
+
+### UI follow-up — finding decision drafts (2026-11-07T09:11:24Z)
+
+Finding drafts no longer silently adopt newer query versions. RU/KK warning and
+explicit new-decision action prevent old comments from being sent for a changed
+state; comments survive unchanged GET refreshes. Two added GET-only real-finding
+checks passed within20corpus DOM checks on each ordinary/new runtime. Concurrent
+updates are synthetic component tests; no live findings were modified. This is UI
+regression evidence, not extraction accuracy or native-browser acceptance.
+
+### UI follow-up — 2026-11-07T09:16:25Z
+
+Finding review preserves the displayed snapshot, comment and keyboard position
+after a failed detail refresh; RU/KK notice blocks decisions until a successful
+GET. GET-only checks against actual finding DTOs passed in both locales, with
+failed delivery explicitly injected. No corpus decisions, processing or validation
+were repeated. This is UI resilience evidence (jsdom), not extraction accuracy
+or native browser acceptance. See `.orchestrator/codex_reports/20261107T091625Z.md`.
+
+### UI follow-up — 2026-11-07T09:25:30Z
+
+Session correction forms now preserve cached values and keyboard focus after a
+failed field refresh, with RU/KK notice and correction submission blocked until
+successful GET. Both locales passed with actual contract field DTOs, a synthetic
+unsent session checkpoint and an injected read failure. The project scan was
+restricted to one actual document for this diagnostic. No corpus writes or
+model calls; jsdom evidence, not accuracy or native-browser acceptance.
+See `.orchestrator/codex_reports/20261107T092530Z.md`.
+
+### UI follow-up — 2026-11-07T09:46:34Z
+
+Cached later/filtered validation pages now retain cards and unsaved decision drafts
+after failed background reads. RU/KK checks load an actual later page through the
+BFF and inject a failed GET, preserving card/focus through retry.30GET-onlycorpus
+DOM checks passed each ordinary/new runtime. No corpus mutations; this is UI
+resilience evidence, not extraction accuracy or native mobile/browser acceptance.
+See `.orchestrator/codex_reports/20261107T094634Z.md`.
+
+### UI resilience follow-up — 2026-11-07T09:51:01Z
+
+GET-only local-corpus UI checks exposed another draft-loss path: a temporary
+failure reading document metadata unmounted the analyzer, including cached BoQ
+pagination and open correction inputs. Network/5xx failures now retain that
+state with RU/KK notice/retry; definitive401/403/404 still block access.32corpus
+DOM checks and14HTTP checks passed on each ordinary3100 and isolated3120 build.
+Fault injection was synthetic; source components used actual local DTOs. This is
+UI resilience evidence, not extraction accuracy or native/mobile/PDF-pixel proof.
+See `.orchestrator/codex_reports/20261107T095101Z.md` for commands and limits.
+
+
+### UI follow-up — 2026-11-07T10:01:51Z
+
+Validation cached snapshots now hide findings, run metadata, totals and filter
+facets after definitive project/page401/403/404; successful GET restores the
+same cursor. Linked-finding401/403 hide cached content;404 remains missing-finding
+semantics. Transient errors still preserve drafts/filter/focus. Local GET-only
+RU/KK checks with actual corpus DTOs and injected failures passed (36component
+checks and14HTTP checks each ordinary/isolated build). No corpus reprocessing,
+new validation, live review, model call or accuracy measurement. Native/mobile/
+PDF-pixel acceptance remains unverified. Report:20261107T100151Z.md.
+
+### UI follow-up — 2026-11-07T10:12:31Z
+
+Mounted analyzer and validation snapshots now remain hidden when a definitive
+read refusal is followed by a failed server retry; only a successful read of the
+same query restores visibility.36GET-only local corpus DOM checks passed per
+ordinary and isolated build endpoint, including injected refusal→503→success
+sequences. Faults are synthetic and PDF painting simulated; no new extraction,
+validation, accuracy measurements or native browser acceptance are claimed.
+Details: `.orchestrator/codex_reports/20261107T101231Z.md`.
+
+## 2026-11-07T10:24:08Z — localized unknown schema
+- Unknown BoQ table schema now uses a safe RU/KK label; 6 pre-fix counterexamples,
+  43 focused /1199 full tests passed+2skipped;lint/types/isolatedbuild passed.
+-40GET-onlycorpusDOM+14HTTP each3100/new3120 passed; new metadata synthetic.
+  Initial fixture removed unrelated flags; corrected to preserve them. Native/
+  compiled-client/mobile/PDFpixels remain unverified after prior browser denial.
+- No reprocess/validation/backend/models/corpus changes. Fieldreason DTO absent;
+  existing safe-reason/stagenote/packagefingerprint handoffs remain pending.
+  Owned3120closed;3100retained;build.next-schema-fallback awaits promotion.
+  Report20261107T102408Z.md; fullqueue/humangates/21originals remain;noGOAL_DONE.

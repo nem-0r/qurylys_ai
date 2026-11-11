@@ -77,10 +77,11 @@ describe("review session action lifecycle", () => {
     expect(container.querySelector(".review-pending")).not.toBeNull();
     expect(container.textContent).not.toContain("Восстановить сессию");
   });
-  it("offers recovery and shows the error for resumable failed sessions", async () => {
+  it("offers recovery with a localized message for resumable failed sessions", async () => {
     read.mockResolvedValue({ ...initial, status: "failed", pending: null, resumable: true, error: "model crashed" });
     await show("project-a", "session-a");
-    expect(container.textContent).toContain("model crashed");
+    expect(container.textContent).not.toContain("model crashed");
+    expect(container.textContent).toContain("Сервер не смог завершить запуск сессии.");
     expect(button("Восстановить сессию")).toBeTruthy();
   });
   it("polls while starting and stops once the session leaves starting", async () => {
@@ -215,7 +216,9 @@ describe("review session action lifecycle", () => {
     read.mockResolvedValueOnce(initial).mockRejectedValueOnce(new Error("Synthetic read failed"));
     resume.mockRejectedValueOnce(new Error("Synthetic lost response"));
     await show("project-a", "session-a"); await act(async () => submit()); await flush();
-    expect(container.querySelector(".review-pending")).toBeNull();
+    expect(container.querySelector(".review-pending")).not.toBeNull();
+    expect(container.querySelector("fieldset")?.disabled).toBe(true);
+    await act(async () => submit()); expect(resume).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain(apiErrorCopy(undefined, "ru"));
     read.mockResolvedValue(completed);
     await act(async () => button(dictionaries.ru.reviewSession.refresh).click()); await flush();
@@ -238,5 +241,78 @@ describe("review session action lifecycle", () => {
     expect(container.querySelector("fieldset")?.disabled).toBe(true);
     await act(async () => response.resolve(completed)); await flush();
     expect(resume).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe.each(["ru", "kk"] as const)("%s cached session read failure", (locale) => {
+  it.each(["unchanged", "completed"] as const)("retains comment and fences submission until %s authoritative retry", async (result) => {
+    const text = dictionaries[locale];
+    await show("project-a", "session-a", locale);
+    const comment = container.querySelector<HTMLTextAreaElement>('textarea[name="comment"]')!;
+    comment.value = "Synthetic retained draft"; comment.focus();
+    read.mockRejectedValueOnce(new Error("Synthetic failed GET"));
+    await act(async () => { await client.refetchQueries({ queryKey: ["review-session", "project-a", "session-a"] }); }); await flush();
+    expect(container.querySelector('textarea[name="comment"]')).toBe(comment);
+    expect(comment.value).toBe("Synthetic retained draft");
+    expect(container.textContent).toContain(text.reviewSession.refreshUncertain);
+    expect(document.activeElement).toBe(comment);
+    expect(container.querySelector("fieldset")?.disabled).toBe(true);
+    await act(async () => submit()); expect(resume).not.toHaveBeenCalled();
+    const response = deferred<ReviewSession>(); read.mockReturnValueOnce(response.promise);
+    const retry = button(text.common.retry); retry.focus();
+    await act(async () => retry.click()); await flush();
+    expect(container.querySelector('textarea[name="comment"]')).toBe(comment);
+    await act(async () => submit()); expect(resume).not.toHaveBeenCalled();
+    await act(async () => response.resolve(result === "unchanged" ? initial : completed)); await flush();
+    expect(document.activeElement).toBe(container.querySelector(".review-session"));
+    if (result === "unchanged") {
+      expect(container.querySelector('textarea[name="comment"]')).toBe(comment);
+      expect(comment.value).toBe("Synthetic retained draft");
+      expect(container.querySelector("fieldset")?.disabled).toBe(false);
+      await act(async () => submit()); await flush();
+      expect(resume).toHaveBeenCalledExactlyOnceWith("session-a", expect.objectContaining({ comment: "Synthetic retained draft" }));
+    } else {
+      expect(container.querySelector(".review-pending")).toBeNull();
+      expect(resume).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe.each(["ru", "kk"] as const)("%s definitive session read refusal", (locale) => {
+  it.each([401, 403, 404])("hides cached decisions after HTTP %s until a successful retry", async (status) => {
+    await show("project-a", "session-a", locale);
+    expect(container.textContent).toContain("Synthetic finding A");
+    read.mockRejectedValue(new ApiError(status, { status, title: "Synthetic refused GET" }));
+    await act(async () => { await client.refetchQueries({ queryKey: ["review-session", "project-a", "session-a"] }); }); await flush();
+    expect(container.querySelector(".review-pending")).toBeNull();
+    expect(container.querySelector(".review-session-status")).toBeNull();
+    expect(container.querySelector(".finding-history")).toBeNull();
+    expect(container.textContent).not.toContain("Synthetic finding A");
+    expect(container.textContent).not.toContain(dictionaries[locale].reviewSession.refreshUncertain);
+    expect(button(dictionaries[locale].reviewSession.start).disabled).toBe(true);
+    expect(resume).not.toHaveBeenCalled();
+    // A failed retry must not reveal the cached snapshot again.
+    read.mockRejectedValueOnce(new ApiError(503, { status: 503, title: "Synthetic unavailable retry" }));
+    await act(async () => button(dictionaries[locale].common.retry).click()); await flush();
+    expect(container.querySelector(".review-pending")).toBeNull();
+    const response = deferred<ReviewSession>(); read.mockReturnValueOnce(response.promise);
+    await act(async () => button(dictionaries[locale].common.retry).click()); await flush();
+    expect(container.querySelector(".review-pending")).toBeNull();
+    await act(async () => response.resolve(initial)); await flush();
+    expect(container.querySelector(".review-pending")).not.toBeNull();
+    expect(container.querySelector("fieldset")?.disabled).toBe(false);
+    expect(resume).not.toHaveBeenCalled();
+  });
+  it.each([401, 403, 404])("hides a recoverable checkpoint after HTTP %s", async (status) => {
+    read.mockResolvedValue({ ...initial, status: "stalled", pending: null, resumable: true });
+    const recover = vi.spyOn(api, "recoverReview");
+    await show("project-a", "session-a", locale);
+    expect(container.querySelector(".review-session-status")).not.toBeNull();
+    read.mockRejectedValue(new ApiError(status, { status, title: "Synthetic refused GET" }));
+    await act(async () => { await client.refetchQueries({ queryKey: ["review-session", "project-a", "session-a"] }); }); await flush();
+    expect(container.querySelector(".review-session-status")).toBeNull();
+    expect(container.textContent).not.toContain(locale === "kk" ? "Сессияны қалпына келтіру" : "Восстановить сессию");
+    expect(recover).not.toHaveBeenCalled();
   });
 });

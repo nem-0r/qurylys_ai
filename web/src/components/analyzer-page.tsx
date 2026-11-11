@@ -3,13 +3,13 @@ import { formatNumber } from "@/lib/number-format";
 import { useI18n } from "./i18n-provider";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { useJob } from "@/lib/api/polling";
 import { ApiProblem } from "./api-problem";
 import { JobControls } from "./job-progress";
-import { api } from "@/lib/api/client";
+import { api, ApiError } from "@/lib/api/client";
 import { locatedFieldEvidence } from "@/lib/evidence";
 import { cacheJob, isActiveJob } from "@/lib/jobs";
 import type { PdfEvidence } from "@/lib/bbox";
@@ -27,6 +27,13 @@ import { BoqLines } from "./boq-lines";
 import { boqSources } from "@/lib/boq";
 import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
 import { Button } from "./ui/button";
+import { useAccessRefusal } from "./use-access-refusal";
+// Definitive client/auth/not-found responses invalidate access to the cached view.
+// A transport/server outage can retain cached document metadata and local drafts.
+function blockingDocumentError(error: Error | null): boolean {
+  return error instanceof ApiError && error.status < 500;
+}
+
 export function AnalyzerDocument({
   id,
   fieldId,
@@ -39,6 +46,7 @@ export function AnalyzerDocument({
   source: CitationLocation;
 }) {
   const { t, locale } = useI18n();
+  const resultsPanel = useRef<HTMLElement>(null);
   const client = useQueryClient();
   const reprocess = useMutation({
     mutationFn: (withLlm: boolean) => api.reprocess(id, withLlm ? ["rule", "llm"] : ["rule"]),
@@ -59,7 +67,6 @@ export function AnalyzerDocument({
     queryKey: ["document", id],
     queryFn: () => api.document(id),
   });
-  const original = useDocumentSource(document.data);
   const fields = useQuery({
     queryKey: ["fields", id, job.data?.id, job.data?.status],
     queryFn: () => api.fields(id),
@@ -68,6 +75,21 @@ export function AnalyzerDocument({
     queryKey: ["boq-lines", id, job.data?.id, job.data?.status],
     queryFn: () => api.boqLines(id),
   });
+  // Any document-scoped endpoint can observe revoked access or removal before
+  // metadata refreshes. Do not keep rendering cached results/PDF after that reply.
+  // A missing individual job is different: it does not mean the document is gone.
+  const documentRefusal = useAccessRefusal(["document", id], document.error);
+  const fieldsRefusal = useAccessRefusal(["fields", id, job.data?.id, job.data?.status], fields.error);
+  const boqRefusal = useAccessRefusal(["boq-lines", id, job.data?.id, job.data?.status], boq.error);
+  const pagesRefusal = useAccessRefusal(["pages", id, job.data?.id, job.data?.status], pages.error);
+  const jobsRefusal = useAccessRefusal(["jobs", id], jobs.error);
+  const jobRefusal = useAccessRefusal(["job", jobs.data?.[0]?.id], job.error, false);
+  const denied = [
+    { query: document, error: documentRefusal }, { query: fields, error: fieldsRefusal },
+    { query: boq, error: boqRefusal }, { query: pages, error: pagesRefusal },
+    { query: jobs, error: jobsRefusal }, { query: job, error: jobRefusal },
+  ].find((entry) => entry.error);
+  const original = useDocumentSource(denied ? undefined : document.data);
   const snapshot = `${job.data?.id}:${job.data?.status}:${boq.data?.extraction_run_id}`;
   const [selected, setSelected] = useState<{
     id: string;
@@ -93,8 +115,9 @@ export function AnalyzerDocument({
   const evidence = currentSelection ? currentSelection.evidence :
     source.page !== undefined ? citationEvidence(source, pages.data) :
     linkedSource?.evidence ?? (initialEvidence ? toPdf(initialEvidence) : undefined);
+  if (denied) return <ErrorState retry={denied.query.refetch} error={denied.query.error ?? denied.error} />;
   if (document.isPending) return <Loading />;
-  if (document.isError)
+  if (document.isError && (!document.data || blockingDocumentError(document.error)))
     return <ErrorState retry={document.refetch} error={document.error} />;
   const showBoq = document.data.doc_type === "boq" || !!boq.data?.lines.length;
   return (
@@ -131,6 +154,13 @@ export function AnalyzerDocument({
           </Button>
         </div>
       </div>
+      {document.isError && <>
+        <p role="status">{t.analyzer.documentRefreshUncertain}</p>
+        <ErrorState error={document.error} retry={() => {
+          resultsPanel.current?.focus();
+          return document.refetch();
+        }} />
+      </>}
       {jobs.isError && <ErrorState retry={jobs.refetch} error={jobs.error} />}
       {jobs.isPending && <Loading />}
       {job.data ? <JobControls key={job.data.id} job={job.data} pollError={job.error} retry={job.refetch} showAnalyzerLink={false} /> :
@@ -158,11 +188,19 @@ export function AnalyzerDocument({
             pages={pages.data}
           /></ComponentBoundary>
         ) : <Loading />}
-        <section className="fields-panel" aria-label={showBoq ? t.boq.title : t.analyzer.fields}>
+        <section ref={resultsPanel} tabIndex={-1} className="fields-panel" aria-label={showBoq ? t.boq.title : t.analyzer.fields}>
           {showBoq && <>
             <div className="fields-title"><h2>{t.boq.title}</h2><span className="count">{formatNumber(boq.data?.lines.length)}</span></div>
-            {boq.isPending ? <Loading /> : boq.isError ? <ErrorState retry={boq.refetch} error={boq.error} /> :
-              <BoqLines data={boq.data} pages={pages.data} activeId={currentSelection?.id ?? linkedLine?.id} onSource={(lineId, location) => setSelected((previous) => ({ id: lineId, evidence: location.evidence, page: location.page, snapshot, revision: (previous?.revision ?? 0) + 1 }))} />}
+            {boq.isError && <>
+              {boq.data && <p role="status">{t.analyzer.boqRefreshUncertain}</p>}
+              <ErrorState retry={() => {
+                // Retry disappears on success; keep focus in the retained results.
+                resultsPanel.current?.focus();
+                return boq.refetch();
+              }} error={boq.error} />
+            </>}
+            {boq.isPending ? <Loading /> : boq.data && (boq.data.lines.length > 0 || !boq.isError) ?
+              <BoqLines data={boq.data} pages={pages.data} activeId={currentSelection?.id ?? linkedLine?.id} onSource={(lineId, location) => setSelected((previous) => ({ id: lineId, evidence: location.evidence, page: location.page, snapshot, revision: (previous?.revision ?? 0) + 1 }))} /> : null}
           </>}
           {!showBoq && boq.isError && <ErrorState retry={boq.refetch} error={boq.error} />}
           {(!showBoq || fields.isError || !!fields.data?.length) && <>
@@ -172,16 +210,20 @@ export function AnalyzerDocument({
               {formatNumber(fields.data?.length)}
             </span>
           </div>
+          {fields.isError && <>
+            {!!fields.data?.length && <p role="status">{t.analyzer.fieldsRefreshUncertain}</p>}
+            <ErrorState retry={fields.refetch} error={fields.error} />
+          </>}
           {fields.isPending ? (
             <Loading />
-          ) : fields.isError ? (
-            <ErrorState retry={fields.refetch} error={fields.error} />
-          ) : !fields.data.length ? (
-            <Empty title={t.analyzer.noFields} />
+          ) : !fields.data ? null : !fields.data.length ? (
+            !fields.isError && <Empty title={t.analyzer.noFields} />
           ) : (
             fields.data.map((field) => (
               <FieldCard
                 key={field.id}
+                reviewBlocked={fields.isError || fields.isFetching}
+                retryFields={fields.isError && !fields.isFetching ? () => { void fields.refetch(); } : undefined}
                 field={field}
                 documentId={id}
                 projectId={document.data.project_id}
@@ -220,7 +262,8 @@ export function AnalyzerPage() {
     queryFn: () => api.document(requested!),
     enabled: !!requested,
   });
-  const target = requested && requestedDocument.isSuccess ? requestedDocument.data : undefined;
+  const requestedRefusal = useAccessRefusal(["document", requested], requestedDocument.error);
+  const target = requested && !requestedRefusal && !blockingDocumentError(requestedDocument.error) ? requestedDocument.data : undefined;
   const projectId = requested ? target?.project_id : workspace.projectId;
   const setProjectId = workspace.setProjectId;
   const requestedProjectId = target?.project_id;
@@ -279,7 +322,7 @@ export function AnalyzerPage() {
         <ErrorState retry={workspace.refetch} />
       ) : workspace.isPending ? (
         <Loading />
-      ) : requested && requestedDocument.isError ? (
+      ) : requested && requestedDocument.isError && !target ? (
         <ErrorState retry={requestedDocument.refetch} error={requestedDocument.error} />
       ) : requested && requestedDocument.isPending ? (
         <Loading />

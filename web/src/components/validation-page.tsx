@@ -18,6 +18,7 @@ import { Badge } from "./ui/badge";
 import { StatusSummary } from "./ui/status-summary";
 import { Button } from "./ui/button";
 import { validationActionKey } from "@/lib/validation";
+import { useAccessRefusal } from "./use-access-refusal";
 
 export function ValidationResults({ data, findingId, paged = false, filtered = false }: { data: FindingsPage; findingId?: string; paged?: boolean; filtered?: boolean }) {
   const { t, locale } = useI18n();
@@ -59,6 +60,7 @@ export function ValidationResults({ data, findingId, paged = false, filtered = f
 function PagedValidationResults({ first, busy }: { first: FindingsPage; busy: boolean }) {
   const { t } = useI18n();
   const [filters, setFilters] = useState<FindingFilters>({});
+  const [accessDenied, setAccessDenied] = useState(false);
   const firstFilter = useRef<HTMLSelectElement>(null);
   const active = Object.values(filters).some(Boolean);
   const facets = [
@@ -67,7 +69,7 @@ function PagedValidationResults({ first, busy }: { first: FindingsPage; busy: bo
     { name: "status", label: t.validation.filterStatus, counts: first.counts.by_status, labels: t.validation.statuses, fallback: t.ui.unknownStatus },
   ] as const;
   return <>
-    <fieldset className="panel form-stack" disabled={busy}>
+    {!accessDenied && <fieldset className="panel form-stack" disabled={busy}>
       <legend>{t.validation.filters}</legend>
       {facets.map(({ name, label, counts, labels, fallback }) => <label key={name}>
         {label}
@@ -81,12 +83,12 @@ function PagedValidationResults({ first, busy }: { first: FindingsPage; busy: bo
         // The reset control disappears; keep keyboard readers inside the filters.
         firstFilter.current?.focus();
       }}>{t.validation.filterReset}</Button>}
-    </fieldset>
-    <ValidationPagination key={JSON.stringify(filters)} first={first} busy={busy} filters={filters} />
+    </fieldset>}
+    <ValidationPagination key={JSON.stringify(filters)} first={first} busy={busy} filters={filters} onAccessDenied={setAccessDenied} />
   </>;
 }
 
-function ValidationPagination({ first, busy, filters }: { first: FindingsPage; busy: boolean; filters: FindingFilters }) {
+function ValidationPagination({ first, busy, filters, onAccessDenied }: { first: FindingsPage; busy: boolean; filters: FindingFilters; onAccessDenied: (denied: boolean) => void }) {
   const { t } = useI18n();
   const [history, setHistory] = useState<{ cursor: string; offset: number }[]>([]);
   const current = history.at(-1);
@@ -105,7 +107,10 @@ function ValidationPagination({ first, busy, filters }: { first: FindingsPage; b
       return page;
     },
   });
-  const data = remote ? query.data : first;
+  const refusal = useAccessRefusal(["findings", run.project_id, "page", run.id, current?.cursor, filters], query.error);
+  const denied = remote && !!refusal;
+  useEffect(() => { onAccessDenied(denied); }, [denied, onAccessDenied]);
+  const data = denied ? undefined : remote ? query.data : first;
   const loading = remote && query.isPending;
   useEffect(() => {
     const owner = focusOwner.current;
@@ -119,7 +124,7 @@ function ValidationPagination({ first, busy, filters }: { first: FindingsPage; b
   }, [current, loading]);
   const cycle = !!data?.next_cursor && history.some((entry) => entry.cursor === data.next_cursor);
   const blocked = busy || (remote && query.isFetching);
-  const navigation = (data?.next_cursor || current) && <div className="documents-navigation" role="group" aria-label={t.validation.navigation}>
+  const navigation = !denied && (data?.next_cursor || current) && <div className="documents-navigation" role="group" aria-label={t.validation.navigation}>
     <Button variant="outline" size="sm" disabled={!current || blocked} aria-controls={resultsId} onClick={() => {
       focusOwner.current = document.activeElement;
       setHistory((previous) => previous.slice(0, -1));
@@ -134,7 +139,14 @@ function ValidationPagination({ first, busy, filters }: { first: FindingsPage; b
   return <div ref={region} id={resultsId} role="region" aria-label={t.validation.title} tabIndex={-1}>
     {navigation}
     {cycle && <p role="alert" className="error">{t.validation.paginationError}</p>}
-    {loading ? <Loading /> : remote && query.isError ? <ErrorState error={query.error} retry={query.refetch} /> : data && <ValidationResults key={current?.cursor ?? "first"} data={data} filtered={filtered} paged={!!data.next_cursor || !!current} />}
+    {remote && query.isError && <>
+      {data && <p role="status">{t.validation.resultsRefreshUncertain}</p>}
+      <ErrorState error={query.error} retry={() => {
+        region.current?.focus();
+        return query.refetch();
+      }} />
+    </>}
+    {loading ? <Loading /> : data && <ValidationResults key={current?.cursor ?? "first"} data={data} filtered={filtered} paged={!!data.next_cursor || !!current} />}
     {navigation}
   </div>;
 }
@@ -142,6 +154,7 @@ function ValidationPagination({ first, busy, filters }: { first: FindingsPage; b
 function ValidationProject({ projectId, findingId }: { projectId: string; findingId?: string }) {
   const { t } = useI18n();
   const client = useQueryClient();
+  const results = useRef<HTMLDivElement>(null);
   const query = useQuery({
     queryKey: findingId ? ["findings", projectId, "linked", findingId] : ["findings", projectId, "list"],
     queryFn: async ({ signal }) => {
@@ -159,6 +172,8 @@ function ValidationProject({ projectId, findingId }: { projectId: string; findin
       }
     },
   });
+  const refusal = useAccessRefusal(findingId ? ["findings", projectId, "linked", findingId] : ["findings", projectId, "list"], query.error);
+  const denied = !!refusal;
   const mutationKey = [...validationActionKey(projectId), "run"];
   const busy = useIsMutating({ mutationKey: validationActionKey(projectId) }) > 0;
   const running = useIsMutating({ mutationKey, exact: true }) > 0;
@@ -174,9 +189,9 @@ function ValidationProject({ projectId, findingId }: { projectId: string; findin
   });
   return <>
     <div className="validation-actions">
-      <Button disabled={busy || query.isFetching} onClick={() => {
+      <Button disabled={busy || query.isFetching || denied} onClick={() => {
         // MutationCache updates synchronously; React's pending render may follow later.
-        if (!client.isMutating({ mutationKey: validationActionKey(projectId) }) && !query.isFetching) mutation.mutate();
+        if (!client.isMutating({ mutationKey: validationActionKey(projectId) }) && !query.isFetching && !denied) mutation.mutate();
       }}>{running ? t.validation.starting : t.validation.start}</Button>
       <Button variant="outline" disabled={busy || query.isFetching} onClick={() => query.refetch()}>{t.validation.refresh}</Button>
       <Button asChild variant="outline"><Link href={`/reviews?project=${encodeURIComponent(projectId)}`}>{t.reviewSession.title}</Link></Button>
@@ -184,7 +199,17 @@ function ValidationProject({ projectId, findingId }: { projectId: string; findin
     {USE_MOCKS && <p className="dataset-note">{t.validation.mockNote}</p>}
     <ApiProblem error={mutation.error} />
     {mutation.error && (!(mutation.error instanceof ApiError) || mutation.error.status >= 500) && <p role="status" className="small muted">{t.validation.runUncertain}</p>}
-    {query.isPending ? <Loading /> : query.isError ? <ErrorState retry={query.refetch} error={query.error} /> : <>{findingId || !query.data.run ? <ValidationResults data={query.data} findingId={findingId} /> : <PagedValidationResults key={query.data.run.id} first={query.data} busy={busy} />}</>}
+    <div ref={results} tabIndex={-1} aria-label={t.validation.title}>
+      {query.isError && <>
+        {query.data && !denied && <p role="status">{t.validation.resultsRefreshUncertain}</p>}
+        <ErrorState retry={() => {
+          // The retry control disappears on success; retain keyboard position.
+          results.current?.focus();
+          return query.refetch();
+        }} error={query.error} />
+      </>}
+      {query.isPending ? <Loading /> : !denied && query.data && <>{findingId || !query.data.run ? <ValidationResults data={query.data} findingId={findingId} /> : <PagedValidationResults key={query.data.run.id} first={query.data} busy={busy} />}</>}
+    </div>
   </>;
 }
 
