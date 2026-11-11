@@ -884,3 +884,91 @@ browser `kk-KZ` ICU defaults. Machine JSON and export values retain their origin
 The same opt-in real-corpus command also mounts the analyzer with current page dimensions
 and a simulated PDF.js renderer to check source selection, zoom-control focus and repeated
 selection in both languages. These checks do not render or verify real PDF pixels.
+
+Product annotation evidence acceptance (local synthetic data only):
+
+After the synthetic setup, a GET-only task navigation check reuses its two tasks
+and checks that cached navigation resets the document language filter in RU/KK.
+It also checks arrow/Home/End tab focus, one tab stop, and retention of the active
+form/filter until explicit tab activation:
+`WEB_SMOKE_URL=http://127.0.0.1:3100 npx vitest run --config vitest.annotation-smoke.config.mts scripts/annotation-task-navigation-live.test.ts`.
+It writes no assignments, labels or scores. DOM rendering does not verify native
+browser layout or keyboard behavior.
+
+```sh
+WEB_SMOKE_URL=http://127.0.0.1:3100 npm run smoke:annotation
+```
+
+Requires the existing real BFF/backend on 3100/8001 and a running rule-processing
+worker. Each invocation appends a new synthetic project, one contract PDF and two
+blind A/B tasks. It verifies absent system hints, real incomplete-submission 422
+responses, submitted labels and disputes, then mounts the RU/KK adjudication UI in
+jsdom and verifies that choosing B persists B's evidence through the actual BFF.
+State is recorded under `.smoke/annotation-synthetic-state.json`. The differing
+labels/spans/boxes are deliberate transport fixtures, not independent gold or
+accuracy measurements. It calls no models and does not edit real-corpus tasks.
+This does not verify mobile layout, native keyboard behavior or PDF pixels.
+
+The annotation smoke also creates two fresh blind tasks on that synthetic document
+and mounts the RU/KK workspace. It checks that pending draft saves lock field,
+comment and evidence edits, then unlock and return the selected source unchanged
+through the real API. PDF selection is simulated; this is not PDF pixel acceptance.
+
+The same smoke checks metrics navigation and refresh in RU/KK using four additional
+empty blind tasks on the synthetic document. Two stored calculations per language
+verify the latest score replaces the earlier one and does not follow navigation
+to an unscored task. No labels are invented; scored unit counts remain zero.
+To run only this flow after the synthetic fixture has been prepared:
+
+```sh
+WEB_SMOKE_URL=http://127.0.0.1:3100 npx vitest run --config vitest.annotation-smoke.config.mts scripts/annotation-metrics-live.test.ts
+```
+
+The annotation smoke also uploads one synthetic BoQ PDF and creates two blind draft
+tasks. In RU/KK it removes the active unsaved row, checks focus returns to Add line,
+clicks the simulated PDF with no active field, reuses the row key, then verifies via
+real form GET that the replacement has no inherited evidence. These partial drafts
+are transport fixtures, not gold or accuracy evidence. Standalone rerun after fixture
+setup:
+
+```sh
+WEB_SMOKE_URL=http://127.0.0.1:3100 node scripts/annotation-boq-setup.mjs
+WEB_SMOKE_URL=http://127.0.0.1:3100 npx vitest run --config vitest.annotation-smoke.config.mts scripts/annotation-boq-live.test.ts
+```
+
+The dispute-refresh smoke adds two blind tasks and four synthetic submissions on
+the existing synthetic PDF. It injects read failures in the client, retains the
+unsaved rationale/focus/evidence, fences submission until successful GET, and
+checks that each confirmed adjudication stays locked even if its list refresh
+fails. Two real decisions are appended; no model calls or accuracy claim.
+Standalone run after the synthetic fixture has been prepared:
+
+```sh
+WEB_SMOKE_URL=http://127.0.0.1:3100 npx vitest run --config vitest.annotation-smoke.config.mts scripts/annotation-disputes-refresh-live.test.ts
+```
+
+Task detail refresh acceptance reuses the existing synthetic task fixtures without
+creating documents, assignments, labels or scores. It injects client-side 503/403
+responses and checks preserved draft name/filter/focus, disabled assignments,
+access refusal through a failed retry, and successful real-BFF GET recovery in RU/KK:
+
+```sh
+npx vitest run --config vitest.annotation-smoke.config.mts scripts/annotation-task-refresh-live.test.ts
+```
+
+This mounts source components in jsdom; compiled browser/mobile acceptance remains separate.
+
+Evidence-control acceptance adds two blind synthetic tasks on the existing fixture
+PDF. It focuses another field's flag/comment, selects a simulated PDF region and
+checks via real BFF form GET that the earlier field keeps its original box while
+the selected field receives the new box. No models, corpus processing or scores.
+
+```sh
+npx vitest run --config vitest.annotation-smoke.config.mts scripts/annotation-control-live.test.ts
+```
+
+These deliberate synthetic draft labels test transport and focus ownership, not accuracy.
+
+Real-corpus finding-row smoke pins BoQ GET to the extraction generation recorded
+in the validation input manifest. It verifies historical row labels; it does not
+assert that old finding line IDs still exist in the latest analyzer extraction.

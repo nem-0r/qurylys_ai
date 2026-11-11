@@ -13,7 +13,12 @@ import { useI18n } from "./i18n-provider";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 
-export function AnnotationMetrics({ task }: { task: TaskDetail }) {
+export function AnnotationMetrics({ task, readBlocked = false }: { task: TaskDetail; readBlocked?: boolean }) {
+  // Local filters, errors and pending mutations belong to one task only.
+  return <TaskMetrics key={task.id} task={task} readBlocked={readBlocked} />;
+}
+
+function TaskMetrics({ task, readBlocked }: { task: TaskDetail; readBlocked: boolean }) {
   const { locale } = useI18n();
   const copy = annotationCopy(locale);
   const client = useQueryClient();
@@ -22,10 +27,13 @@ export function AnnotationMetrics({ task }: { task: TaskDetail }) {
   const [filter, setFilter] = useState("");
   const compute = useMutation({
     mutationFn: () => annotationApi.score(task.id, filter || null),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["annotation-scores", task.id] }),
+    onSuccess: async (run) => {
+      client.setQueryData<ScoreRun[]>(["annotation-scores", task.id], (current) => [run, ...(current ?? []).filter((item) => item.id !== run.id)]);
+      await client.invalidateQueries({ queryKey: ["annotation-scores", task.id] });
+    },
     retry: false,
   });
-  const latest = compute.data ?? scores.data?.[0];
+  const latest = scores.data?.[0];
   return (
     <>
       <section className="panel" aria-labelledby="ann-agreement-title">
@@ -68,7 +76,7 @@ export function AnnotationMetrics({ task }: { task: TaskDetail }) {
                 <option value="rule+llm">rule+llm</option>
               </select>
             </label>
-            <Button type="button" disabled={compute.isPending} onClick={() => compute.mutate()}>{compute.isPending ? copy.computing : copy.computeMetrics}</Button>
+            <Button type="button" disabled={compute.isPending || readBlocked} onClick={() => { if (!readBlocked) compute.mutate(); }}>{compute.isPending ? copy.computing : copy.computeMetrics}</Button>
           </div>
         </div>
         <AnnotationProblem error={compute.error} />
@@ -83,7 +91,7 @@ export function ScoreView({ run }: { run: ScoreRun }) {
   const copy = annotationCopy(locale);
   const result: ScoreResult = run.result;
   return (
-    <div className="ann-score">
+    <div className="ann-score" data-score-run={run.id}>
       <p className="muted">{copy.scoreRun} <DisplayDate value={run.created_at} /> · <code>{run.normalization_version}</code> · <code>{run.matching_version}</code></p>
       {result.single_annotator && <p className="notice" role="status" data-banner="single_annotator">{copy.bannerSingleAnnotator}</p>}
       {!result.gold_complete && <p className="notice" role="status" data-banner="gold_incomplete">{copy.bannerGoldIncomplete}</p>}

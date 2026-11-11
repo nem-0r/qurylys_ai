@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { annotationApi } from "@/lib/api/annotation";
 import type { AnnotatorRole, DocumentStatus, TaskDetail, TaskDocument } from "@/lib/api/annotation-types";
@@ -8,13 +8,15 @@ import { languageBucket, languageOrder, loadAnnotatorName, saveAnnotatorName } f
 import { annotationCopy, languageLabel, type AnnotationCopy } from "@/lib/annotation-copy";
 import type { BadgeTone } from "@/lib/status";
 import { formatNumber } from "@/lib/number-format";
+import { enumLabel } from "@/lib/enum-label";
 import { AnnotationDisputes } from "./annotation-disputes";
 import { AnnotationMetrics } from "./annotation-metrics";
 import { ModeBadge } from "./annotation-page";
 import { AnnotationProblem } from "./annotation-problem";
 import { DisplayDate } from "./display-date";
-import { ErrorState, Loading, PageHeading } from "./feedback";
+import { Loading, PageHeading } from "./feedback";
 import { useI18n } from "./i18n-provider";
+import { useAccessRefusal } from "./use-access-refusal";
 import { Ident } from "./ident";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -31,12 +33,29 @@ export function AnnotationTaskPage({ taskId }: { taskId: string }) {
   const { locale } = useI18n();
   const copy = annotationCopy(locale);
   const [section, setSection] = useState<Section>("documents");
+  const [tabStop, setTabStop] = useState<Section>("documents");
   const task = useQuery({ queryKey: ["annotation-task", taskId], queryFn: () => annotationApi.task(taskId) });
+  const refusal = useAccessRefusal(["annotation-task", taskId], task.error);
   if (task.isPending) return <Loading />;
-  if (task.isError) return <ErrorState error={task.error} retry={task.refetch} />;
+  if (refusal || !task.data) return <>
+    <AnnotationProblem error={refusal ?? task.error} />
+    <Button type="button" variant="outline" disabled={task.isFetching} onClick={() => { void task.refetch(); }}>{copy.refresh}</Button>
+  </>;
   const data = task.data;
   const p = data.progress;
   const sections: [Section, string][] = [["documents", copy.sectionDocuments], ["disputes", copy.sectionDisputes], ["metrics", copy.sectionMetrics]];
+  function navigateTabs(event: KeyboardEvent<HTMLButtonElement>, id: Section) {
+    if (event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    const index = sections.findIndex(([key]) => key === id);
+    const target = event.key === "Home" ? 0 : event.key === "End" ? sections.length - 1
+      : event.key === "ArrowRight" ? (index + 1) % sections.length
+      : event.key === "ArrowLeft" ? (index + sections.length - 1) % sections.length : null;
+    if (target === null) return;
+    event.preventDefault();
+    // Manual activation keeps arrow navigation from unmounting an unsaved form.
+    setTabStop(sections[target][0]);
+    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[target]?.focus();
+  }
   return (
     <>
       <PageHeading
@@ -56,22 +75,24 @@ export function AnnotationTaskPage({ taskId }: { taskId: string }) {
           {formatNumber(p.docs)} {copy.docsCount} · {copy.byA} {formatNumber(p.labelled_by_A)} · {copy.byB} {formatNumber(p.labelled_by_B)} · {copy.disputed} {formatNumber(p.disputed)} · {copy.resolved} {formatNumber(p.resolved)}
         </dd></div>
       </dl>
+      {task.isError && <p className="notice" role="status">{copy.taskRefreshFailed} <Button type="button" variant="outline" disabled={task.isFetching} onClick={() => { void task.refetch(); }}>{copy.refresh}</Button></p>}
       <div className="ann-tabs" role="tablist" aria-label={copy.sections}>
         {sections.map(([id, label]) => (
           <button key={id} role="tab" type="button" id={`ann-tab-${id}`} aria-selected={section === id} aria-controls={`ann-panel-${id}`}
-            className={`ann-tab${section === id ? " active" : ""}`} onClick={() => setSection(id)}>{label}</button>
+            tabIndex={tabStop === id ? 0 : -1} onFocus={() => setTabStop(id)} onKeyDown={(event) => navigateTabs(event, id)}
+            className={`ann-tab${section === id ? " active" : ""}`} onClick={() => { setTabStop(id); setSection(id); }}>{label}</button>
         ))}
       </div>
-      <div role="tabpanel" id={`ann-panel-${section}`} aria-labelledby={`ann-tab-${section}`}>
-        {section === "documents" && <DocumentsSection task={data} />}
-        {section === "disputes" && <AnnotationDisputes task={data} />}
-        {section === "metrics" && <AnnotationMetrics task={data} />}
+      <div role="tabpanel" tabIndex={0} id={`ann-panel-${section}`} aria-labelledby={`ann-tab-${section}`}>
+        {section === "documents" && <DocumentsSection key={data.id} task={data} readBlocked={task.isError} />}
+        {section === "disputes" && <AnnotationDisputes task={data} readBlocked={task.isError} />}
+        {section === "metrics" && <AnnotationMetrics task={data} readBlocked={task.isError} />}
       </div>
     </>
   );
 }
 
-function DocumentsSection({ task }: { task: TaskDetail }) {
+function DocumentsSection({ task, readBlocked }: { task: TaskDetail; readBlocked: boolean }) {
   const { locale } = useI18n();
   const copy = annotationCopy(locale);
   const client = useQueryClient();
@@ -87,6 +108,7 @@ function DocumentsSection({ task }: { task: TaskDetail }) {
     retry: false,
   });
   function run(documentId: string, role: AnnotatorRole) {
+    if (readBlocked || assign.isPending) return;
     if (!name.trim()) return setNameError(true);
     setNameError(false);
     saveAnnotatorName(name.trim());
@@ -115,7 +137,7 @@ function DocumentsSection({ task }: { task: TaskDetail }) {
             <th scope="col">{copy.colAssignments}</th><th scope="col">{copy.colStatus}</th><th scope="col">{copy.colActions}</th>
           </tr></thead>
           <tbody>
-            {documents.map((doc) => <DocRow key={doc.document_id} task={task} doc={doc} name={name} busy={assign.isPending} assign={run} />)}
+            {documents.map((doc) => <DocRow key={doc.document_id} task={task} doc={doc} name={name} busy={assign.isPending || readBlocked} assign={run} />)}
           </tbody>
         </table>
       </div>
@@ -124,14 +146,14 @@ function DocumentsSection({ task }: { task: TaskDetail }) {
 }
 
 function DocRow({ task, doc, name, busy, assign }: { task: TaskDetail; doc: TaskDocument; name: string; busy: boolean; assign: (id: string, role: AnnotatorRole) => void }) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const copy = annotationCopy(locale);
   const status = STATUS[doc.status];
   const roles: readonly AnnotatorRole[] = task.annotators_required === 1 ? ["A"] : ["A", "B"];
   const byRole = (role: AnnotatorRole) => doc.assignments.find((a) => a.role === role);
   return (
     <tr>
-      <td><strong>{doc.filename}</strong> <span className="muted">{doc.doc_type}</span></td>
+      <td><strong>{doc.filename}</strong> <span className="muted">{enumLabel({ contract: t.projects.contract, boq: t.projects.boq }, doc.doc_type, t.ui.unknownDocType)}</span></td>
       <td data-language={languageBucket(doc.language)}>{languageLabel(copy, languageBucket(doc.language))}</td>
       <td className="tabular-nums">{doc.pages === null ? "—" : formatNumber(doc.pages)}</td>
       {task.schema === "boq_v1" && <td className="tabular-nums">{doc.sampled_pages?.map((p) => formatNumber(p)).join(", ") ?? "—"}</td>}

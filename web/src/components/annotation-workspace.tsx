@@ -16,6 +16,7 @@ import { AnnotationProblem, problemSlug } from "./annotation-problem";
 import { ErrorState, Loading, PageHeading } from "./feedback";
 import { useI18n } from "./i18n-provider";
 import { PdfViewer, type PdfPick } from "./pdf-viewer";
+import { useAccessRefusal } from "./use-access-refusal";
 import { useDocumentSource } from "./use-document-source";
 import { ModeBadge } from "./annotation-page";
 import { Ident } from "./ident";
@@ -50,12 +51,15 @@ export function AnnotationWorkspace({ taskId, documentId, annotator, role }: { t
   });
   const document = useQuery({ queryKey: ["document", documentId], queryFn: () => api.document(documentId), enabled: !!documentId });
   const original = useDocumentSource(document.data);
+  const refusal = useAccessRefusal(["annotation-form", taskId, documentId, annotator, role], form.error);
+  const retryForm = () => { void form.refetch(); };
   if (!documentId || !annotator) return <ErrorState retry={() => undefined} error={new ApiError(404, { status: 404, title: "Not found" })} />;
   if (form.isPending) return <Loading />;
-  if (form.isError) return (
+  if (refusal || !form.data) return (
     <>
       <PageHeading title={copy.workspace} description="" action={<Link className="button button-outline" href={`/research/annotation/${encodeURIComponent(taskId)}`}>{copy.workspaceBack}</Link>} />
-      <AnnotationProblem error={form.error} />
+      <AnnotationProblem error={refusal ?? form.error} />
+      <Button type="button" variant="outline" disabled={form.isFetching} onClick={retryForm}>{copy.refresh}</Button>
     </>
   );
   return (
@@ -69,9 +73,13 @@ export function AnnotationWorkspace({ taskId, documentId, annotator, role }: { t
       <p className="ann-who">
         {copy.annotatorLine}: <strong>{annotator}</strong> · {copy.roleLabel}: <strong>{role}</strong> · <ModeBadge mode={form.data.mode} /> · <Ident value={form.data.guideline_version} />
       </p>
+      {form.isError && <div className="notice" role="status">
+        <p>{copy.formRefreshFailed}</p>
+        <Button type="button" variant="outline" disabled={form.isFetching} onClick={retryForm}>{copy.refresh}</Button>
+      </div>}
       <WorkspaceEditor
         key={`${taskId}|${documentId}|${annotator}|${role}`}
-        taskId={taskId} documentId={documentId} annotator={annotator} role={role} form={form.data}
+        taskId={taskId} documentId={documentId} annotator={annotator} role={role} form={form.data} readBlocked={form.isError}
         pdf={
           original.source?.url ? { url: original.source.url } : original.source?.error ? { error: true, retry: original.retry } : undefined
         }
@@ -82,13 +90,14 @@ export function AnnotationWorkspace({ taskId, documentId, annotator, role }: { t
 
 type PdfState = { url: string; error?: undefined; retry?: undefined } | { error: true; retry: () => void; url?: undefined } | undefined;
 
-function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
-  taskId: string; documentId: string; annotator: string; role: AnnotatorRole; form: AnnotationForm; pdf: PdfState;
+function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf, readBlocked }: {
+  taskId: string; documentId: string; annotator: string; role: AnnotatorRole; form: AnnotationForm; pdf: PdfState; readBlocked: boolean;
 }) {
   const { locale } = useI18n();
   const copy = annotationCopy(locale);
   const client = useQueryClient();
   const container = useRef<HTMLDivElement>(null);
+  const addLineButton = useRef<HTMLButtonElement>(null);
   const isBoq = form.schema === "boq_v1";
   const [cells, setCells] = useState<Cells>(() => cellsFromLabels(form.labels));
   const savedLines = new Set(lineKeysOf(cellsFromLabels(form.labels)));
@@ -101,7 +110,7 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
   const [notice, setNotice] = useState<string>();
   const [fieldErrors, setFieldErrors] = useState<Record<string, UnitError>>({});
   const [submitted, setSubmitted] = useState(form.submitted);
-  const readOnly = submitted;
+  const readOnly = submitted || form.submitted;
   // Blind forms never carry system values; ignore them even if a faulty server sent some.
   const system: SystemValues | null = form.mode === "assisted" ? form.system : null;
   const missingKeys = new Set(missing.map(missingToKey).filter((k): k is string => !!k));
@@ -119,16 +128,21 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
   }, []);
   const errorText = (key: string) => fieldErrors[key] ? labelErrorText(copy, fieldErrors[key].code, fieldErrors[key].message) : undefined;
   const toggle = (key: string, flag: "not_present" | "ambiguous") => {
+    setActive(key);
     const current = cells[key];
     patch(key, { flag: current?.flag === flag ? "value" : flag });
   };
   function onPick(pick: PdfPick) {
-    if (readOnly) return;
+    if (readOnly || save.isPending) return;
     if (!active) return setNotice(copy.pickNeedsField);
-    patch(active, { evidence: pointsEvidence(page, pick.bbox, cells[active]?.evidence?.text) });
+    patch(active, { evidence: pointsEvidence(pick.page, pick.bbox) });
     setNotice(undefined);
   }
-  const attachPage = (key: string) => patch(key, { evidence: pointsEvidence(page, cells[key]?.evidence?.bbox, cells[key]?.evidence?.text) });
+  const attachPage = (key: string) => {
+    const previous = cells[key]?.evidence;
+    // Coordinates and spans belong to their original page only.
+    patch(key, { evidence: previous?.page_no === page ? previous : pointsEvidence(page) });
+  };
   const clearEvidence = (key: string) => setCells((current) => {
     const next = { ...current, [key]: { ...(current[key] ?? { flag: "value" as const, raw: "" }) } };
     delete next[key].evidence;
@@ -152,6 +166,7 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
     retry: false,
   });
   function submit() {
+    if (readOnly || save.isPending || readBlocked) return;
     // Same rule as the server, checked first so the annotator sees every gap without a round trip.
     const gaps = missingUnits(form.schema, cells, lines);
     if (gaps.length) { setMissing(gaps); setNotice(undefined); return; }
@@ -166,9 +181,10 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
   }
   function onKeyDown(event: React.KeyboardEvent<HTMLElement>, key: string) {
     if (event.nativeEvent.isComposing) return;
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (event.key === "Enter") {
+      // Keep native form submission out of cell navigation, including Shift+Enter.
       event.preventDefault();
-      move(event.currentTarget, 1);
+      move(event.currentTarget, event.shiftKey ? -1 : 1);
     } else if (event.altKey && event.code === "Digit0") {
       event.preventDefault();
       if (!readOnly) toggle(key, "not_present");
@@ -192,7 +208,12 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
     if (savedLines.has(key)) return;
     setLines((current) => current.filter((k) => k !== key));
     setCells((current) => Object.fromEntries(Object.entries(current).filter(([k]) => !k.endsWith(`|${key}`))));
+    // A removed row cannot remain the target of a later PDF selection.
+    setActive((current) => current?.endsWith(`|${key}`) ? null : current);
     setMissing([]);
+    setFieldErrors((current) => Object.fromEntries(Object.entries(current).filter(([k]) => !k.endsWith(`|${key}`))));
+    setNotice(undefined);
+    addLineButton.current?.focus();
   }
 
   const saveSlug = save.error ? problemSlug(save.error) : "";
@@ -216,7 +237,7 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
         <p className="muted">{copy.keyboardHint}</p>
         <form noValidate onSubmit={(e) => { e.preventDefault(); submit(); }} aria-label={isBoq ? copy.boqLines : copy.contractFields}>
           {!isBoq ? (
-            <fieldset disabled={readOnly} className="ann-fields">
+            <fieldset disabled={readOnly || save.isPending} className="ann-fields">
               <legend>{copy.contractFields}</legend>
               {form.fields.map((field, index) => {
                 const key = unitKey(field.name);
@@ -224,7 +245,7 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
                 const flag = cell?.flag ?? "value";
                 const hint = system?.fields.find((f) => f.field_name === field.name);
                 return (
-                  <div key={field.name} className="ann-field" data-invalid={missingKeys.has(key) || !!fieldErrors[key] || undefined}>
+                  <div key={field.name} className="ann-field" onFocusCapture={() => setActive(key)} data-invalid={missingKeys.has(key) || !!fieldErrors[key] || undefined}>
                     <label htmlFor={`ann-${field.name}`}>{fieldLabel(copy, field.name)}</label>
                     <input
                       id={`ann-${field.name}`} name={field.name} data-unit={key} data-col="v" data-row={index}
@@ -254,7 +275,7 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
               })}
             </fieldset>
           ) : (
-            <fieldset disabled={readOnly} className="ann-fields">
+            <fieldset disabled={readOnly || save.isPending} className="ann-fields">
               <legend>{copy.boqLines} · {copy.sampledPages}: {form.sampled_pages?.map((p) => formatNumber(p)).join(", ") ?? "—"}</legend>
               {!lines.length && <p className="muted">{copy.noLines}</p>}
               {!!lines.length && (
@@ -276,7 +297,7 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
                             const flag = cell?.flag ?? "value";
                             const label = `${fieldLabel(copy, field.name)} ${lineKey}`;
                             return (
-                              <td key={field.name} data-invalid={missingKeys.has(key) || !!fieldErrors[key] || undefined}>
+                              <td key={field.name} onFocusCapture={() => setActive(key)} data-invalid={missingKeys.has(key) || !!fieldErrors[key] || undefined}>
                                 {field.name === "row_kind" && flag === "value" ? (
                                   <select aria-label={label} data-unit={key} data-col={field.name} data-row={row} value={cell?.raw ?? ""}
                                     aria-invalid={missingKeys.has(key) || !!fieldErrors[key]} aria-describedby={fieldErrors[key] ? `ann-err-${key}` : undefined} onFocus={() => setActive(key)} onKeyDown={(e) => onKeyDown(e, key)}
@@ -307,7 +328,7 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
                           </td>
                         </tr>
                         <tr className="ann-comment-row">
-                          <td colSpan={form.fields.length + 2}>
+                          <td colSpan={form.fields.length + 2} onFocusCapture={() => setActive(unitKey("row_kind", lineKey))}>
                             <textarea className="ann-comment" name={`comment-${lineKey}`} rows={1} maxLength={2000} placeholder={`${copy.lineComment} ${lineKey}`}
                               aria-label={`${copy.lineComment} ${lineKey}`} value={cells[unitKey("row_kind", lineKey)]?.comment ?? ""}
                               onChange={(e) => patch(unitKey("row_kind", lineKey), { comment: e.target.value })} />
@@ -325,7 +346,7 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
                     {(form.sampled_pages ?? []).map((p) => <option key={p} value={p}>{formatNumber(p)}</option>)}
                   </select>
                 </label>
-                <Button type="button" variant="outline" onClick={() => addLine(newLinePage)}>{copy.addLine}</Button>
+                <Button ref={addLineButton} type="button" variant="outline" onClick={() => addLine(newLinePage)}>{copy.addLine}</Button>
               </div>
             </fieldset>
           )}
@@ -334,16 +355,16 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
               <strong>{copy.evidence}: {activeLabel}</strong>{" "}
               <EvidenceChip copy={copy} evidence={activeCell?.evidence} onGo={goTo} />
               <div className="ann-actions">
-                <Button type="button" size="sm" variant="outline" onClick={() => attachPage(active!)}>{copy.evidenceAttachPage} ({formatNumber(page)})</Button>
-                <Button type="button" size="sm" variant="ghost" disabled={!activeCell?.evidence} onClick={() => clearEvidence(active!)}>{copy.evidenceClear}</Button>
+                <Button type="button" size="sm" variant="outline" disabled={save.isPending} onClick={() => attachPage(active!)}>{copy.evidenceAttachPage} ({formatNumber(page)})</Button>
+                <Button type="button" size="sm" variant="ghost" disabled={save.isPending || !activeCell?.evidence} onClick={() => clearEvidence(active!)}>{copy.evidenceClear}</Button>
               </div>
               <label>{copy.evidenceText}
-                <input name="evidence-text" disabled={!activeCell?.evidence} value={activeCell?.evidence?.text ?? ""}
+                <input name="evidence-text" disabled={save.isPending || !activeCell?.evidence} value={activeCell?.evidence?.text ?? ""}
                   onChange={(e) => patch(active!, { evidence: { ...activeCell!.evidence!, text: e.target.value || null } })} maxLength={2000} />
               </label>
             </div>
           )}
-          {system && isBoq && <SystemLines copy={copy} system={system} disabled={readOnly} onAdopt={addLine} />}
+          {system && isBoq && <SystemLines copy={copy} system={system} disabled={readOnly || save.isPending} onAdopt={addLine} />}
           {notice && <p className="notice" role="status">{notice}</p>}
           {!!missing.length && (
             <div className="error" role="alert" data-testid="missing-fields">
@@ -365,8 +386,8 @@ function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
           <AnnotationProblem error={hideGenericProblem ? null : save.error} />
           {!readOnly && (
             <div className="ann-actions">
-              <Button type="button" variant="outline" disabled={save.isPending} onClick={() => save.mutate(false)}>{save.isPending ? copy.saving : copy.saveDraft}</Button>
-              <Button type="submit" disabled={save.isPending}>{copy.submit}</Button>
+              <Button type="button" variant="outline" disabled={save.isPending || readBlocked} onClick={() => { if (!readBlocked) save.mutate(false); }}>{save.isPending ? copy.saving : copy.saveDraft}</Button>
+              <Button type="submit" disabled={save.isPending || readBlocked}>{copy.submit}</Button>
             </div>
           )}
         </form>

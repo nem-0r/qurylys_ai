@@ -619,3 +619,155 @@ access refusal remains hidden through503 until successful GET.2pre-fixfailures;
 17focused/1219fullpass+2skip;lint/types/build;40GET-onlycorpus+14HTTPeach3100/3120.
 Owned3120 stopped;3100/8001 untouched;no corpus/model/backend writes. Browser
 acceptance/promotion/fullqueue/gates remain. Report20261111T125321Z.md.
+
+## 2026-11-11T18:01:40Z — annotation evidence review
+
+Latest handoff followed after committed4379a29. Fixed adjudication selecting B
+while silently saving A evidence/manual source.10pre-fixfailures;66focused;final
+1289fullpassed/2skip after initial1BoQtimeout;lint/types/isolatedbuildpass.2real
+BFF/DOMRU/KKadjudicationspersistBsource;synthetic-only1project/1PDF/2blindtasks,
+4real422;noaccuracyclaim.40GET-onlycorpusDOM+14HTTPeach3100/3120pass. Preview
+stopped130/connectionrefused;3100/8001untouched;promotion/native/mobile/PDFpixels
+remainopen. No backend/model/realcorpus/reprocess/validate/git/supervisorwrites.
+Report20261111T180140Z.md;smoke:annotation documented;review continues on source
+attachment/pending-save editing. Fullqueue/humangates/21originalsremain.
+
+## 2026-11-11T18:08:26Z — annotation workspace evidence/save review
+Fixed source-page attachment retaining old bbox/text, pick-page ownership and
+in-flight draft/final editing.8pre-fixfailures;74focused/1297fullpassed+2skip;
+lint/types/isolatedbuildpass.2realBFFRU/KKworkspacechecks (fresh synthetic blind
+tasks/drafts),40GET-onlycorpuschecks/14HTTPeach3100/3120pass. Preview3120stopped;
+3100/API8001retained; .next-annotation-workspaceawaitspromotion. Initial live
+harness shape(text:null) fixed; no new product/research accuracy evidence.
+Native/mobile/keyboard/PDFpixelsstillunverifiedafterpriorbrowserrefusal.
+No backend/model/corpusprocessing/original/git/supervisorwrites;existingchanges
+preserved. Report20261111T180826Z.md. Next form-refresh/error recovery review.
+
+## 2026-11-11T18:13:32Z — annotation form refresh recovery
+- Preserved draft/comment/evidence/focus and confirmed submission on transient
+  GET failures; RU/KK retry + save fence until successful read. Initial retry and
+  cached-refusal recovery covered. Prior annotation/backend work preserved.
+- 4 pre-fix failures;65 focused/1305 full passed+2skip;lint/types/build passed.
+  2 real BFF synthetic workspace checks with injected503/recovery;40GET-only
+  corpus checks;14HTTP each3100/3120pass. No corpus processing/model calls.
+- Owned3120 stopped;3100/API8001healthy;build.next-annotation-refresh awaits
+  promotion. Native/mobile/PDFpixels still unverified;full queue/gates remain.
+  Report: 20261111T181332Z.md.
+
+
+## 2026-11-11T18:19:21Z — annotation metrics ownership/refresh
+Fixed scores leaking across task navigation and ignoring newer stored results;
+4pre-fixfailures;73focused/1313fullpass+2skip;lint/types/isolatedbuildpass.
+2realBFFRU/KKchecks (empty synthetic tasks,n=0);initial harness expectation fixed.
+40GET-onlycorpuschecks+14HTTPeach3100/3120pass;owned3120stopped/mainserviceskept.
+Buildawaitspromotion;native/mobile/PDFpixelsunverified;fullqueue/gatesremain.
+No corpusprocessing/backend/model/original/git/supervisorwrites. Report20261111T181921Z.md.
+
+## 2026-11-11T18:26:30Z — annotation BoQ row deletion
+
+Removed unsaved BoQ rows no longer retain PDF evidence target or field errors;
+focus returns to Add line, other row selection retained.2 pre-fix failures;
+77 focused/1317 full passed+2 skipped;lint/types/isolated build passed.2 RU/KK
+real-BFF draft checks on1 newly uploaded synthetic BoQ PDF confirm reused row key
+has no inherited source.40 GET-only corpus checks +14 HTTP each ordinary/preview
+passed. Owned3120 stopped/refusal verified,3100/API8001 readiness200 preserved.
+No real-corpus/backend/model/original/git/supervisor writes; no quality claim.
+Build awaits promotion/native acceptance (prior Chrome EPERM);full queue/human
+gates remain. Report20261111T182630Z.md. Next task/document/role transition and
+assisted sample-scope review; no duplicate corpus reprocess/validation.
+
+## 2026-11-11T18:32:55Z — annotation task navigation
+
+Fixed cached task switches retaining language filter/pending assignment/error;
+remembered name retained.4pre-fix failures;81focused/1321fullpassed+2skip;
+lint/types/isolatedbuild passed. Initial focused5s adjudication timeout cascaded;
+rerun15s and full default passed.2GET-onlyBFFRU/KK checks reuse synthetic tasks;
+40GET-onlycorpus checks+14HTTPeach3100/3120passed. Preview3120stopped/refused;
+3100/API8001healthy. No new tasks/labels/scores/corpus/backend/model writes.
+Assisted BoQ sample scope already correctly filtered backend. Build awaits
+promotion/native acceptance;fullqueue/humangates remain. Report20261111T183255Z.md.
+
+## 2026-11-11T18:39:46Z — annotation adjudication request/task ownership
+
+Fixed pending edit/repeated submit, wrong remembered arbiter after name change,
+and cross-task draft carryover for identical disputed units.6pre-fixfailures;
+87focused/1327fullpassed+2skip;lint/types/finalisolatedbuildpass.4actualBFF/DOM
+RU/KKchecks pass;intended4blindsynthetictasks/8submissions/4decisions reuse PDF.
+Accidental aggregate --help executed setup prefix;interrupted130;1extra synthetic
+project/PDF/rule-onlycompletedjob/0tasks retained;no models/corpusprocessing.
+40GET-onlycorpuschecks firstpreview;14HTTPeach3100/3120;finalrebuiltpreview14HTTP+
+8route-shellchecks pass. Owned3120stopped/refusalverified;3100/API8001healthy.
+Buildawaitspromotion;native/mobile/keyboard/PDFpixelsopenfollowingpriorChromeEPERM.
+No accuracyclaim/backend/model/realcorpus/original/git/supervisorwrites.
+Fullqueue/humangatesremain. Report20261111T183946Z.md.
+
+
+## 2026-11-11T18:46:09Z — annotation adjudication refresh recovery
+
+Transient dispute refresh keeps draft/evidence/focus; RU/KK notice and submit
+fence until successful GET.401/403/404hide cached labels through failed retry.
+Confirmed decision stays locked if list refresh fails.4pre-fixfailures;97focused/
+1337fullpassed+2skip;lint/types/isolatedbuild/restoredtypespassed.2realBFFRU/KK
+checks append2blindsynthetictasks/4submissions/2decisions on existing PDF;no
+model/corpusprocessing/qualityclaim.40GET-onlycorpuschecks+14HTTPeach3100/3120+
+8annotationrouteshellspass. Owned3120stopped/refusalverified;3100/API8001healthy.
+Buildawaitspromotion;native/mobile/keyboard/PDFpixelsopenafterpriorChromeEPERM.
+Existingchangespreserved;no backend/original/git/supervisorwrites;fullqueue/
+humangatesremain. Report20261111T184609Z.md.
+
+## 2026-11-11T18:51:40Z — annotation task-detail refresh review
+- Task GET transient errors now retain draft name/filter/focus, adjudication draft
+  and metric filter; RU/KK notice/retry; assignment/decision/score writes fenced.
+  Definitive401/403/404 hides cache through503 until successful task GET.
+-109focused/1349fullpassed+2skipped;lint/types/isolatedbuild/restoredtypespass.
+  2GET-onlyRU/KKrealBFFchecks each3100/3120;no new labels/tasks/scores/documents.
+  40GET-onlycorpuschecks+14HTTPeach+8annotationrouteshellspass;previewstopped130,
+  refusalverified;ordinary3100/API8001remain200. Build awaits promotion.
+- Native/mobile/actualkeyboard/compiledclient/PDFpixels remain unverified.
+  No backend/models/corpusprocessing/original/git/supervisorwrites;fullqueue and
+  human gates remain. Report20261111T185140Z.md;nextdocument/role/tabkeyboardreview.
+
+## 2026-11-11T18:58:59Z — annotation evidence control review
+
+Fixed flag/comment focus retaining another field as PDF evidence target (contract
+and BoQ, RU/KK).8pre-fixfailures;117focused/1357fullpassed+2skip;lint/types/build.
+4realBFFchecks append4blindsyntheticdrafttasks/12labels;no model/upload/corpus
+processing. Corpus smoke initially38/40: historical finding line IDs were compared
+to a newer extraction. Pinned read to validation manifest generation;40/40passed
+without modifying results.14HTTPeach3100/3120+8annotationrouteshellspass.
+Owned3120stopped130/refusalverified;3100/API8001remain200. Chrome computer-use
+explicitlynotapproved;native/mobile/PDFpixels open.Buildawaitspromotion.
+Report20261111T185859Z.md. Next document/role transition review;noGOAL_DONE.
+
+## 2026-11-11T19:02:43Z — annotation keyboard navigation
+
+Shift+Enter now moves up and prevents native form behavior; RU/KK hints.
+4pre-fixfailures;121focused/1361fullpass+2skip;lint/types/isolatedbuildpass.
+4realBFFRU/KKchecks (4syntheticdrafttasks/12labels,existingPDF),14HTTPeach3100/3120.
+Previewstopped/refusalverified;3100/API8001healthy. Native/mobile/compiledclient/
+PDFpixelsremainunverified;buildawaitspromotion. No model/corpusprocessing/backend/
+original/git/supervisorwrites. Fullqueue/humangatesremain;report20261111T190243Z.md.
+
+## 2026-11-11T19:07:52Z — annotation task tabs
+
+Fixed missing keyboard tab navigation: one tab stop, wrapping arrows/Home/End,
+focusable panel; manual activation preserves current draft/filter during arrows.
+4pre-fixfailures;125focused/1371fullpassed+2skip75files;lint/types/isolatedbuild/
+restoredtypespassed.2GET-onlyRU/KKBFF checks each3100/3120 reuse synthetic tasks;
+14HTTPeachpassed. No newlabels/tasks/scores/corpusprocessing/models. Owned3120
+stopped130/refusalverified;3100/API8001healthy. Build.next-annotation-tabsawaits
+promotion;native/mobile/compiledclient/PDFpixelsstillunverifiedafterprior denial.
+Existingchangespreserved;no backend/original/git/supervisorwrites;fullqueue/
+humangatesremain. Report20261111T190752Z.md. Nextdocument/roletransitionreview.
+
+## 2026-11-11T19:11:14Z — annotation document-kind localization
+
+Fixed raw contract/boq strings in annotation task rows; reused shared RU/KK
+labels and safe unknown-kind fallback. 2 genuine pre-fix failures;127 focused /
+1373 full passed+2 skipped;lint/types/isolatedbuild/restoredtypes passed.
+2 GET-only existing-synthetic-task BFF checks each3100/3120 plus14 HTTP each
+passed. No new labels/tasks/scores/models/corpus processing. Preview3120 stopped
+130/ECONNREFUSED verified;3100/API8001 readiness200 preserved. Isolated build
+.next-annotation-doc-kind awaits promotion. Native/mobile/compiled-client/PDF
+pixels remain unverified after prior denial. Existing dirty work preserved;
+full queue/human gates/21 originals remain;no GOAL_DONE. Report20261111T191114Z.md.

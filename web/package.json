@@ -32,6 +32,7 @@
     "smoke:analyzer": "vitest run --config vitest.analyzer-smoke.config.mts",
     "smoke:bff": "node scripts/smoke-bff.mjs",
     "smoke:real-docs-ui": "vitest run --config vitest.real-docs-ui.config.mts",
+    "smoke:annotation": "node scripts/annotation-synthetic-setup.mjs && node scripts/annotation-boq-setup.mjs && vitest run --config vitest.annotation-smoke.config.mts",
     "smoke:documents": "vitest run --config vitest.documents-smoke.config.mts"
   },
   "dependencies": {

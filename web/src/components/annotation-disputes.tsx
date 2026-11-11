@@ -1,38 +1,41 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { annotationApi } from "@/lib/api/annotation";
-import type { Dispute, LabelFlag, LabelOut, TaskDetail } from "@/lib/api/annotation-types";
+import type { AdjudicationCreate, AnnotationEvidence, Dispute, LabelFlag, LabelOut, TaskDetail } from "@/lib/api/annotation-types";
 import { loadAdjudicatorName, pointsEvidence, saveAdjudicatorName } from "@/lib/annotation";
 import { annotationCopy, fieldLabel, type AnnotationCopy } from "@/lib/annotation-copy";
 import { AnnotationProblem } from "./annotation-problem";
 import { Empty, ErrorState, Loading } from "./feedback";
 import { useI18n } from "./i18n-provider";
 import { Button } from "./ui/button";
+import { useAccessRefusal } from "./use-access-refusal";
 
 const FLAG_KEY: Record<LabelFlag, keyof AnnotationCopy> = { value: "flagValue", not_present: "flagNotPresent", ambiguous: "flagAmbiguous" };
 
-export function AnnotationDisputes({ task }: { task: TaskDetail }) {
+export function AnnotationDisputes({ task, readBlocked = false }: { task: TaskDetail; readBlocked?: boolean }) {
   const { locale } = useI18n();
   const copy = annotationCopy(locale);
   const disputes = useQuery({ queryKey: ["annotation-disputes", task.id], queryFn: () => annotationApi.disputes(task.id) });
+  const refusal = useAccessRefusal(["annotation-disputes", task.id], disputes.error);
   const [name, setName] = useState(() => (typeof window === "undefined" ? "" : loadAdjudicatorName()));
   const filenames = new Map(task.documents.map((d) => [d.document_id, d.filename]));
   return (
     <section className="panel" aria-labelledby="ann-disputes-title">
       <div className="panel-toolbar">
         <h2 id="ann-disputes-title">{copy.disputesTitle}</h2>
-        <Button variant="ghost" onClick={() => disputes.refetch()}>{copy.refresh}</Button>
+        <Button variant="ghost" disabled={disputes.isFetching} onClick={() => disputes.refetch()}>{copy.refresh}</Button>
       </div>
       <label className="ann-name">{copy.adjudicatorName}
         <input name="adjudicator" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} />
         <span className="muted">{copy.adjudicatorHint}</span>
       </label>
-      {disputes.isPending ? <Loading /> : disputes.isError ? <ErrorState error={disputes.error} retry={disputes.refetch} /> : !disputes.data.length ? <Empty title={copy.noDisputes} /> : (
+      {disputes.isError && disputes.data && !refusal && <p className="notice" role="status">{copy.disputesRefreshFailed}</p>}
+      {disputes.isPending ? <Loading /> : refusal || !disputes.data ? <ErrorState error={refusal ?? disputes.error} retry={disputes.refetch} /> : !disputes.data.length ? <Empty title={copy.noDisputes} /> : (
         <ul className="ann-disputes">
           {disputes.data.map((d) => (
-            <li key={`${d.unit.document_id}|${d.unit.field_name}|${d.unit.line_key}`}>
-              <DisputeCard taskId={task.id} dispute={d} filename={filenames.get(d.unit.document_id) ?? d.unit.document_id} adjudicator={name} />
+            <li key={`${task.id}|${d.unit.document_id}|${d.unit.field_name}|${d.unit.line_key}`}>
+              <DisputeCard taskId={task.id} dispute={d} filename={filenames.get(d.unit.document_id) ?? d.unit.document_id} adjudicator={name} readBlocked={readBlocked || disputes.isError} />
             </li>
           ))}
         </ul>
@@ -60,46 +63,51 @@ function LabelColumn({ title, label }: { title: string; label: LabelOut | null }
   );
 }
 
-export function DisputeCard({ taskId, dispute, filename, adjudicator }: { taskId: string; dispute: Dispute; filename: string; adjudicator: string }) {
+export function DisputeCard({ taskId, dispute, filename, adjudicator, readBlocked = false }: { taskId: string; dispute: Dispute; filename: string; adjudicator: string; readBlocked?: boolean }) {
   const { locale } = useI18n();
   const copy = annotationCopy(locale);
   const client = useQueryClient();
   const [flag, setFlag] = useState<LabelFlag>("value");
   const [raw, setRaw] = useState("");
   const [rationale, setRationale] = useState("");
+  const [evidence, setEvidence] = useState<AnnotationEvidence | null>(null);
   const [error, setError] = useState<string>();
+  const sending = useRef(false);
+  const [confirmed, setConfirmed] = useState(false);
   const take = (label: LabelOut | null) => {
     if (!label) return;
     setFlag(label.flag);
     setRaw(label.flag === "value" ? (label.raw_value ?? "") : "");
+    setEvidence(label.evidence ?? null);
   };
   const mutation = useMutation({
-    mutationFn: () => {
-      const source = dispute.a?.evidence ?? dispute.b?.evidence;
-      return annotationApi.adjudicate(taskId, {
-        annotator: adjudicator.trim(), unit: dispute.unit, flag,
-        raw_value: flag === "value" ? raw.trim() : null, rationale: rationale.trim(),
-        evidence: source ? pointsEvidence(source.page_no, source.bbox, source.text) : null,
-      });
-    },
-    onSuccess: async () => {
-      saveAdjudicatorName(adjudicator.trim());
+    mutationFn: (input: AdjudicationCreate) => annotationApi.adjudicate(taskId, input),
+    onSuccess: async (_result, input) => {
+      setConfirmed(true);
+      saveAdjudicatorName(input.annotator);
       await Promise.all([
         client.invalidateQueries({ queryKey: ["annotation-disputes", taskId] }),
         client.invalidateQueries({ queryKey: ["annotation-task", taskId] }),
         client.invalidateQueries({ queryKey: ["annotation-agreement", taskId] }),
       ]);
     },
+    onSettled: () => { sending.current = false; },
     retry: false,
   });
   function submit(event: React.FormEvent) {
     event.preventDefault();
+    if (sending.current || readBlocked || confirmed) return;
     if (!adjudicator.trim()) return setError(copy.adjudicatorRequired);
     if (flag === "value" && !raw.trim()) return setError(copy.valueRequired);
     // The backend also enforces this; failing fast keeps the reviewer on the form.
     if (!rationale.trim()) return setError(copy.rationaleRequired);
     setError(undefined);
-    mutation.mutate();
+    sending.current = true;
+    mutation.mutate({
+      annotator: adjudicator.trim(), unit: dispute.unit, flag,
+      raw_value: flag === "value" ? raw.trim() : null, rationale: rationale.trim(),
+      evidence: evidence ? pointsEvidence(evidence.page_no, evidence.bbox, evidence.text) : null,
+    });
   }
   const { unit } = dispute;
   return (
@@ -109,26 +117,31 @@ export function DisputeCard({ taskId, dispute, filename, adjudicator }: { taskId
         <LabelColumn title={copy.disputeA} label={dispute.a} />
         <LabelColumn title={copy.disputeB} label={dispute.b} />
       </div>
-      <div className="ann-grid">
-        <label>{copy.flag}
-          <select name="flag" value={flag} onChange={(e) => setFlag(e.target.value as LabelFlag)}>
-            {(["value", "not_present", "ambiguous"] as const).map((f) => <option key={f} value={f}>{copy[FLAG_KEY[f]]}</option>)}
-          </select>
+      {confirmed && <p className="notice" role="status">{copy.adjudicationSaved}</p>}
+      <fieldset className="ann-fields" disabled={mutation.isPending || confirmed} aria-busy={mutation.isPending}>
+        <legend className="sr-only">{copy.adjudicate}</legend>
+        <div className="ann-grid">
+          <label>{copy.flag}
+            <select name="flag" value={flag} onChange={(e) => { setFlag(e.target.value as LabelFlag); setEvidence(null); }}>
+              {(["value", "not_present", "ambiguous"] as const).map((f) => <option key={f} value={f}>{copy[FLAG_KEY[f]]}</option>)}
+            </select>
+          </label>
+          <label>{copy.valueLabel}
+            <input name="raw" value={raw} disabled={flag !== "value"} onChange={(e) => { setRaw(e.target.value); setEvidence(null); }} />
+          </label>
+        </div>
+        <div className="ann-actions">
+          <Button type="button" size="sm" variant="outline" disabled={!dispute.a} onClick={() => take(dispute.a)}>{copy.takeA}</Button>
+          <Button type="button" size="sm" variant="outline" disabled={!dispute.b} onClick={() => take(dispute.b)}>{copy.takeB}</Button>
+        </div>
+        <p className="ann-chip muted" role="status">{copy.evidence}: {evidence ? `${copy.evidencePage} ${evidence.page_no}${evidence.bbox ? ` · ${copy.evidenceBbox}` : ""}` : copy.evidenceNone}</p>
+        <label>{copy.rationale} <span className="muted">({copy.required})</span>
+          <textarea name="rationale" rows={3} value={rationale} required aria-required="true" aria-invalid={!!error && !rationale.trim()} onChange={(e) => setRationale(e.target.value)} maxLength={4000} />
         </label>
-        <label>{copy.valueLabel}
-          <input name="raw" value={raw} disabled={flag !== "value"} onChange={(e) => setRaw(e.target.value)} />
-        </label>
-      </div>
-      <div className="ann-actions">
-        <Button type="button" size="sm" variant="outline" disabled={!dispute.a} onClick={() => take(dispute.a)}>{copy.takeA}</Button>
-        <Button type="button" size="sm" variant="outline" disabled={!dispute.b} onClick={() => take(dispute.b)}>{copy.takeB}</Button>
-      </div>
-      <label>{copy.rationale} <span className="muted">({copy.required})</span>
-        <textarea name="rationale" rows={3} value={rationale} required aria-required="true" aria-invalid={!!error && !rationale.trim()} onChange={(e) => setRationale(e.target.value)} maxLength={4000} />
-      </label>
-      {error && <p className="error" role="alert">{error}</p>}
-      <AnnotationProblem error={mutation.error} />
-      <div className="ann-actions"><Button type="submit" disabled={mutation.isPending}>{copy.adjudicate}</Button></div>
+        {error && <p className="error" role="alert">{error}</p>}
+        <AnnotationProblem error={mutation.error} />
+        <div className="ann-actions"><Button type="submit" disabled={mutation.isPending || readBlocked || confirmed}>{copy.adjudicate}</Button></div>
+      </fieldset>
     </form>
   );
 }

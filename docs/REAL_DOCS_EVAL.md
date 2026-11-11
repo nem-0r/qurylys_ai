@@ -423,3 +423,16 @@ Details: `.orchestrator/codex_reports/20261107T101231Z.md`.
   existing safe-reason/stagenote/packagefingerprint handoffs remain pending.
   Owned3120closed;3100retained;build.next-schema-fallback awaits promotion.
   Report20261107T102408Z.md; fullqueue/humangates/21originals remain;noGOAL_DONE.
+
+
+### Page-only source navigation follow-up (2026-11-11T12:49:18Z)
+
+A page-only citation could navigate the PDF without moving keyboard focus or
+scrolling the page into view. The viewer now focuses the labelled painted page
+once per source selection, preserving manual navigation and zoom focus; no bbox
+is fabricated. The GET-only corpus UI harness passes40 checks in RU/KK including
+this wiring. PDF painting/scrolling are simulated; native/mobile/pixel acceptance
+is still open. An initial run was blocked by unavailable database (503); it is
+retained as failed evidence and is distinct from the later successful run after
+independent infrastructure restoration. No document reprocessing, validation or
+accuracy measurement was performed. Details: `.orchestrator/codex_reports/20261111T124918Z.md`.

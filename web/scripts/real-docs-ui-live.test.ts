@@ -144,11 +144,17 @@ it.each(["ru", "kk"] as const)("retains actual BoQ page and focus after an injec
     expect(document.activeElement === host.querySelector(".fields-panel")).toBe(true);
   } finally { await act(async () => root.unmount()); client.clear(); host.remove(); read.mockRestore(); vi.unstubAllGlobals(); }
 });
-it.each(["ru", "kk"] as const)("matches actual finding row numbers to analyzer rows in %s", async (locale) => {
+it.each(["ru", "kk"] as const)("matches actual finding row numbers within its recorded extraction generation in %s", async (locale) => {
   const page: FindingsPage = await get(`/projects/${state.project_id}/findings?limit=50&category=arithmetic_mismatch&run_id=${first.run!.id}`);
   const finding = page.items.find((item) => item.document_id && item.affected_lines.length === 1 && item.affected_boq_line_ids.length === 1)!;
   expect(!!finding).toBe(true);
-  const lines: BoqLinesResponse = await get(`/documents/${finding.document_id}/boq-lines`);
+  // Findings retain immutable old line IDs after re-extraction. Compare the
+  // recorded input generation, never silently substitute current analyzer rows.
+  const manifest = page.run?.counts?.input_manifest as { documents?: [string, string, string][] } | undefined;
+  const sourceRun = manifest?.documents?.find(([id]) => id === finding.document_id)?.[2];
+  expect(typeof sourceRun === "string" && sourceRun.length > 0).toBe(true);
+  const lines: BoqLinesResponse = await get(`/documents/${finding.document_id}/boq-lines?run_id=${encodeURIComponent(sourceRun!)}`);
+  expect(lines.extraction_run_id).toBe(sourceRun);
   const line = lines.lines.find((item) => item.id === finding.affected_boq_line_ids[0])!;
   expect(!!line && line.row_index === finding.affected_lines[0]).toBe(true);
   const render = (component: React.ReactNode) => new DOMParser().parseFromString(renderToStaticMarkup(createElement(LocalePreview, { locale }, component)), "text/html");

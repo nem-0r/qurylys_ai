@@ -3,8 +3,11 @@ import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { annotationApi } from "@/lib/api/annotation";
 import type { AnnotationForm, Dispute, ScoreRun, TaskDetail } from "@/lib/api/annotation-types";
 import type { Locale } from "@/lib/locale-store";
+import { annotationCopy } from "@/lib/annotation-copy";
+import { dictionaries } from "@/lib/locale-store";
 import { LocalePreview } from "./i18n-provider";
 
 const workspace = vi.hoisted(() => ({
@@ -19,15 +22,18 @@ vi.mock("./pdf-viewer", async () => {
   return {
     PdfViewer: ({ onPick, onPageChange }: { onPick?: (p: unknown) => void; onPageChange?: (n: number) => void }) => {
       React.useEffect(() => { onPageChange?.(3); }, [onPageChange]);
-      return React.createElement("button", { type: "button", id: "mock-pick", onClick: () => onPick?.({ page: 3, bbox: [10, 20, 110, 60], pageWidth: 600, pageHeight: 800 }) }, "mock-pdf");
+      return React.createElement("div", null,
+        React.createElement("button", { type: "button", id: "mock-pick", onClick: () => onPick?.({ page: 3, bbox: [10, 20, 110, 60], pageWidth: 600, pageHeight: 800 }) }, "mock-pdf"),
+        React.createElement("button", { type: "button", id: "mock-page-two", onClick: () => onPageChange?.(2) }, "page-two"),
+        React.createElement("button", { type: "button", id: "mock-pick-two", onClick: () => onPick?.({ page: 2, bbox: [5, 6, 50, 60], pageWidth: 600, pageHeight: 800 }) }, "pick-two"));
     },
   };
 });
 import { AnnotationPage } from "./annotation-page";
 import { AnnotationTaskPage } from "./annotation-task";
 import { AnnotationWorkspace } from "./annotation-workspace";
-import { DisputeCard } from "./annotation-disputes";
-import { ScoreView } from "./annotation-metrics";
+import { AnnotationDisputes, DisputeCard } from "./annotation-disputes";
+import { AnnotationMetrics, ScoreView } from "./annotation-metrics";
 import { AnnotationGuidelines } from "./annotation-guidelines";
 import { ResearchTabs } from "./research-tabs";
 
@@ -174,6 +180,151 @@ describe("task detail and assignment", () => {
     created_at: "2026-11-11T10:00:00Z", progress: { docs: 1, labelled_by_A: 0, labelled_by_B: 0, disputed: 0, resolved: 0 },
     documents: [{ document_id: "d1", filename: "contract_ru.pdf", doc_type: "contract", pages: 3, sampled_pages: null, assignments: [{ id: "a1", document_id: "d1", annotator: "Bek", role: "B", submitted: false, created_at: "2026-11-11T10:00:00Z" }], status: "in_progress" }],
   };
+  it.each(["ru", "kk"] as const)("localizes document kinds and safely labels unknown wire values (%s)", async (locale) => {
+    const t = dictionaries[locale];
+    const kinds = ["contract", "boq", "future_document_kind"];
+    client.setQueryData(["annotation-task", "t1"], {
+      ...detail, documents: kinds.map((doc_type, i) => ({
+        ...detail.documents[0], document_id: `d${i}`, filename: `synthetic-${i}.pdf`, doc_type,
+      })),
+    });
+    await show(createElement(AnnotationTaskPage, { taskId: "t1" }), locale);
+    const types = [...document.querySelectorAll("tbody tr td:first-child .muted")].map((node) => node.textContent);
+    expect(types).toEqual([t.projects.contract, t.projects.boq, t.ui.unknownDocType]);
+    expect(document.querySelector("tbody")?.textContent).not.toContain("future_document_kind");
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+  });
+  it.each(["ru", "kk"] as const)("supports manual keyboard tab navigation without discarding the active draft (%s)", async (locale) => {
+    client.setQueryData(["annotation-task", "t1"], detail);
+    await show(createElement(AnnotationTaskPage, { taskId: "t1" }), locale);
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([0, -1, -1]);
+    const name = document.querySelector<HTMLInputElement>('input[name="annotator"]')!;
+    await fill(name, "Unsaved name");
+    tabs[0].focus();
+    const press = async (key: string, from: number, to: number) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      await act(async () => tabs[from].dispatchEvent(event));
+      expect(event.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(tabs[to]);
+      expect(tabs.map((tab) => tab.tabIndex)).toEqual(tabs.map((_, i) => i === to ? 0 : -1));
+      expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+      expect(document.querySelector('input[name="annotator"]')).toBe(name);
+      expect(name.value).toBe("Unsaved name");
+    };
+    await press("ArrowRight", 0, 1);
+    await press("End", 1, 2);
+    await press("ArrowRight", 2, 0);
+    await press("ArrowLeft", 0, 2);
+    await press("Home", 2, 0);
+    expect(document.querySelector<HTMLElement>('[role="tabpanel"]')!.tabIndex).toBe(0);
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+  });
+  it.each(["ru", "kk"] as const)("makes an explicitly activated tab the sole tab stop and labels the focusable panel (%s)", async (locale) => {
+    client.setQueryData(["annotation-task", "t1"], detail);
+    router = (c) => c.url.endsWith("/disputes") ? { body: [] } : undefined;
+    await show(createElement(AnnotationTaskPage, { taskId: "t1" }), locale);
+    const tabs = [...document.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    await click(tabs[1]);
+    expect(tabs.map((tab) => tab.tabIndex)).toEqual([-1, 0, -1]);
+    expect(tabs.map((tab) => tab.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
+    const panel = document.querySelector<HTMLElement>('[role="tabpanel"]')!;
+    expect(panel.id).toBe(tabs[1].getAttribute("aria-controls"));
+    expect(panel.getAttribute("aria-labelledby")).toBe(tabs[1].id);
+    expect(panel.tabIndex).toBe(0);
+  });
+  it.each(["ru", "kk"] as const)("resets a previous task's language filter on cached navigation (%s)", async (locale) => {
+    const first: TaskDetail = { ...detail, documents: [{ ...detail.documents[0], language: "ru" }] };
+    const second: TaskDetail = { ...detail, id: "t2", documents: [{ ...detail.documents[0], document_id: "d2", filename: "second.pdf", language: "kk" }] };
+    client.setQueryData(["annotation-task", "t1"], first);
+    client.setQueryData(["annotation-task", "t2"], second);
+    await show(createElement(AnnotationTaskPage, { taskId: "t1" }), locale);
+    await fill(document.querySelector('select[name="document-language"]')!, "ru");
+    await show(createElement(AnnotationTaskPage, { taskId: "t2" }), locale);
+    expect((document.querySelector('select[name="document-language"]') as HTMLSelectElement).value).toBe("");
+    expect(document.querySelector("tbody")?.textContent).toContain("second.pdf");
+  });
+  it.each(["ru", "kk"] as const)("isolates pending assignments and late errors from a newly opened task (%s)", async (locale) => {
+    const copy = annotationCopy(locale);
+    let fail!: (error: Error) => void;
+    const assign = vi.spyOn(annotationApi, "assign").mockImplementation(() => new Promise((_resolve, reject) => { fail = reject; }));
+    client.setQueryData(["annotation-task", "t1"], detail);
+    client.setQueryData(["annotation-task", "t2"], { ...detail, id: "t2" });
+    await show(createElement(AnnotationTaskPage, { taskId: "t1" }), locale);
+    await fill(document.querySelector('input[name="annotator"]')!, "Aida");
+    await click(byText("button", `${copy.assignAs} A`));
+    expect(assign).toHaveBeenCalledWith("t1", { document_id: "d1", annotator: "Aida", role: "A" });
+    expect(byText("button", `${copy.assignAs} A`).hasAttribute("disabled")).toBe(true);
+    await show(createElement(AnnotationTaskPage, { taskId: "t2" }), locale);
+    expect(byText("button", `${copy.assignAs} A`).hasAttribute("disabled")).toBe(false);
+    expect((document.querySelector('input[name="annotator"]') as HTMLInputElement).value).toBe("Aida");
+    await act(async () => fail(new Error("Previous task failed")));
+    await flush();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    expect(byText("button", `${copy.assignAs} A`).hasAttribute("disabled")).toBe(false);
+  });
+  it.each(["ru", "kk"] as const)("retains task draft name, filter and focus after failed task refresh (%s)", async (locale) => {
+    const copy = annotationCopy(locale);
+    let status = 200;
+    router = (c) => c.url.endsWith("/eval/tasks/t1") ? { status, body: status === 200 ? { ...detail, documents: [{ ...detail.documents[0], language: "ru" }] } : { status, title: "Unavailable" } } : undefined;
+    await show(createElement(AnnotationTaskPage, { taskId: "t1" }), locale);
+    const name = document.querySelector<HTMLInputElement>('input[name="annotator"]')!;
+    await fill(name, "Unsaved annotator");
+    await fill(document.querySelector('select[name="document-language"]')!, "ru");
+    name.focus();
+    status = 503;
+    await act(async () => { await client.refetchQueries({ queryKey: ["annotation-task", "t1"] }); });
+    await flush();
+    expect(document.querySelector('input[name="annotator"]')).toBe(name);
+    expect(name.value).toBe("Unsaved annotator");
+    expect(document.activeElement).toBe(name);
+    expect((document.querySelector('select[name="document-language"]') as HTMLSelectElement).value).toBe("ru");
+    expect(byText("button", `${copy.assignAs} A`).matches(":disabled")).toBe(true);
+    await click(byText("button", `${copy.assignAs} A`));
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    expect(document.body.textContent).toContain(copy.taskRefreshFailed);
+    status = 200;
+    await click(byText("button", copy.refresh));
+    expect(document.querySelector('input[name="annotator"]')).toBe(name);
+    expect(byText("button", `${copy.assignAs} A`).matches(":disabled")).toBe(false);
+  });
+  it.each((["ru", "kk"] as const).flatMap((locale) => [401, 403, 404].map((status) => ({ locale, status }))))("hides refused task snapshot through retry failure ($status, $locale)", async ({ locale, status: refusedStatus }) => {
+    const copy = annotationCopy(locale);
+    let status = 200;
+    router = (c) => c.url.endsWith("/eval/tasks/t1") ? { status, body: status === 200 ? detail : { status, title: "Unavailable" } } : undefined;
+    await show(createElement(AnnotationTaskPage, { taskId: "t1" }), locale);
+    for (const failure of [refusedStatus, 503]) {
+      status = failure;
+      await act(async () => { await client.refetchQueries({ queryKey: ["annotation-task", "t1"] }); });
+      await flush();
+      expect(document.body.textContent).not.toContain(detail.name);
+      expect(document.body.textContent).not.toContain("contract_ru.pdf");
+      expect(document.querySelector('input[name="annotator"]')).toBeNull();
+    }
+    status = 200;
+    await click(byText("button", copy.refresh));
+    expect(document.body.textContent).toContain(detail.name);
+  });
+  it.each(["ru", "kk"] as const)("blocks metric computation after parent task read fails (%s)", async (locale) => {
+    const copy = annotationCopy(locale);
+    let status = 200;
+    router = (c) => c.url.endsWith("/eval/tasks/t1") ? { status, body: status === 200 ? detail : { status, title: "Unavailable" } } : c.url.endsWith("/scores") ? { body: [] } : c.url.endsWith("/agreement") ? { body: { fields: [] } } : undefined;
+    await show(createElement(AnnotationTaskPage, { taskId: "t1" }), locale);
+    await click(byText("button", copy.sectionMetrics));
+    const filter = document.querySelector<HTMLSelectElement>('select[name="method-filter"]')!;
+    await fill(filter, "rule");
+    status = 503;
+    await act(async () => { await client.refetchQueries({ queryKey: ["annotation-task", "t1"] }); });
+    await flush();
+    expect(document.querySelector('select[name="method-filter"]')).toBe(filter);
+    expect(filter.value).toBe("rule");
+    expect(byText("button", copy.computeMetrics).matches(":disabled")).toBe(true);
+    await click(byText("button", copy.computeMetrics));
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    status = 200;
+    await click(byText("button", copy.refresh));
+    expect(byText("button", copy.computeMetrics).matches(":disabled")).toBe(false);
+  });
   it("assigns A with the typed name, remembers it, and links to the workspace of an existing assignment", async () => {
     router = (c) => c.method === "GET" && c.url.endsWith("/eval/tasks/t1") ? { body: detail } : c.method === "POST" ? { status: 201, body: {} } : undefined;
     await show(createElement(AnnotationTaskPage, { taskId: "t1" }));
@@ -254,6 +405,92 @@ describe("blind workspace", () => {
     expect(document.body.textContent).toContain("Белгілеуді тапсыру");
     expect(document.body.textContent).toContain("Жасырын режим");
   });
+});
+
+describe("workspace form refresh recovery", () => {
+  for (const locale of ["ru", "kk"] as const) {
+    it(`${locale}: retains draft, comment, source and focus after failed form refresh; blocks saves until GET succeeds`, async () => {
+      const copy = annotationCopy(locale);
+      formRoute(contractForm());
+      const base = router;
+      let failed = false;
+      router = (c) => FORM_URL.test(c.url) && failed ? { status: 503, body: { status: 503, title: "Unavailable" } } : base(c);
+      await show(workspaceEl(), locale);
+      const input = unit("contract_number|");
+      await fill(input, "DRAFT-12");
+      const comment = document.querySelector('textarea[name="comment-contract_number"]')!;
+      await fill(comment, "Check the printed identifier");
+      await act(async () => input.focus());
+      await click(document.getElementById("mock-pick"));
+      await act(async () => input.focus());
+      failed = true;
+      await act(async () => { await client.refetchQueries({ queryKey: ["annotation-form"] }); });
+      await flush();
+      expect(unit("contract_number|")).toBe(input);
+      expect(input.value).toBe("DRAFT-12");
+      expect(document.activeElement).toBe(input);
+      expect((comment as HTMLTextAreaElement).value).toBe("Check the printed identifier");
+      expect(document.body.textContent).toContain(copy.formRefreshFailed);
+      expect((byText("button", copy.saveDraft) as HTMLButtonElement).disabled).toBe(true);
+      await act(async () => document.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+      expect(labelPosts()).toHaveLength(0);
+      failed = false;
+      await click(byText("button", copy.refresh));
+      expect(unit("contract_number|")).toBe(input);
+      expect(input.value).toBe("DRAFT-12");
+      await click(byText("button", copy.saveDraft));
+      expect(labelPosts()[0].body.labels[0]).toMatchObject({ raw_value: "DRAFT-12", comment: "Check the printed identifier", evidence: { page_no: 3, bbox: [10, 20, 110, 60] } });
+    });
+    it(`${locale}: restores an initially failed form through the localized retry`, async () => {
+      const copy = annotationCopy(locale);
+      formRoute(contractForm());
+      const base = router;
+      let failed = true;
+      router = (c) => FORM_URL.test(c.url) && failed ? { status: 503, body: { status: 503, title: "Unavailable" } } : base(c);
+      await show(workspaceEl(), locale);
+      expect(unit("contract_number|")).toBeNull();
+      failed = false;
+      await click(byText("button", copy.refresh));
+      expect(unit("contract_number|")).not.toBeNull();
+    });
+    it(`${locale}: a refused cached form stays hidden through a failed retry`, async () => {
+      const copy = annotationCopy(locale);
+      formRoute(contractForm());
+      const base = router;
+      let status = 200;
+      router = (c) => FORM_URL.test(c.url) && status !== 200 ? { status, body: { status, title: "Unavailable" } } : base(c);
+      await show(workspaceEl(), locale);
+      await fill(unit("contract_number|"), "PRIVATE-DRAFT");
+      status = 403;
+      await act(async () => { await client.refetchQueries({ queryKey: ["annotation-form"] }); });
+      await flush();
+      expect(unit("contract_number|")).toBeNull();
+      status = 503;
+      await click(byText("button", copy.refresh));
+      expect(unit("contract_number|")).toBeNull();
+      expect(document.body.textContent).not.toContain("PRIVATE-DRAFT");
+      status = 200;
+      await click(byText("button", copy.refresh));
+      expect(unit("contract_number|")).not.toBeNull();
+    });
+    it(`${locale}: keeps final submission locked when its successful POST is followed by a failed GET`, async () => {
+      const copy = annotationCopy(locale);
+      formRoute(contractForm());
+      const base = router;
+      let posted = false;
+      router = (c) => {
+        if (c.method === "POST" && c.url.includes("/labels")) { posted = true; return { status: 201, body: { saved: [], submitted: true } }; }
+        return FORM_URL.test(c.url) && posted ? { status: 503, body: { status: 503, title: "Unavailable" } } : base(c);
+      };
+      await show(workspaceEl(), locale);
+      for (const field of CONTRACT) await fill(unit(`${field}|`), "v");
+      await click(byText("button", copy.submit));
+      expect(unit("contract_number|")?.value).toBe("v");
+      expect(document.querySelector("fieldset")?.disabled).toBe(true);
+      expect(document.body.textContent).toContain(copy.submittedOk);
+      expect(labelPosts()).toHaveLength(1);
+    });
+  }
 });
 
 describe("submit validation flow", () => {
@@ -409,6 +646,64 @@ describe("comments, per-field errors and verbatim identifiers", () => {
 });
 
 describe("keyboard and evidence", () => {
+  for (const locale of ["ru", "kk"] as const) {
+    for (const schema of ["contract", "boq"] as const) {
+      it.each(["flag", "comment"] as const)(`${locale}/${schema}: PDF evidence follows the %s control's field`, async (control) => {
+        const copy = annotationCopy(locale);
+        formRoute(schema === "contract" ? contractForm() : boqForm());
+        await show(workspaceEl(), locale);
+        if (schema === "boq") await click(byText("button", copy.addLine));
+        const previous = schema === "contract" ? "contract_number|" : "item_code|p2:r1";
+        const selected = schema === "contract" ? "customer|" : control === "comment" ? "row_kind|p2:r1" : "quantity|p2:r1";
+        await fill(unit(previous), "KEEP-OLD");
+        await act(async () => unit(previous).focus());
+        await click(document.querySelector("#mock-pick-two"));
+        if (control === "flag") {
+          const field = unit(selected).closest(schema === "contract" ? ".ann-field" : "td")!;
+          const button = field.querySelector<HTMLButtonElement>("button[aria-pressed]")!;
+          await act(async () => button.focus());
+          await click(button);
+        } else {
+          if (schema === "contract") await fill(unit(selected), "NEW-CUSTOMER");
+          const name = schema === "contract" ? "comment-customer" : "comment-p2:r1";
+          const comment = document.querySelector<HTMLTextAreaElement>(`[name="${name}"]`)!;
+          await act(async () => comment.focus());
+          await fill(comment, "Selected unit comment");
+        }
+        await click(document.querySelector("#mock-pick"));
+        await click(byText("button", copy.saveDraft));
+        const labels = labelPosts()[0].body.labels as { field_name: string; line_key: string; evidence: unknown }[];
+        const get = (key: string) => labels.find((label) => `${label.field_name}|${label.line_key}` === key)!;
+        expect(get(previous).evidence).toEqual({ page_no: 2, bbox: [5, 6, 50, 60] });
+        expect(get(selected).evidence).toEqual({ page_no: 3, bbox: [10, 20, 110, 60] });
+      });
+    }
+  }
+  for (const locale of ["ru", "kk"] as const) {
+    for (const schema of ["contract", "boq"] as const) {
+      it(`${locale}/${schema}: Shift+Enter moves up without submitting the annotation`, async () => {
+        const copy = annotationCopy(locale);
+        formRoute(schema === "contract" ? contractForm() : boqForm());
+        await show(workspaceEl(), locale);
+        if (schema === "boq") {
+          await click(byText("button", copy.addLine));
+          await click(byText("button", copy.addLine));
+        }
+        const previous = unit(schema === "contract" ? "contract_number|" : "quantity|p2:r1");
+        const current = unit(schema === "contract" ? "contract_date|" : "quantity|p2:r2");
+        await act(async () => current.focus());
+        const event = new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true });
+        await act(async () => { current.dispatchEvent(event); });
+        expect(event.defaultPrevented).toBe(true);
+        expect(document.activeElement).toBe(previous);
+        const first = new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true });
+        await act(async () => { previous.dispatchEvent(first); });
+        expect(first.defaultPrevented).toBe(true);
+        expect(document.activeElement).toBe(previous);
+        expect(labelPosts()).toHaveLength(0);
+      });
+    }
+  }
   it("Enter moves to the next field, Alt+0 / Alt+/ toggle flags", async () => {
     formRoute(contractForm());
     await show(workspaceEl());
@@ -460,10 +755,247 @@ describe("keyboard and evidence", () => {
   });
 });
 
+describe("BoQ row deletion ownership", () => {
+  it.each(["ru", "kk"] as const)("drops the removed row's active evidence target and focuses add-line (%s)", async (locale) => {
+    formRoute(boqForm());
+    const copy = annotationCopy(locale);
+    await show(workspaceEl(), locale);
+    await click(byText("button", copy.addLine));
+    await fill(unit("item_code|p2:r1"), "REMOVED");
+    await click(document.querySelector("#mock-pick-two"));
+    await fill(document.querySelector('[name="evidence-text"]')!, "REMOVED SPAN");
+    await click(document.querySelector(`[aria-label="${copy.removeLine} p2:r1"]`));
+    expect(document.querySelector('.ann-evidence')).toBeNull();
+    expect(document.activeElement).toBe(byText("button", copy.addLine));
+    await click(document.querySelector("#mock-pick"));
+    expect(document.body.textContent).toContain(copy.pickNeedsField);
+    await click(byText("button", copy.saveDraft));
+    expect(labelPosts()[0].body.labels).toEqual([]);
+    await click(byText("button", copy.addLine));
+    expect(unit("item_code|p2:r1").value).toBe("");
+    expect(document.querySelector('[name="evidence-text"]')!.matches(":disabled")).toBe(true);
+  });
+  it.each(["ru", "kk"] as const)("preserves another row's active evidence when removing an inactive row (%s)", async (locale) => {
+    formRoute(boqForm());
+    const copy = annotationCopy(locale);
+    await show(workspaceEl(), locale);
+    await click(byText("button", copy.addLine));
+    await click(byText("button", copy.addLine));
+    await act(async () => unit("item_code|p2:r1").focus());
+    await fill(unit("item_code|p2:r1"), "KEPT");
+    await click(document.querySelector("#mock-pick-two"));
+    await click(document.querySelector(`[aria-label="${copy.removeLine} p2:r2"]`));
+    expect(document.querySelector('.ann-evidence')?.textContent).toContain("p2:r1");
+    await click(byText("button", copy.saveDraft));
+    expect(labelPosts()[0].body.labels).toEqual([
+      expect.objectContaining({ field_name: "row_kind", line_key: "p2:r1" }),
+      expect.objectContaining({ field_name: "item_code", line_key: "p2:r1", raw_value: "KEPT", evidence: { page_no: 2, bbox: [5, 6, 50, 60] } }),
+    ]);
+  });
+});
+
+describe("workspace evidence and save ownership", () => {
+  it.each(["ru", "kk"] as const)("drops old box and text when attaching another page in %s", async (locale) => {
+    formRoute(contractForm());
+    const copy = annotationCopy(locale);
+    await show(workspaceEl(), locale);
+    await act(async () => unit("customer|").focus());
+    await fill(unit("customer|"), "SYNTHETIC PARTY");
+    await click(document.querySelector("#mock-pick"));
+    await fill(document.querySelector('[name="evidence-text"]')!, "PAGE THREE SPAN");
+    await click(document.querySelector("#mock-page-two"));
+    await click([...document.querySelectorAll("button")].find((b) => b.textContent?.startsWith(copy.evidenceAttachPage)));
+    await click(byText("button", copy.saveDraft));
+    expect(labelPosts()[0].body.labels[0].evidence).toEqual({ page_no: 2 });
+  });
+  it.each(["ru", "kk"] as const)("uses the clicked page, not a lagging viewer callback in %s", async (locale) => {
+    formRoute(contractForm());
+    await show(workspaceEl(), locale);
+    await act(async () => unit("customer|").focus());
+    await fill(unit("customer|"), "SYNTHETIC PARTY");
+    await click(document.querySelector("#mock-pick-two"));
+    await click(byText("button", annotationCopy(locale).saveDraft));
+    expect(labelPosts()[0].body.labels[0].evidence).toEqual({ page_no: 2, bbox: [5, 6, 50, 60] });
+  });
+  it.each((["ru", "kk"] as const).flatMap((locale) => [false, true].map((final) => ({ locale, final }))))("locks inputs and PDF edits during pending save (final=$final, $locale)", async ({ locale, final }) => {
+    formRoute(contractForm());
+    await show(workspaceEl(), locale);
+    const copy = annotationCopy(locale);
+    for (const name of CONTRACT) await fill(unit(`${name}|`), "SYNTHETIC");
+    await act(async () => unit("customer|").focus());
+    await click(document.querySelector("#mock-pick"));
+    const originalFetch = globalThis.fetch;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") await gate;
+      return originalFetch(input, init);
+    });
+    await click(byText("button", final ? copy.submit : copy.saveDraft));
+    try {
+      expect(unit("customer|").matches(":disabled")).toBe(true);
+      expect(document.querySelector('[name="comment-customer"]')!.matches(":disabled")).toBe(true);
+      expect(document.querySelector('[name="evidence-text"]')!.matches(":disabled")).toBe(true);
+      await click(document.querySelector("#mock-pick-two"));
+    } finally {
+      await act(async () => { release(); await gate; });
+      await flush();
+    }
+    expect(labelPosts()).toHaveLength(1);
+    expect(labelPosts()[0].body.labels.find((l: {field_name: string}) => l.field_name === "customer").evidence.page_no).toBe(3);
+    if (!final) {
+      expect(unit("customer|").matches(":disabled")).toBe(false);
+      await click(byText("button", copy.saveDraft));
+      expect(labelPosts()[1].body.labels.find((l: {field_name: string}) => l.field_name === "customer").evidence.page_no).toBe(3);
+    }
+  });
+});
+
 describe("adjudication", () => {
   const lab = (role: "A" | "B", raw: string) => ({ id: role, document_id: "d1", annotator: role === "A" ? "Aida" : "Bek", role, field_name: "customer", line_key: "", flag: "value" as const, raw_value: raw, canonical_value: raw.toLowerCase(), evidence: { page_no: 2 }, mode: "blind" as const, guideline_version: "ag-1", rationale: null, comment: null as string | null, supersedes_id: null, submitted: true, created_at: "2026-11-11T10:00:00Z" });
   const dispute: Dispute = { unit: { document_id: "d1", field_name: "customer", line_key: "" }, a: lab("A", "ТОО А"), b: lab("B", "ТОО Б") };
   const card = (adjudicator = "Arbiter") => createElement(DisputeCard, { taskId: "t1", dispute, filename: "contract_ru.pdf", adjudicator });
+  const task: TaskDetail = { id: "t1", name: "First", project_id: "p1", schema: "contract_v1", mode: "blind", guideline_version: "ag-1", status: "open", boq_sample_pages: 2, created_at: "2026-11-11T10:00:00Z", progress: { docs: 1, labelled_by_A: 1, labelled_by_B: 1, disputed: 1, resolved: 0 }, documents: [] };
+  it.each(["ru", "kk"] as const)("retains adjudication draft but fences submit after parent task read fails (%s)", async (locale) => {
+    const copy = annotationCopy(locale);
+    let status = 200;
+    router = (c) => c.url.endsWith("/disputes") ? { body: [dispute] } : c.url.endsWith("/eval/tasks/t1") ? { status, body: status === 200 ? task : { status, title: "Unavailable" } } : undefined;
+    await show(createElement(AnnotationTaskPage, { taskId: "t1" }), locale);
+    await click(byText("button", copy.sectionDisputes));
+    await fill(document.querySelector('input[name="adjudicator"]')!, "Synthetic arbiter");
+    await click(byText("button", copy.takeB));
+    const rationale = document.querySelector<HTMLTextAreaElement>('textarea[name="rationale"]')!;
+    await fill(rationale, "Retain parent draft");
+    rationale.focus();
+    status = 503;
+    await act(async () => { await client.refetchQueries({ queryKey: ["annotation-task", "t1"] }); });
+    await flush();
+    expect(document.querySelector('textarea[name="rationale"]')).toBe(rationale);
+    expect(document.activeElement).toBe(rationale);
+    expect(rationale.value).toBe("Retain parent draft");
+    expect(byText("button", copy.adjudicate).matches(":disabled")).toBe(true);
+    await act(async () => document.querySelector(".ann-dispute")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    status = 200;
+    await act(async () => { await client.refetchQueries({ queryKey: ["annotation-task", "t1"] }); });
+    await flush();
+    expect(document.querySelector('textarea[name="rationale"]')).toBe(rationale);
+    expect(byText("button", copy.adjudicate).matches(":disabled")).toBe(false);
+  });
+  it.each(["ru", "kk"] as const)("retains adjudication draft, evidence and focus through a transient refresh (%s)", async (locale) => {
+    let status = 200;
+    router = (c) => c.url.endsWith("/disputes") ? { status, body: status === 200 ? [dispute] : { status, title: "Unavailable" } } : undefined;
+    const copy = annotationCopy(locale);
+    await show(createElement(AnnotationDisputes, { task }), locale);
+    await fill(document.querySelector('input[name="adjudicator"]')!, "Synthetic arbiter");
+    await click(byText("button", copy.takeB));
+    const rationale = document.querySelector<HTMLTextAreaElement>('textarea[name="rationale"]')!;
+    await fill(rationale, "Keep this rationale");
+    rationale.focus();
+    status = 503;
+    await act(async () => { await client.invalidateQueries({ queryKey: ["annotation-disputes", "t1"] }); });
+    await flush();
+    expect(document.querySelector('textarea[name="rationale"]')).toBe(rationale);
+    expect(document.activeElement).toBe(rationale);
+    expect(rationale.value).toBe("Keep this rationale");
+    expect(document.querySelector(".ann-dispute [role=status]")?.textContent).toContain("2");
+    expect(byText("button", copy.adjudicate).matches(":disabled")).toBe(true);
+    await act(async () => document.querySelector(".ann-dispute")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+    status = 200;
+    await click(byText("button", copy.refresh));
+    expect(document.querySelector('textarea[name="rationale"]')).toBe(rationale);
+    expect(rationale.value).toBe("Keep this rationale");
+    expect(byText("button", copy.adjudicate).matches(":disabled")).toBe(false);
+  });
+  it.each((["ru", "kk"] as const).flatMap((locale) => [401, 403, 404].map((status) => ({ locale, status }))))("hides refused dispute data through a failed retry ($status, $locale)", async ({ locale, status: refusedStatus }) => {
+    let status = 200;
+    router = (c) => c.url.endsWith("/disputes") ? { status, body: status === 200 ? [dispute] : { status, title: "Refused" } } : undefined;
+    await show(createElement(AnnotationDisputes, { task }), locale);
+    status = refusedStatus;
+    await act(async () => { await client.invalidateQueries({ queryKey: ["annotation-disputes", "t1"] }); });
+    await flush();
+    expect(document.querySelector(".ann-dispute")).toBeNull();
+    status = 503;
+    await click(byText("button", annotationCopy(locale).refresh));
+    expect(document.querySelector(".ann-dispute")).toBeNull();
+    status = 200;
+    await click(byText("button", annotationCopy(locale).refresh));
+    expect(document.querySelector(".ann-dispute")).not.toBeNull();
+  });
+  it.each(["ru", "kk"] as const)("keeps a confirmed adjudication locked when its list refresh fails (%s)", async (locale) => {
+    let status = 200;
+    router = (c) => {
+      if (c.url.endsWith("/disputes")) return { status, body: status === 200 ? [dispute] : { status, title: "Unavailable" } };
+      if (c.method === "POST") { status = 503; return { status: 201, body: dispute.a }; }
+      return undefined;
+    };
+    const copy = annotationCopy(locale);
+    await show(createElement(AnnotationDisputes, { task }), locale);
+    await fill(document.querySelector('input[name="adjudicator"]')!, "Synthetic arbiter");
+    await click(byText("button", copy.takeA));
+    await fill(document.querySelector('textarea[name="rationale"]')!, "Confirmed rationale");
+    await click(byText("button", copy.adjudicate));
+    expect(document.querySelector('textarea[name="rationale"]')).not.toBeNull();
+    status = 200;
+    await click(byText("button", copy.refresh));
+    expect(byText("button", copy.adjudicate).matches(":disabled")).toBe(true);
+    await act(async () => document.querySelector(".ann-dispute")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+    expect((document.querySelector('textarea[name="rationale"]') as HTMLTextAreaElement).value).toBe("Confirmed rationale");
+  });
+  it.each(["ru", "kk"] as const)("isolates adjudication drafts when cached tasks share a disputed unit (%s)", async (locale) => {
+    const first: TaskDetail = { id: "t1", name: "First", project_id: "p1", schema: "contract_v1", mode: "blind", guideline_version: "ag-1", status: "open", boq_sample_pages: 2, created_at: "2026-11-11T10:00:00Z", progress: { docs: 1, labelled_by_A: 1, labelled_by_B: 1, disputed: 1, resolved: 0 }, documents: [] };
+    const second = { ...first, id: "t2", name: "Second" };
+    client.setQueryData(["annotation-disputes", "t1"], [dispute]);
+    client.setQueryData(["annotation-disputes", "t2"], [{ ...dispute, a: lab("A", "Second task answer") }]);
+    const copy = annotationCopy(locale);
+    await show(createElement(AnnotationDisputes, { task: first }), locale);
+    await click(byText("button", copy.takeB));
+    await fill(document.querySelector('textarea[name="rationale"]')!, "First task rationale");
+    await show(createElement(AnnotationDisputes, { task: second }), locale);
+    expect((document.querySelector('input[name="raw"]') as HTMLInputElement).value).toBe("");
+    expect((document.querySelector('textarea[name="rationale"]') as HTMLTextAreaElement).value).toBe("");
+    expect(document.querySelector(".ann-dispute [role=status]")?.textContent).toContain(copy.evidenceNone);
+    await click(byText("button", copy.takeA));
+    expect((document.querySelector('input[name="raw"]') as HTMLInputElement).value).toBe("Second task answer");
+  });
+  it.each(["ru", "kk"] as const)("fences pending adjudication edits and repeated form submission (%s)", async (locale) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const send = vi.spyOn(annotationApi, "adjudicate").mockImplementation(async () => { await gate; return dispute.a!; });
+    const copy = annotationCopy(locale);
+    await show(card(), locale);
+    await click(byText("button", copy.takeA));
+    await fill(document.querySelector('textarea[name="rationale"]')!, "Synthetic rationale");
+    await click(byText("button", copy.adjudicate));
+    let disabled: boolean[] = [];
+    try {
+      disabled = [...document.querySelectorAll(".ann-dispute input, .ann-dispute select, .ann-dispute textarea, .ann-dispute button")].map((el) => el.matches(":disabled"));
+      // Enter / requestSubmit can dispatch submit even when the submit button is disabled.
+      await act(async () => document.querySelector(".ann-dispute")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    } finally {
+      await act(async () => { release(); await gate; });
+      await flush();
+    }
+    expect(disabled.every(Boolean)).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('textarea[name="rationale"]')!.matches(":disabled")).toBe(true);
+  });
+  it.each(["ru", "kk"] as const)("remembers the submitted adjudicator when the name changes during a request (%s)", async (locale) => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const send = vi.spyOn(annotationApi, "adjudicate").mockImplementation(async () => { await gate; return dispute.a!; });
+    const copy = annotationCopy(locale);
+    await show(card("Original arbiter"), locale);
+    await click(byText("button", copy.takeB));
+    await fill(document.querySelector('textarea[name="rationale"]')!, "Synthetic rationale");
+    await click(byText("button", copy.adjudicate));
+    try { await show(card("Next arbiter"), locale); }
+    finally { await act(async () => { release(); await gate; }); await flush(); }
+    expect(send.mock.calls[0][1].annotator).toBe("Original arbiter");
+    expect(localStorage.getItem("qurylys-adjudicator-name")).toBe("Original arbiter");
+  });
   it("shows A and B side by side and requires a rationale before anything is sent", async () => {
     router = (c) => c.method === "POST" ? { status: 201, body: {} } : undefined;
     await show(card());
@@ -484,6 +1016,22 @@ describe("adjudication", () => {
     const post = calls.find((c) => c.method === "POST")!;
     expect(post.url).toContain("/eval/tasks/t1/adjudications");
     expect(post.body).toMatchObject({ annotator: "Arbiter", unit: dispute.unit, flag: "value", raw_value: "ТОО А", rationale: "п. 1.1 договора" });
+  });
+  it.each((["ru", "kk"] as const).flatMap((locale) => ["A", "B", "manual", "edited", "flag", "no-evidence"].map((choice) => ({ locale, choice }))))("keeps adjudication evidence tied to $choice in $locale", async ({ locale, choice }) => {
+    const sourceA = { page_no: 1, bbox: [10, 20, 100, 50] as [number, number, number, number], text: "Synthetic A span" };
+    const sourceB = { page_no: 3, bbox: [20, 60, 150, 90] as [number, number, number, number], text: "Synthetic B span" };
+    const conflict: Dispute = { ...dispute, a: { ...dispute.a!, evidence: sourceA }, b: { ...dispute.b!, evidence: choice === "no-evidence" ? null : sourceB } };
+    router = (c) => c.method === "POST" ? { status: 201, body: {} } : undefined;
+    await show(createElement(DisputeCard, { taskId: "t1", dispute: conflict, filename: "synthetic.pdf", adjudicator: "Synthetic arbiter" }), locale);
+    const take = (side: string) => byText("button", locale === "ru" ? `Взять значение ${side}` : `${side} мәнін алу`);
+    if (choice !== "manual") await click(take(choice === "A" ? "A" : "B"));
+    if (choice === "manual" || choice === "edited") await fill(document.querySelector('input[name="raw"]')!, "ТОО Синтетический ответ");
+    if (choice === "flag") await fill(document.querySelector('select[name="flag"]')!, "not_present");
+    await fill(document.querySelector('textarea[name="rationale"]')!, "Synthetic rationale");
+    await click(byText("button", locale === "ru" ? "Вынести решение" : "Шешім шығару"));
+    const post = calls.find((c) => c.method === "POST")!;
+    expect(post.body.evidence).toEqual(choice === "A" ? sourceA : choice === "B" ? sourceB : null);
+    expect(post.body.raw_value).toBe(choice === "flag" ? null : choice === "manual" || choice === "edited" ? "ТОО Синтетический ответ" : choice === "A" ? "ТОО А" : "ТОО Б");
   });
   it("requires an adjudicator name and shows the conflict error from the server", async () => {
     router = (c) => c.method === "POST" ? { status: 409, body: { type: "https://x/problems/adjudicator-conflict", title: "conflict", status: 409 } } : undefined;
@@ -509,6 +1057,73 @@ describe("metrics", () => {
     id: "s1", task_id: "t1", mode: "blind", method_filter: null, run_ids: {}, normalization_version: "norm-1", normalization_sha256: "x", matching_version: "m-1", gold_complete: true, created_at: "2026-11-11T10:00:00Z",
     result: { schema: "contract_v1", mode: "blind", assisted_biased: false, gold_complete: true, docs_total: 12, docs_scored: 10, docs_without_extraction: 2, docs_filtered_out: 0, warnings: [],
       groups: { "rule+llm": { docs: 5, fields: { customer: metric({ n: 5 }) } }, rule: { docs: 1234, fields: { customer: metric(), total_amount: metric({ precision: null, recall: null, f1: null, ci95: { precision: null, recall: null, accuracy: null } }) } } }, ...over },
+  });
+  const metricsTask = (id: string): TaskDetail => ({
+    id, name: id, project_id: "p1", schema: "contract_v1", mode: "blind", guideline_version: "ag-1", status: "open",
+    boq_sample_pages: 2, created_at: "2026-11-11T10:00:00Z", documents: [],
+    progress: { docs: 1, labelled_by_A: 1, labelled_by_B: 1, disputed: 0, resolved: 1 },
+  });
+  it.each(["ru", "kk"] as const)("keeps computed scores scoped to their task on navigation (%s)", async (locale) => {
+    const copy = annotationCopy(locale);
+    router = (c) => {
+      if (c.url.endsWith("/agreement")) return { body: { docs_with_both: 1, fields: [] } };
+      if (c.url.endsWith("/scores")) return { body: c.url.includes("/t1/") ? [run()] : [] };
+      if (c.method === "POST" && c.url.endsWith("/score")) return { status: 201, body: run() };
+      return undefined;
+    };
+    await show(createElement(AnnotationMetrics, { task: metricsTask("t1") }), locale);
+    await fill(document.querySelector('select[name="method-filter"]')!, "rule");
+    await click(byText("button", copy.computeMetrics));
+    expect(document.querySelector(".ann-score")).not.toBeNull();
+    await show(createElement(AnnotationMetrics, { task: metricsTask("t2") }), locale);
+    expect(document.querySelector(".ann-score")).toBeNull();
+    expect(document.body.textContent).toContain(copy.noScores);
+    expect((document.querySelector('select[name="method-filter"]') as HTMLSelectElement).value).toBe("");
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  });
+  it.each(["ru", "kk"] as const)("shows a newer stored score after a successful refresh (%s)", async (locale) => {
+    const copy = annotationCopy(locale);
+    let stored = run();
+    router = (c) => {
+      if (c.url.endsWith("/agreement")) return { body: { docs_with_both: 1, fields: [] } };
+      if (c.url.endsWith("/scores")) return { body: [stored] };
+      if (c.method === "POST" && c.url.endsWith("/score")) return { status: 201, body: run() };
+      return undefined;
+    };
+    await show(createElement(AnnotationMetrics, { task: metricsTask("t1") }), locale);
+    await click(byText("button", copy.computeMetrics));
+    stored = { ...run({ gold_complete: false, assisted_biased: true }), id: "s2", normalization_version: "norm-new" };
+    await act(async () => { await client.invalidateQueries({ queryKey: ["annotation-scores", "t1"] }); });
+    await flush();
+    expect(document.querySelector(".ann-score")?.textContent).toContain("norm-new");
+    expect(document.querySelector('[data-banner="gold_incomplete"]')).not.toBeNull();
+    expect(document.querySelector('[data-banner="assisted_biased"]')).not.toBeNull();
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  });
+  it.each(["ru", "kk"] as const)("does not restore a previous task when its pending calculation finishes (%s)", async (locale) => {
+    let finish!: (value: ScoreRun) => void;
+    vi.spyOn(annotationApi, "score").mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    router = (c) => c.url.endsWith("/agreement") ? { body: { fields: [] } } : c.url.endsWith("/scores") ? { body: [] } : undefined;
+    await show(createElement(AnnotationMetrics, { task: metricsTask("t1") }), locale);
+    await click(byText("button", annotationCopy(locale).computeMetrics));
+    await show(createElement(AnnotationMetrics, { task: metricsTask("t2") }), locale);
+    expect(byText("button", annotationCopy(locale).computeMetrics).hasAttribute("disabled")).toBe(false);
+    await act(async () => finish(run()));
+    await flush();
+    expect(document.querySelector(".ann-score")).toBeNull();
+    expect(document.body.textContent).toContain(annotationCopy(locale).noScores);
+    expect(client.getQueryData(["annotation-scores", "t2"])).toEqual([]);
+  });
+  it.each(["ru", "kk"] as const)("honors an empty successful score-list refresh (%s)", async (locale) => {
+    let stored: ScoreRun[] = [run()];
+    router = (c) => c.url.endsWith("/agreement") ? { body: { fields: [] } } : c.url.endsWith("/scores") ? { body: stored } : c.url.endsWith("/score") ? { status: 201, body: run() } : undefined;
+    await show(createElement(AnnotationMetrics, { task: metricsTask("t1") }), locale);
+    await click(byText("button", annotationCopy(locale).computeMetrics));
+    stored = [];
+    await act(async () => { await client.invalidateQueries({ queryKey: ["annotation-scores", "t1"] }); });
+    await flush();
+    expect(document.querySelector(".ann-score")).toBeNull();
+    expect(document.body.textContent).toContain(annotationCopy(locale).noScores);
   });
   it("formats percent, intervals and thousands, with rule before rule+llm", async () => {
     await show(createElement(ScoreView, { run: run() }));
@@ -560,7 +1175,7 @@ describe("metrics", () => {
     router = (c) => {
       if (c.url.endsWith("/eval/tasks/t1")) return { body: detail };
       if (c.url.endsWith("/agreement")) return { body: { docs_with_both: 1500, fields: [{ field_name: "currency", n: 1500, agreed: 1400, percent: 0.9333, kappa: 0.61 }] } };
-      if (c.url.endsWith("/scores")) return { body: [] };
+      if (c.url.endsWith("/scores")) return { body: scored ? [run()] : [] };
       if (c.url.endsWith("/score") && c.method === "POST") { scored = true; return { status: 201, body: run() }; }
       if (c.url.endsWith("/disputes")) return { body: [] };
       return undefined;
