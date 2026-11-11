@@ -12,6 +12,7 @@ import { Empty, ErrorState, Loading, PageHeading } from "./feedback";
 import { AnswerPanel, ChatFailure } from "./chat-answer";
 import { Button } from "./ui/button";
 import { ComponentBoundary } from "./component-boundary";
+import { useAccessRefusal } from "./use-access-refusal";
 
 type Turn = { id: string; input: ChatRequest } & (
   | { status: "pending" }
@@ -79,11 +80,13 @@ export function Conversation({ projectId }: { projectId: string }) {
     queryFn: ({ pageParam, signal }) => chatHistory.messages(projectId, conversationId, pageParam, signal),
     getNextPageParam: (page) => page.next_cursor ?? undefined, enabled: existing, retry: false,
   });
+  const conversationsDenied = useAccessRefusal(["chat-conversations", projectId], conversations.error);
+  const historyDenied = useAccessRefusal(["chat-history", projectId, conversationId], history.error);
   const copy = locale === "kk"
     ? { history: "Сақталған диалогтар", fresh: "Жаңа диалог", older: "Алдыңғы хабарламалар", more: "Басқа диалогтар", refresh: "Тарихты жаңарту", note: "Тарихты ашу модельді шақырмайды. Әр сұрақ құралдар арқылы қайта тексеріледі; алдыңғы диалог модельге жіберілмейді." }
     : { history: "Сохранённые диалоги", fresh: "Новый диалог", older: "Предыдущие сообщения", more: "Другие диалоги", refresh: "Обновить историю", note: "Открытие истории не вызывает модель. Каждый вопрос заново проверяется инструментами; предыдущий диалог модели не передаётся." };
   if (conversations.isPending) return <Loading />;
-  if (conversations.isError) return <ErrorState error={conversations.error} retry={conversations.refetch} />;
+  if (conversationsDenied || (conversations.isError && !conversations.data)) return <ErrorState error={conversationsDenied ?? conversations.error} retry={conversations.refetch} />;
   return <>
     <div className="research-controls">
       <label>{copy.history}<select id="assistant-history" name="assistant-history" aria-label={copy.history} value={conversationId} onChange={(event) => choose(event.target.value, true)}>
@@ -95,7 +98,12 @@ export function Conversation({ projectId }: { projectId: string }) {
       {conversations.hasNextPage && <Button variant="ghost" disabled={conversations.isFetching} onClick={() => void conversations.fetchNextPage()}>{copy.more}</Button>}
     </div>
     <p className="small muted">{copy.note}</p>
-    {existing && history.isPending ? <Loading /> : existing && history.isError ? <ErrorState error={history.error} retry={history.refetch} /> : <>
+    {(conversations.isError || (existing && history.isError && history.data && !historyDenied)) && <p className="notice" role="status">{locale === "ru"
+      ? "История не обновлена. Показана сохранённая версия; текст нового сообщения и текущий запрос сохранены."
+      : "Тарих жаңартылмады. Сақталған нұсқа көрсетілді; жаңа хабарлама мәтіні мен ағымдағы сұрау сақталды."}</p>}
+    {conversations.isError && <ErrorState error={conversations.error} retry={conversations.refetch} />}
+    {existing && history.isPending ? <Loading /> : existing && (historyDenied || (history.isError && !history.data)) ? <ErrorState error={historyDenied ?? history.error} retry={history.refetch} /> : <>
+      {existing && history.isError && <ErrorState error={history.error} retry={history.refetch} />}
       {history.hasNextPage && <Button variant="outline" disabled={history.isFetching} onClick={() => void history.fetchNextPage()}>{copy.older}</Button>}
       <ConversationThread key={conversationId} projectId={projectId} conversationId={conversationId}
         messages={existing ? [...(history.data?.pages ?? [])].reverse().flatMap((page) => page.items) : []}

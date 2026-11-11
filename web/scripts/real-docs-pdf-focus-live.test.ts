@@ -54,6 +54,19 @@ it.each(["ru", "kk"] as const)("retains PDF control focus using real-corpus sour
     // API DTOs. This does not claim that the corpus contains a bad citation.
     expect(host.querySelector('.pdf-viewer [role="alert"]')?.textContent === dictionaries[locale].pdf.sourcePageUnavailable).toBe(true);
     expect(host.querySelector(".pdf-highlight")).toBeNull();
+    // A synthetic page-only citation wired through the actual document DTOs:
+    // transfer focus to the painted page without claiming a located text span.
+    const pageOnlyView = () => createElement(LocalePreview, { locale }, createElement(QueryClientProvider, { client },
+      createElement(AnalyzerDocument, { id, fieldId: null, source: { page: 1 } })));
+    await act(async () => root.render(pageOnlyView()));
+    expect(host.querySelector('.pdf-viewer [role="alert"]')).toBeNull();
+    expect(document.activeElement === host.querySelector("canvas")).toBe(true);
+    expect(host.querySelector(".pdf-highlight")).toBeNull();
+    const pageOnlyZoom = host.querySelector<HTMLButtonElement>(`button[aria-label="${dictionaries[locale].pdf.zoomIn}"]`)!;
+    pageOnlyZoom.focus(); scroll.mockClear();
+    await act(async () => root.render(pageOnlyView()));
+    expect(document.activeElement === pageOnlyZoom).toBe(true);
+    expect(scroll.mock.calls.length === 0).toBe(true);
     const next = host.querySelector<HTMLButtonElement>(`button[aria-label="${dictionaries[locale].pdf.next}"]`)!;
     await act(async () => next.click());
     expect(host.querySelector("canvas")?.getAttribute("aria-label")).toBe(`${dictionaries[locale].pdf.page} 2`);

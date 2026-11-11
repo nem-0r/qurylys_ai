@@ -3,7 +3,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { api } from "@/lib/api/client";
+import { api, ApiError } from "@/lib/api/client";
+import { LocalePreview } from "./i18n-provider";
 import { chatHistory } from "@/lib/api/chat";
 import { syntheticChat } from "@/lib/api/mocks/chat";
 import type { ChatAnswer } from "@/lib/api/chat-types";
@@ -23,8 +24,8 @@ afterEach(async () => {
   await act(async () => root.unmount());
   client.clear(); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers();
 });
-async function show(projectId: string) {
-  await act(async () => root.render(createElement(QueryClientProvider, { client }, createElement(Conversation, { key: projectId, projectId }))));
+async function show(projectId: string, locale: "ru" | "kk" = "ru") {
+  await act(async () => root.render(createElement(QueryClientProvider, { client }, createElement(LocalePreview, { locale }, createElement(Conversation, { key: projectId, projectId })))));
   if (vi.isFakeTimers()) await tick(1);
 }
 async function send(message: string) {
@@ -150,4 +151,64 @@ it("changing conversations aborts the old browser wait and fences its late answe
   await act(async () => finish({ ...savedAnswer, answer: "Late other conversation answer" })); await tick(10);
   expect(host.textContent).not.toContain("Late other conversation answer");
   expect(host.textContent).not.toContain("Old conversation");
+});
+
+it.each((["ru", "kk"] as const).flatMap((locale) => (["conversations", "messages"] as const).map((endpoint) => ({ locale, endpoint }))))("keeps draft/focus/request after $locale $endpoint refresh failure", async ({ locale, endpoint }) => {
+  vi.useFakeTimers();
+  vi.mocked(chatHistory.conversations).mockResolvedValue({ items: [{ id: "saved", created_at: "2026-11-06" }], next_cursor: null });
+  vi.mocked(chatHistory.messages).mockResolvedValue({ conversation_id: "saved", items: events("saved-request", "Saved question", "Saved public answer"), next_cursor: null });
+  const post = vi.spyOn(api, "chat").mockImplementation(() => new Promise(() => {}));
+  await show("p", locale); await tick(10); await send("Pending question");
+  const input = host.querySelector("textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Unsent draft");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.focus();
+  });
+  vi.mocked(chatHistory[endpoint]).mockRejectedValue(new Error("Temporary network failure"));
+  await act(async () => { await client.refetchQueries({ queryKey: [endpoint === "messages" ? "chat-history" : "chat-conversations", "p"] }); });
+  await tick(10);
+  expect(host.querySelector("textarea")).toBe(input);
+  expect(input.value).toBe("Unsent draft");
+  expect(document.activeElement).toBe(input);
+  expect(host.textContent).toContain("Saved public answer");
+  expect(host.textContent).toContain("Pending question");
+  expect(host.textContent).toContain(locale === "ru" ? "История не обновлена" : "Тарих жаңартылмады");
+  expect(post.mock.calls[0][2]?.aborted).toBe(false);
+  expect(post).toHaveBeenCalledTimes(1);
+  vi.mocked(chatHistory.conversations).mockResolvedValue({ items: [{ id: "saved", created_at: "2026-11-06" }], next_cursor: null });
+  vi.mocked(chatHistory.messages).mockResolvedValue({ conversation_id: "saved", items: events("saved-request", "Saved question", "Saved public answer"), next_cursor: null });
+  await act(async () => { await client.refetchQueries({ queryKey: [endpoint === "messages" ? "chat-history" : "chat-conversations", "p"] }); });
+  await tick(10);
+  expect(host.querySelector("textarea")).toBe(input);
+  expect(input.value).toBe("Unsent draft");
+  expect(document.activeElement).toBe(input);
+  expect(host.textContent).not.toContain(locale === "ru" ? "История не обновлена" : "Тарих жаңартылмады");
+  expect(post.mock.calls[0][2]?.aborted).toBe(false);
+});
+
+
+it.each((["conversations", "messages"] as const).flatMap((endpoint) => [401, 403, 404].map((status) => ({ endpoint, status }))))("hides cached chat on $endpoint $status through a 503 retry until successful read", async ({ endpoint, status }) => {
+  vi.useFakeTimers();
+  const conversations = { items: [{ id: "saved", created_at: "2026-11-06" }], next_cursor: null };
+  const messages = { conversation_id: "saved", items: events("request", "Saved question", "Saved public answer"), next_cursor: null };
+  vi.mocked(chatHistory.conversations).mockResolvedValue(conversations);
+  vi.mocked(chatHistory.messages).mockResolvedValue(messages);
+  const post = vi.spyOn(api, "chat");
+  await show("p"); await tick(10);
+  const key = [endpoint === "messages" ? "chat-history" : "chat-conversations", "p"];
+  vi.mocked(chatHistory[endpoint]).mockRejectedValue(new ApiError(status, { type: "about:blank", title: "Refused", status }));
+  await act(async () => { await client.refetchQueries({ queryKey: key }); }); await tick(10);
+  expect(host.textContent).not.toContain("Saved public answer");
+  expect(host.querySelector("textarea")).toBeNull();
+  vi.mocked(chatHistory[endpoint]).mockRejectedValue(new ApiError(503, { type: "about:blank", title: "Unavailable", status: 503 }));
+  await act(async () => { await client.refetchQueries({ queryKey: key }); }); await tick(10);
+  expect(host.textContent).not.toContain("Saved public answer");
+  expect(host.querySelector("textarea")).toBeNull();
+  vi.mocked(chatHistory.conversations).mockResolvedValue(conversations);
+  vi.mocked(chatHistory.messages).mockResolvedValue(messages);
+  await act(async () => { await client.refetchQueries({ queryKey: key }); }); await tick(10);
+  expect(host.textContent).toContain("Saved public answer");
+  expect(host.querySelector("textarea")).not.toBeNull();
+  expect(post).not.toHaveBeenCalled();
 });

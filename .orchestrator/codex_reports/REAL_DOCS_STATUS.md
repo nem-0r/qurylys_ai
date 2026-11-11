@@ -597,3 +597,25 @@ No backend/model/corpus/reprocess/validation/original/git/supervisor writes;
 pre-existing dirty work preserved. Fullqueue/humangates/21originals remain.
 Next latest-handoff raw-code/keyboard sweep; pending safe DTO handoffs unchanged.
 Report20261107T102755Z.md;logsweb/.smoke/pdf-motion-*;noGOAL_DONE.
+
+
+## 2026-11-11T12:49:18Z — page-only source keyboard navigation
+
+Page-only PDF sources now focus/scroll the painted labelled page exactly once;
+no invented bbox, no focus theft on zoom/manual paging/equivalent refresh. Four
+pre-fix failures, eight new regressions;1209 full passed+2skipped;lint/types/build
+passed. Source integrated independently in521c357; Codex did not commit. Initial
+corpus smoke blocked at setup by503/database unavailable. Infrastructure later
+independently restored;final40 GET-only actual-corpus DOM checks passed3100,
+including extended RU/KK page-only wiring with simulated paint. Final lint/types
+pass. Prior14HTTP each3100/3120passed;3120absent now;primaryservices retained.
+No backend/corpus/model/reprocess/validation writes;native/mobile/PDFpixels still
+unverified;fullqueue/humangates/21originals remain. Report20261111T124918Z.md.
+
+## 2026-11-11T12:53:21Z — chat history refresh
+
+Transient GET refresh now retains chat draft/focus/pending request; RU/KK notice;
+access refusal remains hidden through503 until successful GET.2pre-fixfailures;
+17focused/1219fullpass+2skip;lint/types/build;40GET-onlycorpus+14HTTPeach3100/3120.
+Owned3120 stopped;3100/8001 untouched;no corpus/model/backend writes. Browser
+acceptance/promotion/fullqueue/gates remain. Report20261111T125321Z.md.
