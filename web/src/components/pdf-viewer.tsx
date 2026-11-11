@@ -14,6 +14,16 @@ export interface PdfViewerProps {
   /** Changes only for an intentional source selection, including reselecting it. */
   selectionKey?: number;
   pages?: import("@/lib/api/types").DocumentPage[];
+  /** Annotation: click = page only, drag = rectangle. Coordinates are PDF points, top-left origin. */
+  onPick?: (pick: PdfPick) => void;
+  /** Annotation: current page, reported after navigation. */
+  onPageChange?: (page: number) => void;
+}
+export interface PdfPick {
+  page: number;
+  bbox?: [number, number, number, number];
+  pageWidth: number;
+  pageHeight: number;
 }
 
 export function PdfViewer(props: PdfViewerProps) {
@@ -28,6 +38,8 @@ function PdfDocumentViewer({
   sourcePage,
   selectionKey,
   pages,
+  onPick,
+  onPageChange,
 }: PdfViewerProps) {
   const { t } = useI18n();
   const stageRef = useRef<HTMLDivElement>(null);
@@ -44,7 +56,9 @@ function PdfDocumentViewer({
   const [loadError, setLoadError] = useState<string>();
   // Match the actual render request, even when navigating 1 -> 2 -> 1 while a
   // cancelled task has already touched the shared canvas's backing store.
-  const [paint, setPaint] = useState<{ key: string; view: typeof view; size: typeof size; width: number; error?: boolean }>();
+  const [paint, setPaint] = useState<{ key: string; view: typeof view; size: typeof size; width: number; points?: { width: number; height: number }; error?: boolean }>();
+  const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number }>();
+  const [picked, setPicked] = useState<{ page: number; bbox?: [number, number, number, number]; pageWidth: number; pageHeight: number }>();
   const rendered = paint?.key === resourceKey && paint.view === view && paint.size === size ? paint : undefined;
   const renderedWidth = rendered?.width ?? 0;
   const error = loadError === resourceKey || !!rendered?.error;
@@ -83,6 +97,8 @@ function PdfDocumentViewer({
       void task?.destroy();
     };
   }, [fileUrl, resourceKey]);
+
+  useEffect(() => { onPageChange?.(page); }, [page, onPageChange]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -145,7 +161,7 @@ function PdfDocumentViewer({
             pixelRatio === 1 ? undefined : [pixelRatio, 0, 0, pixelRatio, 0, 0],
         });
         await render.promise;
-        if (!disposed) setPaint({ key: resourceKey, view, size, width: scaled.width });
+        if (!disposed) setPaint({ key: resourceKey, view, size, width: scaled.width, points: { width: viewport.width, height: viewport.height } });
       })
       .catch(() => {
         if (!disposed) {
@@ -195,6 +211,30 @@ function PdfDocumentViewer({
       invalidEvidence = true;
     }
   }
+
+  function pointer(event: React.PointerEvent<HTMLDivElement>) {
+    const box = event.currentTarget.getBoundingClientRect();
+    return { x: Math.min(Math.max(event.clientX - box.left, 0), box.width), y: Math.min(Math.max(event.clientY - box.top, 0), box.height) };
+  }
+  function finishPick(event: React.PointerEvent<HTMLDivElement>) {
+    if (!drag || !paint?.points || renderedWidth <= 0) { setDrag(undefined); return; }
+    const end = pointer(event);
+    const scale = paint.points.width / renderedWidth;
+    const moved = Math.hypot(end.x - drag.x0, end.y - drag.y0) >= 6;
+    const pick: PdfPick = { page, pageWidth: paint.points.width, pageHeight: paint.points.height };
+    if (moved) {
+      pick.bbox = [Math.min(drag.x0, end.x) * scale, Math.min(drag.y0, end.y) * scale, Math.max(drag.x0, end.x) * scale, Math.max(drag.y0, end.y) * scale]
+        .map((v) => Math.round(v * 10) / 10) as [number, number, number, number];
+    }
+    setDrag(undefined);
+    setPicked(pick);
+    onPick?.(pick);
+  }
+  let pickedRect: HighlightRect | undefined;
+  if (picked?.bbox && picked.page === page && renderedWidth > 0) {
+    try { pickedRect = scalePdfBbox(picked.bbox, picked.pageWidth, picked.pageHeight, renderedWidth); } catch { /* Page geometry changed. */ }
+  }
+  const dragRect = drag && { left: Math.min(drag.x0, drag.x1), top: Math.min(drag.y0, drag.y1), width: Math.abs(drag.x1 - drag.x0), height: Math.abs(drag.y1 - drag.y0) };
 
   return (
     <section className="pdf-viewer" aria-label={t.pdf.source}>
@@ -279,6 +319,29 @@ function PdfDocumentViewer({
             style={{ display: "block" }}
             aria-label={`${t.pdf.page} ${page}`}
           />
+          {onPick && !loading && !error && renderedWidth > 0 && (
+            <div
+              className="pdf-pick-layer"
+              data-testid="pdf-pick-layer"
+              style={{ position: "absolute", inset: 0, cursor: "crosshair", touchAction: "none" }}
+              onPointerDown={(event) => {
+                if (event.button !== 0) return;
+                const start = pointer(event);
+                try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* Capture is an enhancement. */ }
+                setDrag({ x0: start.x, y0: start.y, x1: start.x, y1: start.y });
+              }}
+              onPointerMove={(event) => {
+                if (!drag) return;
+                const now = pointer(event);
+                setDrag({ ...drag, x1: now.x, y1: now.y });
+              }}
+              onPointerUp={finishPick}
+              onPointerCancel={() => setDrag(undefined)}
+            >
+              {pickedRect && !dragRect && <div className="pdf-highlight" style={{ position: "absolute", pointerEvents: "none", ...pickedRect }} />}
+              {dragRect && <div className="pdf-highlight" style={{ position: "absolute", pointerEvents: "none", ...dragRect }} />}
+            </div>
+          )}
           {!loading && highlight && (
             <div
               ref={highlightRef}

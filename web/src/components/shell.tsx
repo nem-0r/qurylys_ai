@@ -43,7 +43,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const packageTitle = packageCopy(locale).title;
   const pathname = usePathname();
   useEffect(() => {
-    const title = pathname === "/packages" ? packageTitle : pathname === "/settings" ? t.settings.title : pathname === "/reviews" ? t.reviewSession.title : pathname.startsWith("/projects/") ? t.projects.workspace : nav.find((item) => item.href === pathname)?.label;
+    const title = pathname === "/packages" ? packageTitle : pathname === "/settings" ? t.settings.title : pathname === "/reviews" ? t.reviewSession.title : pathname.startsWith("/projects/") ? t.projects.workspace : nav.find((item) => item.href === pathname || (item.href !== "/" && pathname.startsWith(`${item.href}/`)))?.label;
     const expected = `${title && title in t.nav ? t.nav[title as keyof typeof t.nav] : title || t.common.notFound} · Qurylys AI`;
     const synchronize = () => { if (document.title !== expected) document.title = expected; };
     synchronize();

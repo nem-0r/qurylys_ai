@@ -467,3 +467,36 @@ describe("Analyzer source selection wiring", () => {
     }
   });
 });
+
+describe("annotation evidence picking", () => {
+  async function layer() {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    const el = container.querySelector<HTMLElement>('[data-testid="pdf-pick-layer"]')!;
+    expect(el).toBeTruthy();
+    el.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 800, right: 600, bottom: 800, x: 0, y: 0, toJSON: () => ({}) });
+    return el;
+  }
+  const fire = (el: Element, type: string, x: number, y: number) =>
+    act(async () => { el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 })); });
+  it("has no pick layer unless a handler is provided", async () => {
+    await show({ evidence: undefined });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 10)); });
+    expect(container.querySelector('[data-testid="pdf-pick-layer"]')).toBeNull();
+  });
+  it("reports a click as page-only and a drag as a PDF-point rectangle", async () => {
+    const onPick = vi.fn();
+    await show({ evidence: undefined, onPick });
+    const el = await layer();
+    await fire(el, "pointerdown", 100, 100); await fire(el, "pointerup", 101, 100);
+    expect(onPick).toHaveBeenLastCalledWith({ page: 1, pageWidth: 600, pageHeight: 800 });
+    await fire(el, "pointerdown", 150, 200); await fire(el, "pointermove", 50, 80); await fire(el, "pointerup", 50, 80);
+    expect(onPick).toHaveBeenLastCalledWith({ page: 1, bbox: [50, 80, 150, 200], pageWidth: 600, pageHeight: 800 });
+  });
+  it("reports the current page after navigation", async () => {
+    const onPageChange = vi.fn();
+    await show({ evidence: undefined, onPick: vi.fn(), onPageChange });
+    expect(onPageChange).toHaveBeenLastCalledWith(1);
+    await click(dictionaries.ru.pdf.next);
+    expect(onPageChange).toHaveBeenLastCalledWith(2);
+  });
+});

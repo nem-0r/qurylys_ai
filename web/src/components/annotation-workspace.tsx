@@ -1,0 +1,386 @@
+"use client";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useCallback, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, ApiError } from "@/lib/api/client";
+import { annotationApi } from "@/lib/api/annotation";
+import type { AnnotationEvidence, AnnotationForm, AnnotatorRole, SystemValues } from "@/lib/api/annotation-types";
+import {
+  BOQ_COLUMNS, cellsFromLabels, labelsFromCells, lineKeysOf, missingToKey, missingUnits, NO_LINES,
+  nextLineKey, pointsEvidence, unitKey, type Cell, type Cells,
+} from "@/lib/annotation";
+import { annotationCopy, fieldLabel, rowKindLabel, type AnnotationCopy } from "@/lib/annotation-copy";
+import { formatNumber } from "@/lib/number-format";
+import { AnnotationProblem, problemSlug } from "./annotation-problem";
+import { ErrorState, Loading, PageHeading } from "./feedback";
+import { useI18n } from "./i18n-provider";
+import { PdfViewer, type PdfPick } from "./pdf-viewer";
+import { useDocumentSource } from "./use-document-source";
+import { ModeBadge } from "./annotation-page";
+import { Button } from "./ui/button";
+
+const hintFor = (copy: AnnotationCopy, type: string): string | undefined =>
+  type === "date" ? copy.hintDate : type === "decimal" ? copy.hintAmount : type === "deadline" ? copy.hintDeadline : type === "party" ? copy.hintParty : undefined;
+
+/** Route entry: reads ?document=&annotator=&role=. */
+export function AnnotationWorkspacePage({ taskId }: { taskId: string }) {
+  const params = useSearchParams();
+  const documentId = params.get("document") ?? "";
+  const annotator = params.get("annotator") ?? "";
+  const role = params.get("role") === "B" ? "B" : "A";
+  return <AnnotationWorkspace taskId={taskId} documentId={documentId} annotator={annotator} role={role} />;
+}
+
+/**
+ * BLIND GUARANTEE: this screen only reads the task form (which has `system: null` for blind tasks) and the
+ * document's own metadata/original PDF. It never calls extraction fields, BoQ lines, findings, validation or
+ * page-analysis endpoints, and ignores `form.system` unless the form itself reports mode "assisted".
+ */
+export function AnnotationWorkspace({ taskId, documentId, annotator, role }: { taskId: string; documentId: string; annotator: string; role: AnnotatorRole }) {
+  const { locale } = useI18n();
+  const copy = annotationCopy(locale);
+  const form = useQuery({
+    queryKey: ["annotation-form", taskId, documentId, annotator, role],
+    queryFn: () => annotationApi.form(taskId, documentId, annotator, role),
+    enabled: !!documentId && !!annotator,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  });
+  const document = useQuery({ queryKey: ["document", documentId], queryFn: () => api.document(documentId), enabled: !!documentId });
+  const original = useDocumentSource(document.data);
+  if (!documentId || !annotator) return <ErrorState retry={() => undefined} error={new ApiError(404, { status: 404, title: "Not found" })} />;
+  if (form.isPending) return <Loading />;
+  if (form.isError) return (
+    <>
+      <PageHeading title={copy.workspace} description="" action={<Link className="button button-outline" href={`/research/annotation/${encodeURIComponent(taskId)}`}>{copy.workspaceBack}</Link>} />
+      <AnnotationProblem error={form.error} />
+    </>
+  );
+  return (
+    <>
+      <PageHeading
+        eyebrow={copy.workspace}
+        title={document.data?.filename_original ?? documentId}
+        description={form.data.mode === "blind" ? copy.blindBanner : copy.assistedBanner}
+        action={<Link className="button button-outline" href={`/research/annotation/${encodeURIComponent(taskId)}`}>{copy.workspaceBack}</Link>}
+      />
+      <p className="ann-who">
+        {copy.annotatorLine}: <strong>{annotator}</strong> · {copy.roleLabel}: <strong>{role}</strong> · <ModeBadge mode={form.data.mode} /> · <code>{form.data.guideline_version}</code>
+      </p>
+      <WorkspaceEditor
+        key={`${taskId}|${documentId}|${annotator}|${role}`}
+        taskId={taskId} documentId={documentId} annotator={annotator} role={role} form={form.data}
+        pdf={
+          original.source?.url ? { url: original.source.url } : original.source?.error ? { error: true, retry: original.retry } : undefined
+        }
+      />
+    </>
+  );
+}
+
+type PdfState = { url: string; error?: undefined; retry?: undefined } | { error: true; retry: () => void; url?: undefined } | undefined;
+
+function WorkspaceEditor({ taskId, documentId, annotator, role, form, pdf }: {
+  taskId: string; documentId: string; annotator: string; role: AnnotatorRole; form: AnnotationForm; pdf: PdfState;
+}) {
+  const { locale } = useI18n();
+  const copy = annotationCopy(locale);
+  const client = useQueryClient();
+  const container = useRef<HTMLDivElement>(null);
+  const isBoq = form.schema === "boq_v1";
+  const [cells, setCells] = useState<Cells>(() => cellsFromLabels(form.labels));
+  const savedLines = new Set(lineKeysOf(cellsFromLabels(form.labels)));
+  const [lines, setLines] = useState<string[]>(() => lineKeysOf(cellsFromLabels(form.labels)));
+  const [newLinePage, setNewLinePage] = useState<number>(form.sampled_pages?.[0] ?? 1);
+  const [active, setActive] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [nav, setNav] = useState<{ page: number; key: number }>();
+  const [missing, setMissing] = useState<string[]>([]);
+  const [notice, setNotice] = useState<string>();
+  const [submitted, setSubmitted] = useState(form.submitted);
+  const readOnly = submitted;
+  // Blind forms never carry system values; ignore them even if a faulty server sent some.
+  const system: SystemValues | null = form.mode === "assisted" ? form.system : null;
+  const missingKeys = new Set(missing.map(missingToKey).filter((k): k is string => !!k));
+
+  const patch = useCallback((key: string, change: Partial<Cell>) => {
+    setCells((current) => ({ ...current, [key]: { ...(current[key] ?? { flag: "value" as const, raw: "" }), ...change } }));
+    setMissing([]);
+    setNotice(undefined);
+  }, []);
+  const toggle = (key: string, flag: "not_present" | "ambiguous") => {
+    const current = cells[key];
+    patch(key, { flag: current?.flag === flag ? "value" : flag });
+  };
+  function onPick(pick: PdfPick) {
+    if (readOnly) return;
+    if (!active) return setNotice(copy.pickNeedsField);
+    patch(active, { evidence: pointsEvidence(page, pick.bbox, cells[active]?.evidence?.text) });
+    setNotice(undefined);
+  }
+  const attachPage = (key: string) => patch(key, { evidence: pointsEvidence(page, cells[key]?.evidence?.bbox, cells[key]?.evidence?.text) });
+  const clearEvidence = (key: string) => setCells((current) => {
+    const next = { ...current, [key]: { ...(current[key] ?? { flag: "value" as const, raw: "" }) } };
+    delete next[key].evidence;
+    return next;
+  });
+  const goTo = (target: number) => setNav((current) => ({ page: target, key: (current?.key ?? 0) + 1 }));
+
+  const save = useMutation({
+    mutationFn: (final: boolean) => annotationApi.saveLabels(taskId, documentId, { annotator, role, labels: labelsFromCells(cells), submit: final }),
+    onSuccess: async (_result, final) => {
+      setMissing([]);
+      if (final) { setSubmitted(true); setNotice(copy.submittedOk); } else setNotice(copy.draftSaved);
+      await client.invalidateQueries({ queryKey: ["annotation-form", taskId, documentId, annotator, role], refetchType: "all" });
+      void client.invalidateQueries({ queryKey: ["annotation-task", taskId] });
+    },
+    onError: (error) => {
+      if (error instanceof ApiError && problemSlug(error) === "incomplete-submission") setMissing(error.problem.missing ?? []);
+    },
+    retry: false,
+  });
+  function submit() {
+    // Same rule as the server, checked first so the annotator sees every gap without a round trip.
+    const gaps = missingUnits(form.schema, cells, lines);
+    if (gaps.length) { setMissing(gaps); setNotice(undefined); return; }
+    save.mutate(true);
+  }
+  function focusUnit(key: string) {
+    container.current?.querySelector<HTMLElement>(`[data-unit="${CSS.escape(key)}"]`)?.focus();
+  }
+  function move(target: HTMLElement, direction: 1 | -1) {
+    const col = target.dataset.col, row = Number(target.dataset.row);
+    container.current?.querySelector<HTMLElement>(`[data-col="${CSS.escape(col ?? "")}"][data-row="${row + direction}"]`)?.focus();
+  }
+  function onKeyDown(event: React.KeyboardEvent<HTMLElement>, key: string) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      move(event.currentTarget, 1);
+    } else if (event.altKey && event.code === "Digit0") {
+      event.preventDefault();
+      if (!readOnly) toggle(key, "not_present");
+    } else if (event.altKey && event.code === "Slash") {
+      event.preventDefault();
+      if (!readOnly) toggle(key, "ambiguous");
+    }
+  }
+  function addLine(targetPage: number, seed?: Partial<Record<string, string>>) {
+    const key = nextLineKey(lines, targetPage);
+    setLines((current) => [...current, key]);
+    setCells((current) => {
+      const next = { ...current, [unitKey("row_kind", key)]: { flag: "value" as const, raw: seed?.row_kind ?? "item" } };
+      for (const column of BOQ_COLUMNS) if (seed?.[column]) next[unitKey(column, key)] = { flag: "value", raw: seed[column]! };
+      return next;
+    });
+    setMissing([]);
+    queueMicrotask(() => focusUnit(unitKey("item_code", key)));
+  }
+  function removeLine(key: string) {
+    if (savedLines.has(key)) return;
+    setLines((current) => current.filter((k) => k !== key));
+    setCells((current) => Object.fromEntries(Object.entries(current).filter(([k]) => !k.endsWith(`|${key}`))));
+    setMissing([]);
+  }
+
+  const activeLabel = active ? describeUnit(copy, active) : undefined;
+  const activeCell = active ? cells[active] : undefined;
+
+  return (
+    <div className="ann-workspace">
+      <div className="ann-pdf" aria-label={copy.evidence}>
+        {pdf?.url ? (
+          <PdfViewer fileUrl={pdf.url} onPick={onPick} onPageChange={setPage} {...(nav ? { sourcePage: nav.page, selectionKey: nav.key } : {})} />
+        ) : pdf?.error ? (
+          <div className="error" role="alert"><p>{copy.pdfFailed}</p><Button type="button" variant="outline" onClick={pdf.retry}>↻</Button></div>
+        ) : <p role="status">{copy.loadingDocument}</p>}
+        <p className="muted">{copy.evidenceHint}</p>
+      </div>
+      <div className="ann-form" ref={container}>
+        {readOnly && <p className="notice" role="status">{copy.alreadySubmitted}</p>}
+        {system && <p className="notice" role="note">{copy.assistedBanner}</p>}
+        <p className="muted">{copy.keyboardHint}</p>
+        <form noValidate onSubmit={(e) => { e.preventDefault(); submit(); }} aria-label={isBoq ? copy.boqLines : copy.contractFields}>
+          {!isBoq ? (
+            <fieldset disabled={readOnly} className="ann-fields">
+              <legend>{copy.contractFields}</legend>
+              {form.fields.map((field, index) => {
+                const key = unitKey(field.name);
+                const cell = cells[key];
+                const flag = cell?.flag ?? "value";
+                const hint = system?.fields.find((f) => f.field_name === field.name);
+                return (
+                  <div key={field.name} className="ann-field" data-invalid={missingKeys.has(key) || undefined}>
+                    <label htmlFor={`ann-${field.name}`}>{fieldLabel(copy, field.name)}</label>
+                    <input
+                      id={`ann-${field.name}`} name={field.name} data-unit={key} data-col="v" data-row={index}
+                      value={flag === "value" ? (cell?.raw ?? "") : flag === "not_present" ? copy.notPresentCell : copy.ambiguousCell}
+                      readOnly={flag !== "value"} aria-invalid={missingKeys.has(key)} placeholder={hintFor(copy, field.value_type)}
+                      onFocus={() => setActive(key)} onChange={(e) => patch(key, { flag: "value", raw: e.target.value })}
+                      onKeyDown={(e) => onKeyDown(e, key)}
+                    />
+                    <div className="ann-flags">
+                      <Button type="button" size="sm" variant="outline" aria-pressed={flag === "not_present"} onClick={() => toggle(key, "not_present")}>{copy.notPresent}</Button>
+                      <Button type="button" size="sm" variant="outline" aria-pressed={flag === "ambiguous"} onClick={() => toggle(key, "ambiguous")}>{copy.ambiguous}</Button>
+                    </div>
+                    <EvidenceChip copy={copy} evidence={cell?.evidence} onGo={goTo} />
+                    {hint && (
+                      <p className="ann-hint" data-system-hint>
+                        <span className="badge badge-warning"><span>{copy.systemHint}</span></span>{" "}
+                        <code>{hint.normalized_value ?? hint.raw_value ?? copy.noHint}</code>
+                        {hint.raw_value && <Button type="button" size="sm" variant="ghost" onClick={() => patch(key, { flag: "value", raw: hint.raw_value! })}>{copy.useHint}</Button>}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </fieldset>
+          ) : (
+            <fieldset disabled={readOnly} className="ann-fields">
+              <legend>{copy.boqLines} · {copy.sampledPages}: {form.sampled_pages?.map((p) => formatNumber(p)).join(", ") ?? "—"}</legend>
+              {!lines.length && <p className="muted">{copy.noLines}</p>}
+              {!!lines.length && (
+                <div className="table-scroll">
+                  <table className="ann-grid-table">
+                    <thead><tr>
+                      <th scope="col">{copy.lineKey}</th>
+                      {form.fields.map((f) => <th key={f.name} scope="col">{fieldLabel(copy, f.name)}</th>)}
+                      <th scope="col"><span className="sr-only">{copy.removeLine}</span></th>
+                    </tr></thead>
+                    <tbody>
+                      {lines.map((lineKey, row) => (
+                        <tr key={lineKey}>
+                          <th scope="row"><code>{lineKey}</code></th>
+                          {form.fields.map((field) => {
+                            const key = unitKey(field.name, lineKey);
+                            const cell = cells[key];
+                            const flag = cell?.flag ?? "value";
+                            const label = `${fieldLabel(copy, field.name)} ${lineKey}`;
+                            return (
+                              <td key={field.name} data-invalid={missingKeys.has(key) || undefined}>
+                                {field.name === "row_kind" && flag === "value" ? (
+                                  <select aria-label={label} data-unit={key} data-col={field.name} data-row={row} value={cell?.raw ?? ""}
+                                    aria-invalid={missingKeys.has(key)} onFocus={() => setActive(key)} onKeyDown={(e) => onKeyDown(e, key)}
+                                    onChange={(e) => patch(key, { flag: "value", raw: e.target.value })}>
+                                    <option value="" />
+                                    {(form.row_kinds ?? []).map((k) => <option key={k} value={k}>{rowKindLabel(copy, k)}</option>)}
+                                  </select>
+                                ) : (
+                                  <input aria-label={label} data-unit={key} data-col={field.name} data-row={row}
+                                    value={flag === "value" ? (cell?.raw ?? "") : flag === "not_present" ? copy.notPresentCell : copy.ambiguousCell}
+                                    readOnly={flag !== "value"} aria-invalid={missingKeys.has(key)}
+                                    onFocus={() => setActive(key)} onKeyDown={(e) => onKeyDown(e, key)}
+                                    onChange={(e) => patch(key, { flag: "value", raw: e.target.value })} />
+                                )}
+                                <span className="ann-cell-flags">
+                                  <button type="button" tabIndex={-1} aria-pressed={flag === "not_present"} aria-label={`${copy.notPresentShort}: ${label}`} onClick={() => toggle(key, "not_present")}>∅</button>
+                                  <button type="button" tabIndex={-1} aria-pressed={flag === "ambiguous"} aria-label={`${copy.ambiguousShort}: ${label}`} onClick={() => toggle(key, "ambiguous")}>?</button>
+                                  {cell?.evidence && <span className="muted">{copy.evidencePage} {cell.evidence.page_no}</span>}
+                                </span>
+                              </td>
+                            );
+                          })}
+                          <td>
+                            <Button type="button" size="sm" variant="ghost" disabled={savedLines.has(lineKey)}
+                              title={savedLines.has(lineKey) ? copy.removeLocked : undefined} aria-label={`${copy.removeLine} ${lineKey}`}
+                              onClick={() => removeLine(lineKey)}>×</Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <div className="ann-actions">
+                <label className="inline-label">{copy.addLineOnPage}
+                  <select name="new-line-page" value={newLinePage} onChange={(e) => setNewLinePage(Number(e.target.value))}>
+                    {(form.sampled_pages ?? []).map((p) => <option key={p} value={p}>{formatNumber(p)}</option>)}
+                  </select>
+                </label>
+                <Button type="button" variant="outline" onClick={() => addLine(newLinePage)}>{copy.addLine}</Button>
+              </div>
+            </fieldset>
+          )}
+          {activeLabel && !readOnly && (
+            <div className="ann-evidence" role="group" aria-label={`${copy.evidence}: ${activeLabel}`}>
+              <strong>{copy.evidence}: {activeLabel}</strong>{" "}
+              <EvidenceChip copy={copy} evidence={activeCell?.evidence} onGo={goTo} />
+              <div className="ann-actions">
+                <Button type="button" size="sm" variant="outline" onClick={() => attachPage(active!)}>{copy.evidenceAttachPage} ({formatNumber(page)})</Button>
+                <Button type="button" size="sm" variant="ghost" disabled={!activeCell?.evidence} onClick={() => clearEvidence(active!)}>{copy.evidenceClear}</Button>
+              </div>
+              <label>{copy.evidenceText}
+                <input name="evidence-text" disabled={!activeCell?.evidence} value={activeCell?.evidence?.text ?? ""}
+                  onChange={(e) => patch(active!, { evidence: { ...activeCell!.evidence!, text: e.target.value || null } })} maxLength={2000} />
+              </label>
+            </div>
+          )}
+          {system && isBoq && <SystemLines copy={copy} system={system} disabled={readOnly} onAdopt={addLine} />}
+          {notice && <p className="notice" role="status">{notice}</p>}
+          {!!missing.length && (
+            <div className="error" role="alert" data-testid="missing-fields">
+              <strong>{copy.missingTitle}</strong>
+              <p>{copy.missingHelp}</p>
+              <ul>
+                {missing.map((item) => {
+                  const key = missingToKey(item);
+                  return (
+                    <li key={item}>
+                      {key ? <button type="button" className="link-button" onClick={() => focusUnit(key)}>{describeUnit(copy, key)}</button> : <span>{item === NO_LINES ? copy.missingNoLines : item}</span>}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+          <AnnotationProblem error={save.error && problemSlug(save.error) === "incomplete-submission" ? null : save.error} />
+          {!readOnly && (
+            <div className="ann-actions">
+              <Button type="button" variant="outline" disabled={save.isPending} onClick={() => save.mutate(false)}>{save.isPending ? copy.saving : copy.saveDraft}</Button>
+              <Button type="submit" disabled={save.isPending}>{copy.submit}</Button>
+            </div>
+          )}
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function describeUnit(copy: AnnotationCopy, key: string): string {
+  const at = key.indexOf("|");
+  const field = key.slice(0, at), line = key.slice(at + 1);
+  return `${fieldLabel(copy, field)}${line ? ` · ${line}` : ""}`;
+}
+
+function EvidenceChip({ copy, evidence, onGo }: { copy: AnnotationCopy; evidence: AnnotationEvidence | undefined; onGo: (page: number) => void }) {
+  if (!evidence) return <span className="ann-chip muted">{copy.evidenceNone}</span>;
+  return (
+    <button type="button" className="ann-chip" onClick={() => onGo(evidence.page_no)} title={copy.evidenceGo}>
+      {copy.evidencePage} {formatNumber(evidence.page_no)}{evidence.bbox ? ` · ${copy.evidenceBbox}` : ""}
+    </button>
+  );
+}
+
+function SystemLines({ copy, system, disabled, onAdopt }: { copy: AnnotationCopy; system: SystemValues; disabled: boolean; onAdopt: (page: number, seed: Partial<Record<string, string>>) => void }) {
+  if (!system.boq_lines.length) return <p className="muted">{copy.systemHints}: {copy.noHint}</p>;
+  return (
+    <details className="ann-system" open>
+      <summary><span className="badge badge-warning"><span>{copy.systemHint}</span></span> {copy.systemHints}</summary>
+      <div className="table-scroll">
+        <table>
+          <thead><tr><th scope="col">{copy.lineKey}</th>{BOQ_COLUMNS.map((c) => <th key={c} scope="col">{fieldLabel(copy, c)}</th>)}<th scope="col" /></tr></thead>
+          <tbody>
+            {system.boq_lines.map((line) => (
+              <tr key={`${line.page_no}:${line.row_index}`}>
+                <th scope="row"><code>p{line.page_no}:r{line.row_index}</code></th>
+                {BOQ_COLUMNS.map((c) => <td key={c}>{line[c] ?? "—"}</td>)}
+                <td><Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => onAdopt(line.page_no, { row_kind: line.row_kind, item_code: line.item_code ?? "", description: line.description ?? "", unit: line.unit ?? "", quantity: line.quantity ?? "", unit_price: line.unit_price ?? "", line_total: line.line_total ?? "" })}>{copy.useHint}</Button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}

@@ -32,6 +32,8 @@ export interface Problem {
   existing_id?: string;
   request_id?: string;
   details?: string[];
+  /** incomplete-submission: units still unlabelled, e.g. `contract_date` or `unit/p2:r3`. */
+  missing?: string[];
   errors?: { loc: string[]; msg: string }[];
   tool_trace?: ToolTraceEntry[];
   model?: string;

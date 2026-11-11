@@ -1,0 +1,150 @@
+"use client";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { annotationApi } from "@/lib/api/annotation";
+import type { FieldMetrics, GroupMetrics, ScoreResult, ScoreRun, TaskDetail } from "@/lib/api/annotation-types";
+import { formatInterval, formatKappa, formatPercent, groupOrder } from "@/lib/annotation";
+import { annotationCopy, fieldLabel, type AnnotationCopy } from "@/lib/annotation-copy";
+import { formatNumber } from "@/lib/number-format";
+import { AnnotationProblem } from "./annotation-problem";
+import { DisplayDate } from "./display-date";
+import { Empty, ErrorState, Loading } from "./feedback";
+import { useI18n } from "./i18n-provider";
+import { Button } from "./ui/button";
+
+export function AnnotationMetrics({ task }: { task: TaskDetail }) {
+  const { locale } = useI18n();
+  const copy = annotationCopy(locale);
+  const client = useQueryClient();
+  const agreement = useQuery({ queryKey: ["annotation-agreement", task.id], queryFn: () => annotationApi.agreement(task.id) });
+  const scores = useQuery({ queryKey: ["annotation-scores", task.id], queryFn: () => annotationApi.scores(task.id) });
+  const [filter, setFilter] = useState("");
+  const compute = useMutation({
+    mutationFn: () => annotationApi.score(task.id, filter || null),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["annotation-scores", task.id] }),
+    retry: false,
+  });
+  const latest = compute.data ?? scores.data?.[0];
+  return (
+    <>
+      <section className="panel" aria-labelledby="ann-agreement-title">
+        <div className="panel-toolbar"><h2 id="ann-agreement-title">{copy.agreementTitle}</h2></div>
+        {agreement.isPending ? <Loading /> : agreement.isError ? <ErrorState error={agreement.error} retry={agreement.refetch} /> : (
+          <>
+            <p>{copy.docsWithBoth}: <strong className="tabular-nums">{formatNumber(agreement.data.docs_with_both)}</strong></p>
+            {!agreement.data.fields.length ? <Empty title={copy.agreementNone} /> : (
+              <div className="table-scroll">
+                <table>
+                  <thead><tr>
+                    <th scope="col">{copy.colField}</th><th scope="col">{copy.colN}</th><th scope="col">{copy.colAgreed}</th>
+                    <th scope="col">{copy.colPercent}</th><th scope="col">{copy.colKappa}</th>
+                  </tr></thead>
+                  <tbody>{agreement.data.fields.map((f) => (
+                    <tr key={f.field_name}>
+                      <th scope="row">{fieldLabel(copy, f.field_name)}</th>
+                      <td className="tabular-nums">{formatNumber(f.n)}</td>
+                      <td className="tabular-nums">{formatNumber(f.agreed)}</td>
+                      <td className="tabular-nums">{formatPercent(f.percent)}</td>
+                      <td className="tabular-nums">{formatKappa(f.kappa)}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+      <section className="panel" aria-labelledby="ann-scores-title">
+        <div className="panel-toolbar">
+          <h2 id="ann-scores-title">{copy.scoresTitle}</h2>
+          <div className="ann-actions">
+            <label className="inline-label">{copy.methodFilter}
+              <select name="method-filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
+                <option value="">{copy.methodAll}</option>
+                <option value="rule">rule</option>
+                <option value="rule+llm">rule+llm</option>
+              </select>
+            </label>
+            <Button type="button" disabled={compute.isPending} onClick={() => compute.mutate()}>{compute.isPending ? copy.computing : copy.computeMetrics}</Button>
+          </div>
+        </div>
+        <AnnotationProblem error={compute.error} />
+        {scores.isPending ? <Loading /> : scores.isError ? <ErrorState error={scores.error} retry={scores.refetch} /> : !latest ? <Empty title={copy.noScores} /> : <ScoreView run={latest} />}
+      </section>
+    </>
+  );
+}
+
+export function ScoreView({ run }: { run: ScoreRun }) {
+  const { locale } = useI18n();
+  const copy = annotationCopy(locale);
+  const result: ScoreResult = run.result;
+  return (
+    <div className="ann-score">
+      <p className="muted">{copy.scoreRun} <DisplayDate value={run.created_at} /> · <code>{run.normalization_version}</code> · <code>{run.matching_version}</code></p>
+      {!result.gold_complete && <p className="notice" role="status" data-banner="gold_incomplete">{copy.bannerGoldIncomplete}</p>}
+      {result.assisted_biased && <p className="notice" role="status" data-banner="assisted_biased">{copy.bannerAssistedBiased}</p>}
+      {result.warnings.includes("nothing_scored") && <p className="notice" role="status" data-banner="nothing_scored">{copy.bannerNothingScored}</p>}
+      <p className="tabular-nums">
+        {copy.docsTotal}: {formatNumber(result.docs_total)} · {copy.docsScored}: {formatNumber(result.docs_scored)} · {copy.bannerNoExtraction}: {formatNumber(result.docs_without_extraction)}
+      </p>
+      {groupOrder(Object.keys(result.groups)).map((key) => <GroupTable key={key} name={key} group={result.groups[key]} copy={copy} />)}
+      <p className="muted">{copy.ciNote}</p>
+    </div>
+  );
+}
+
+function groupTitle(name: string, copy: AnnotationCopy): string {
+  return name === "rule" ? copy.groupRule : name === "rule+llm" ? copy.groupRuleLlm : name;
+}
+function ci(metrics: FieldMetrics, key: string): string {
+  return formatInterval(metrics.ci95[key]);
+}
+
+export function GroupTable({ name, group, copy }: { name: string; group: GroupMetrics; copy: AnnotationCopy }) {
+  return (
+    <div className="ann-group" data-group={name}>
+      <h3>{groupTitle(name, copy)} <span className="muted tabular-nums">· {formatNumber(group.docs)} {copy.groupDocs}</span></h3>
+      <div className="table-scroll">
+        <table>
+          <caption className="sr-only">{groupTitle(name, copy)}</caption>
+          <thead><tr>
+            <th scope="col">{copy.colField}</th><th scope="col">{copy.colN}</th>
+            <th scope="col">{copy.colPrecision}</th><th scope="col">{copy.colRecall}</th><th scope="col">{copy.colF1}</th>
+            <th scope="col">{copy.colPrecision} · {copy.colCi}</th><th scope="col">{copy.colRecall} · {copy.colCi}</th>
+            <th scope="col">{copy.colTp}</th><th scope="col">{copy.colFp}</th><th scope="col">{copy.colFn}</th><th scope="col">{copy.colTn}</th>
+            <th scope="col">{copy.colDisputedPending}</th><th scope="col">{copy.colExcluded}</th>
+          </tr></thead>
+          <tbody>
+            {Object.entries(group.fields).map(([field, m]) => (
+              <tr key={field}>
+                <th scope="row">{fieldLabel(copy, field)}</th>
+                <td className="tabular-nums">{formatNumber(m.n)}</td>
+                <td className="tabular-nums">{formatPercent(m.precision)}</td>
+                <td className="tabular-nums">{formatPercent(m.recall)}</td>
+                <td className="tabular-nums">{formatPercent(m.f1)}</td>
+                <td className="tabular-nums">{ci(m, "precision")}</td>
+                <td className="tabular-nums">{ci(m, "recall")}</td>
+                <td className="tabular-nums">{formatNumber(m.tp)}</td>
+                <td className="tabular-nums">{formatNumber(m.fp)}</td>
+                <td className="tabular-nums">{formatNumber(m.fn)}</td>
+                <td className="tabular-nums">{formatNumber(m.tn)}</td>
+                <td className="tabular-nums">{formatNumber(m.disputed)} / {formatNumber(m.pending)}</td>
+                <td className="tabular-nums">{formatNumber(m.excluded_ambiguous)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {group.lines && (
+        <dl className="config-grid" aria-label={copy.lineMetrics}>
+          <div><dt>{copy.goldLines}</dt><dd className="tabular-nums">{formatNumber(group.lines.gold_lines)}</dd></div>
+          <div><dt>{copy.matched}</dt><dd className="tabular-nums">{formatNumber(group.lines.matched)}</dd></div>
+          <div><dt>{copy.lineRecall}</dt><dd className="tabular-nums">{formatPercent(group.lines.line_recall)} ({formatInterval(group.lines.line_recall_ci95)})</dd></div>
+          <div><dt>{copy.unmatchedGold}</dt><dd className="tabular-nums">{formatNumber(group.lines.unmatched_gold)}</dd></div>
+          <div><dt>{copy.spurious}</dt><dd className="tabular-nums">{formatNumber(group.lines.spurious_predicted)}</dd></div>
+        </dl>
+      )}
+    </div>
+  );
+}
