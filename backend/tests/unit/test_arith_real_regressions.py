@@ -141,6 +141,9 @@ def test_price_groups_cut_into_the_total_cell_are_moved_back() -> None:
     assert split_bled_total("4", "40", "231 160 924") == ("40 231", "160 924")
     assert split_bled_total("4", "40", "160") is None  # consistent already
     assert split_bled_total("1", "5", "7 000 000") is None  # nothing reconciles
+    # the cut tail makes the total cell an invalid grouping on its own
+    assert split_bled_total("1", "69", "251 69 251") == ("69 251", "69 251")
+    assert split_bled_total("1", "69", "251 69 999") is None
 
     got = _lines([["229", "Фланец плоский", "шт.", "4", "40", "231 160 924"]])
     (ln,) = got
@@ -227,3 +230,22 @@ def test_ndcs_resource_rows_are_sublines_of_the_priced_work() -> None:
     )
     assert "resource_subline" not in got[0].flags
     assert all("resource_subline" in g.flags for g in got[1:])
+
+
+# ------------------------------------------------------------------ dash placeholders
+
+
+def test_dash_of_an_empty_neighbouring_column_is_dropped_from_the_value() -> None:
+    from qurylys.extraction.rules.boq import drop_dash_placeholders
+
+    assert drop_dash_placeholders("-- 8928") == "8928"
+    assert drop_dash_placeholders("8 928 --") == "8 928"
+    assert drop_dash_placeholders("--") is None  # an empty cell stays empty
+    assert drop_dash_placeholders("-6 833") is None  # a minus sign is not a placeholder
+    assert drop_dash_placeholders("- 6 833") is None
+    assert drop_dash_placeholders("-- --") is None
+
+    (ln,) = _lines([["Прайс-лист", "ГАЗ СПБТ В ТАЛОНАХ", "кг", "40", "223,21", "-- 8928"]])
+    assert ln.line_total == D("8928")
+    assert "dash_placeholder_dropped:line_total" in ln.flags
+    assert ln.cells["line_total"].text == "-- 8928"

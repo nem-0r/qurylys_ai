@@ -149,6 +149,31 @@ def split_bled_quantity(qty: str, price: str, total: str) -> tuple[str, str] | N
 
 
 _GROUPED_AMOUNT = re.compile(r"\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d{1,2})?")
+# a total cell holding a cut price tail in front of a grouped total: "251 69 251" is not a valid
+# grouping on its own, but "251" + "69 251" is
+_SPACED_GROUPS = re.compile(r"\d{1,3}(?:[ \u00a0\u202f]\d{1,3})+(?:[.,]\d{1,2})?")
+DASH_FLAG = "dash_placeholder_dropped"
+# "--" printed in an empty neighbouring column ("эксплуатация машин" next to "Всего") and cut
+# into this cell: "-- 8928". Two or three dashes, never one (that could be a minus sign).
+_DASH_TOKEN = re.compile(r"^[-–—]{2,3}$")
+
+
+def drop_dash_placeholders(text: str) -> str | None:
+    """The cell without leading/trailing dash placeholders when it holds them next to a value,
+    else None. "-- 8928" -> "8928"; "--" alone (an empty cell) and "-6 833" are left alone."""
+    tokens = text.split()
+    if len(tokens) < 2:
+        return None
+    lo, hi = 0, len(tokens)
+    while lo < hi and _DASH_TOKEN.match(tokens[lo]):
+        lo += 1
+    while hi > lo and _DASH_TOKEN.match(tokens[hi - 1]):
+        hi -= 1
+    if (lo, hi) == (0, len(tokens)) or lo == hi or not any(c.isdigit() for c in tokens[lo]):
+        return None
+    return " ".join(tokens[lo:hi])
+
+
 TOTAL_BLEED_FLAG = "column_bleed_repaired:line_total"
 
 
@@ -159,16 +184,22 @@ def split_bled_total(qty: str, price: str, total: str) -> tuple[str, str] | None
     total 160 924. Leading groups of the total move to the price only when the printed numbers
     do not reconcile and the repaired ones do (to the tenge)."""
     qty, price, total = qty.strip(), price.strip(), total.strip()
-    if not _GROUPED_AMOUNT.fullmatch(total) or not re.fullmatch(
+    if not _SPACED_GROUPS.fullmatch(total) or not re.fullmatch(
         r"\d{1,3}(?:[ \u00a0\u202f]\d{3})*", price
     ):
         return None
     q, p0, t0 = parse_number(qty).value, parse_number(price).value, parse_number(total).value
-    if q is None or p0 is None or t0 is None or abs(q * p0 - t0) <= _BLEED_MATCH:
+    if q is None or p0 is None:
         return None
+    if t0 is not None and abs(q * p0 - t0) <= _BLEED_MATCH:
+        return None  # already consistent
     groups = re.split(r"[ \u00a0\u202f]", total)
     for k in range(1, len(groups)):
         p_raw, t_raw = " ".join([price, *groups[:k]]), " ".join(groups[k:])
+        if not _GROUPED_INT.fullmatch(p_raw) or not (
+            _GROUPED_AMOUNT.fullmatch(t_raw) or re.fullmatch(r"\d{1,3}(?:[.,]\d{1,2})?", t_raw)
+        ):
+            continue  # both repaired cells must be well-formed numbers
         p, t = parse_number(p_raw).value, parse_number(t_raw).value
         if p is not None and t is not None and abs(q * p - t) <= _BLEED_MATCH:
             return p_raw, t_raw
@@ -495,6 +526,11 @@ class _Builder:
     def _emit(self, d: _Draft, kind: str) -> None:
         t = d.texts
         flags = list(d.flags)
+        for role in _NUMERIC_ROLES:
+            cleaned = drop_dash_placeholders(t.get(role, ""))
+            if cleaned is not None:
+                t = {**t, role: cleaned}
+                flags.append(f"{DASH_FLAG}:{role}")
         if kind == "item" and t["quantity"] and t["unit_price"] and t["line_total"]:
             repaired = split_bled_quantity(t["quantity"], t["unit_price"], t["line_total"])
             if repaired is not None:
