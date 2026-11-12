@@ -42,3 +42,15 @@ def test_code_row_number_and_unit_columns_are_never_reassigned() -> None:
         {0: "row_no", 1: "description", 2: "unit", 3: "quantity", 4: "line_total"}, _rows(DATA)
     )
     assert got is not None and got[0] == "row_no" and got[2] == "unit"
+
+
+def test_gapped_column_number_row_is_not_an_item() -> None:
+    from test_cost_components import _lines
+
+    got = _lines(
+        [
+            ["1", "3 4 5 6", "7", "8", "9", "11"],
+            ["125", "Агрегаты сварочные", "маш.-ч", "2", "100", "200"],
+        ]
+    )
+    assert [g.item_code for g in got if g.row_kind == "item"] == ["125"]

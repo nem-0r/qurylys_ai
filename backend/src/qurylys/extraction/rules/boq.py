@@ -18,6 +18,7 @@ Row handling
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
@@ -576,6 +577,19 @@ def _is_column_number_row(d: _Draft, row: TableRow) -> bool:
     return nums == list(range(nums[0], nums[0] + len(nums))) and nums[0] <= 1
 
 
+def _is_gapped_column_number_row(row: TableRow) -> bool:
+    """A column-number row whose numbers shared cells or skipped a merged column:
+    "1 | 3 4 5 6 | 7 | 8 | 9 | 11". At least five small numbers, strictly increasing from 1 or
+    0, covering most of their range, and nothing else in the row."""
+    tokens = [t for c in row.cells for t in c.text.split()]
+    if len(tokens) < 5 or not all(_COL_NUMBERS.match(t) for t in tokens):
+        return False
+    nums = [int(t) for t in tokens]
+    if nums[0] > 1 or any(b <= a for a, b in itertools.pairwise(nums)) or nums[-1] > 40:
+        return False
+    return len(nums) >= 0.6 * (nums[-1] - nums[0] + 1)
+
+
 def _is_repeated_header(row: TableRow) -> bool:
     roles = {r for c in row.cells if c.text and (r := header_role(c.text))}
     return is_header_roles(roles)
@@ -742,7 +756,7 @@ class _Builder:
             self.last_was_item = False
             return
         d = _draft(row, roles, mode, schema_flags)
-        if _is_column_number_row(d, row):
+        if _is_column_number_row(d, row) or _is_gapped_column_number_row(row):
             return
         if self._skip_note(d):
             return
