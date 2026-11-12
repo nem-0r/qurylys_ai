@@ -148,6 +148,33 @@ def split_bled_quantity(qty: str, price: str, total: str) -> tuple[str, str] | N
     return None
 
 
+_GROUPED_AMOUNT = re.compile(r"\d{1,3}(?:[ \u00a0\u202f]\d{3})+(?:[.,]\d{1,2})?")
+TOTAL_BLEED_FLAG = "column_bleed_repaired:line_total"
+
+
+def split_bled_total(qty: str, price: str, total: str) -> tuple[str, str] | None:
+    """Repair a price whose trailing thousands groups were cut into the total cell.
+
+    The mirror of ``split_bled_quantity``: "4 | 40 | 231 160 924" is quantity 4, price 40 231,
+    total 160 924. Leading groups of the total move to the price only when the printed numbers
+    do not reconcile and the repaired ones do (to the tenge)."""
+    qty, price, total = qty.strip(), price.strip(), total.strip()
+    if not _GROUPED_AMOUNT.fullmatch(total) or not re.fullmatch(
+        r"\d{1,3}(?:[ \u00a0\u202f]\d{3})*", price
+    ):
+        return None
+    q, p0, t0 = parse_number(qty).value, parse_number(price).value, parse_number(total).value
+    if q is None or p0 is None or t0 is None or abs(q * p0 - t0) <= _BLEED_MATCH:
+        return None
+    groups = re.split(r"[ \u00a0\u202f]", total)
+    for k in range(1, len(groups)):
+        p_raw, t_raw = " ".join([price, *groups[:k]]), " ".join(groups[k:])
+        p, t = parse_number(p_raw).value, parse_number(t_raw).value
+        if p is not None and t is not None and abs(q * p - t) <= _BLEED_MATCH:
+            return p_raw, t_raw
+    return None
+
+
 def is_currency_unit(unit: str | None) -> bool:
     """The unit cell holds a currency word ("Тенге", "т енге", "в тенге"), not a unit of work."""
     return bool(unit) and _CURRENCY_UNIT.match("".join((unit or "").split())) is not None
@@ -469,6 +496,11 @@ class _Builder:
             if repaired is not None:
                 t = {**t, "quantity": repaired[0], "unit_price": repaired[1]}
                 flags.append(BLEED_FLAG)
+            elif (
+                bled := split_bled_total(t["quantity"], t["unit_price"], t["line_total"])
+            ) is not None:
+                t = {**t, "unit_price": bled[0], "line_total": bled[1]}
+                flags.append(TOTAL_BLEED_FLAG)
         parsed: dict[str, Decimal | None] = {}
         for role in _NUMERIC_ROLES:
             raw = t.get(role, "")

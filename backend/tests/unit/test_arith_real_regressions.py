@@ -133,3 +133,17 @@ def test_boq_line_carries_the_repair_flag_and_keeps_the_raw_cells() -> None:
     assert (ln.quantity, ln.unit_price) == (D("4"), D("105504379.86"))
     assert "column_bleed_repaired:quantity" in ln.flags
     assert ln.cells["quantity"].text == "4 105"  # the printed cell stays as it was read
+
+
+def test_price_groups_cut_into_the_total_cell_are_moved_back() -> None:
+    from qurylys.extraction.rules.boq import split_bled_total
+
+    assert split_bled_total("4", "40", "231 160 924") == ("40 231", "160 924")
+    assert split_bled_total("4", "40", "160") is None  # consistent already
+    assert split_bled_total("1", "5", "7 000 000") is None  # nothing reconciles
+
+    got = _lines([["229", "Фланец плоский", "шт.", "4", "40", "231 160 924"]])
+    (ln,) = got
+    assert (ln.unit_price, ln.line_total) == (D("40231"), D("160924"))
+    assert "column_bleed_repaired:line_total" in ln.flags
+    assert ln.cells["line_total"].text == "231 160 924"
