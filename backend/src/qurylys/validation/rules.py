@@ -441,15 +441,75 @@ def _norm_description(text: str | None) -> str:
     return " ".join((text or "").casefold().split())
 
 
+_BLOCK_CLOSING_KINDS = frozenset({"total", "subtotal", "total_with_vat"})
+
+
+def _row_number(ln: LineIn) -> int | None:
+    """The printed running number of an item row (the '№ п/п' cell), if it is a plain integer."""
+    if ln.row_kind != "item":
+        return None
+    cell = ln.cells.get("row_no")
+    text = (cell.get("text") if isinstance(cell, dict) else None) or ""
+    text = text.strip().rstrip(".")
+    return int(text) if text.isdigit() and len(text) <= 5 else None
+
+
+def _copied(group: list[LineIn], items: list[LineIn], pos: dict[int, int]) -> list[LineIn]:
+    """The members of an identical-row group that look copied rather than reused.
+
+    Estimates legitimately repeat one installation norm before each different piece of
+    equipment ("mount a panel" + panel A, "mount a panel" + panel B), so an identical row alone
+    is not a double count. A row printed twice sits right after its twin, and a copied block
+    keeps its neighbours: the same item follows (or precedes) both copies."""
+
+    def sig(i: int) -> tuple[object, ...] | None:
+        if not 0 <= i < len(items):
+            return None
+        ln = items[i]
+        return (ln.item_code, ln.quantity, ln.line_total)
+
+    keep: list[LineIn] = []
+    for ln in group:
+        i = pos[id(ln)]
+        for other in group:
+            j = pos[id(other)]
+            if other is ln:
+                continue
+            if (
+                abs(i - j) == 1
+                or (sig(i + 1) is not None and sig(i + 1) == sig(j + 1))
+                or (sig(i - 1) is not None and sig(i - 1) == sig(j - 1))
+            ):
+                keep.append(ln)
+                break
+    return keep
+
+
 def _duplicate_codes(doc: BoqDoc) -> list[FindingDraft]:
     """A position printed twice: the same code, description, quantity, price and cost in the
     same section, so the cost may be counted twice. A code that recurs with other volumes is
     normal in estimates (a normative work or a resource used again, a repeated sub-estimate)
     and is not reported. A code that is only the row number (``code_is_row_number``) and
     resource components are not codes at all. Rows carry no table id, so the section stands
-    for the table."""
+    for the table, and a total row closes the block: one file often holds several local
+    estimates, each ending in its own total, and sister estimates repeat whole positions."""
     groups: dict[tuple[object, ...], list[LineIn]] = defaultdict(list)
-    for ln in _priced_items(doc):
+    block = 0
+    last_no: int | None = None
+    block_of: dict[int, int] = {}
+    for ln in doc.lines:
+        if ln.row_kind in _BLOCK_CLOSING_KINDS:
+            block += 1
+            last_no = None
+        no = _row_number(ln)
+        if no is not None:
+            if last_no is not None and no < last_no:
+                block += 1  # the numbering restarts: the next estimate in the same file
+            last_no = no
+        block_of[id(ln)] = block
+    priced = _priced_items(doc)
+    pos = {id(ln): i for i, ln in enumerate(priced)}
+    for ln in priced:
         if not ln.item_code or "code_is_row_number" in ln.flags:
             continue
         if ln.quantity is None or ln.line_total is None:
@@ -458,13 +518,15 @@ def _duplicate_codes(doc: BoqDoc) -> list[FindingDraft]:
             ln.item_code,
             _norm_description(ln.description),
             ln.section or "",
+            block_of.get(id(ln), 0),
             ln.quantity,
             ln.unit_price,
             ln.line_total,
         )
         groups[key].append(ln)
     out: list[FindingDraft] = []
-    for (code, *_rest), lines in groups.items():
+    for (code, *_rest), group in groups.items():
+        lines = _copied(group, priced, pos) if len(group) > 1 else []
         if len(lines) > 1:
             rows = ", ".join(str(ln.row_index) for ln in lines)
             out.append(

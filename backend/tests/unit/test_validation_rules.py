@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import re
 import uuid
 from datetime import date
@@ -492,3 +493,41 @@ def test_a2_total_absent_without_prices_says_quantity_only() -> None:
     (f,) = by_rule(drafts, "boq.total_missing.v1")
     assert f.actual is None and f.details["priced_items"] == 0
     assert "0,00" not in f.explanation and "объём" in f.explanation
+
+
+def test_duplicate_code_does_not_cross_an_estimate_total() -> None:
+    a = item(1, "2", "5.00", "10.00", code="214-210-0101")
+    b = item(3, "2", "5.00", "10.00", code="214-210-0101")
+    across = rules.boq_findings(boq(a, total_row(2, "total", "10.00"), b), CFG)
+    assert not by_rule(across, "boq.duplicate_code.v1")
+    within = rules.boq_findings(boq(a, b, total_row(4, "total", "20.00")), CFG)
+    (f,) = by_rule(within, "boq.duplicate_code.v1")
+    assert f.details["rows"] == [1, 3]
+
+
+def test_duplicate_code_does_not_cross_a_numbering_restart() -> None:
+    def numbered(row: int, no: str) -> LineIn:
+        ln = item(row, "6", "343", "2058", code="252-204-0804")
+        cells = {**ln.cells, "row_no": {"text": no, "bbox": [0.0, 0.0, 1.0, 1.0], "page_no": 1}}
+        return dataclasses.replace(ln, cells=cells)
+
+    restart = rules.boq_findings(boq(numbered(1, "37"), numbered(2, "36")), CFG)
+    assert not by_rule(restart, "boq.duplicate_code.v1")
+    same = rules.boq_findings(boq(numbered(1, "37"), numbered(2, "38")), CFG)
+    assert by_rule(same, "boq.duplicate_code.v1")
+
+
+def test_a_norm_reused_before_different_equipment_is_not_a_duplicate() -> None:
+    mount = ("1308-0501-0501", "1", "14541", "14541")
+
+    def m(row: int) -> LineIn:
+        return item(row, mount[1], mount[2], mount[3], code=mount[0])
+
+    reused = [m(1), item(2, "1", "26638", "26638", code="247-201-0128")]
+    reused += [m(3), item(4, "1", "21392", "21392", code="247-201-0308")]
+    assert not by_rule(rules.boq_findings(boq(*reused), CFG), "boq.duplicate_code.v1")
+    # the whole pair copied: the same panel follows both mounting rows
+    copied = [m(1), item(2, "1", "26638", "26638", code="247-201-0128")]
+    copied += [m(3), item(4, "1", "26638", "26638", code="247-201-0128")]
+    found = by_rule(rules.boq_findings(boq(*copied), CFG), "boq.duplicate_code.v1")
+    assert {tuple(f.details["rows"]) for f in found} == {(1, 3), (2, 4)}
