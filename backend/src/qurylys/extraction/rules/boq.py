@@ -279,6 +279,34 @@ LINE_SCHEMAS = ("item", "quantity_statement")
 QTY_TEXT_MAX_WORDS = 3
 
 
+TEXT_SPILL_FLAG = "text_in_numeric_columns"
+
+
+def _fold_words_from_numeric_cells(d: _Draft) -> None:
+    """A row without code or number whose numeric cells hold words and no digit at all is text
+    spread across the table (a label over merged cells: "Металл для защиты | кабеля на опоре"):
+    the words go to the description, in reading order, with a flag; the raw cells are kept. A
+    cell of dashes only ("--") is an empty value and is left alone."""
+    if d.texts.get("code") or d.texts.get("row_no"):
+        return  # a numbered or coded row keeps its cells: its columns may be misread instead
+    numeric = [d.texts.get(r, "") for r in _NUMERIC_ROLES]
+    if not any(numeric) or any(any(c.isdigit() for c in t) for t in numeric):
+        return
+    if not any(_LETTERS.search(t) for t in numeric):
+        return
+    parts = [d.texts.get("description", "")]
+    unit = d.texts.get("unit", "")
+    if unit and normalize_unit_ex(unit)[0] is None:
+        parts.append(unit)
+        d.texts["unit"] = ""
+    parts += [t for t in numeric if _LETTERS.search(t)]
+    for r in _NUMERIC_ROLES:
+        if _LETTERS.search(d.texts.get(r, "")):
+            d.texts[r] = ""
+    d.texts["description"] = " ".join(p for p in parts if p)
+    d.flags.append(TEXT_SPILL_FLAG)
+
+
 def _is_text_quantity(text: str) -> bool:
     return (
         len(text.split()) > QTY_TEXT_MAX_WORDS
@@ -674,6 +702,7 @@ class _Builder:
             # prose in the quantity column and no money: not a BoQ row, never an item
             self._flush_pending()
             return
+        _fold_words_from_numeric_cells(d)
         no_qty_price = not d.texts["quantity"] and not d.texts["unit_price"]
 
         if self.has_row_no and not _row_no(d) and self._wrapped_row(d, row):

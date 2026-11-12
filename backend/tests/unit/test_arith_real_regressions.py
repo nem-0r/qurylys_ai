@@ -249,3 +249,19 @@ def test_dash_of_an_empty_neighbouring_column_is_dropped_from_the_value() -> Non
     assert ln.line_total == D("8928")
     assert "dash_placeholder_dropped:line_total" in ln.flags
     assert ln.cells["line_total"].text == "-- 8928"
+
+
+# ------------------------------------------------------------------ text over numeric columns
+
+
+def test_label_spread_over_numeric_columns_is_text_not_unparseable_numbers() -> None:
+    got = _lines(
+        [
+            ["", "", "", "Металл для защиты", "кабеля на опоре", ""],
+            ["01", "Хомут", "шт", "2", "100", "200"],
+        ]
+    )
+    assert not any(f.startswith("unparseable") for g in got for f in g.flags)
+    assert any("Металл для защиты кабеля на опоре" in (g.description or "") for g in got)
+    priced = [g for g in got if g.line_total is not None]
+    assert [(g.item_code, g.line_total) for g in priced] == [("01", D("200"))]
