@@ -265,3 +265,40 @@ def test_label_spread_over_numeric_columns_is_text_not_unparseable_numbers() -> 
     assert any("Металл для защиты кабеля на опоре" in (g.description or "") for g in got)
     priced = [g for g in got if g.line_total is not None]
     assert [(g.item_code, g.line_total) for g in priced] == [("01", D("200"))]
+
+
+# ------------------------------------------------------------------ quantity statements
+
+
+def test_a_table_without_price_columns_is_not_a_line_by_line_missing_value() -> None:
+    from test_validation_rules import boq, by_rule
+
+    from qurylys.validation.config import ValidationConfig
+
+    def qty_only(row: int) -> object:
+        ln = replace(line(row, "4927,72", "1,00", "1,00"), unit_price=None, line_total=None)
+        cells = {
+            r: {"text": "x", "bbox": None, "page_no": 1}
+            for r in ("description", "unit", "quantity")
+        }
+        return replace(ln, unit_price_raw=None, line_total_raw=None, cells=cells)
+
+    drafts = rules.boq_findings(boq(qty_only(1), qty_only(2)), ValidationConfig())
+    (f,) = by_rule(drafts, "boq.missing_value.v1")
+    assert f.severity == "info" and f.details["missing_columns"] == ["unit_price", "line_total"]
+    assert f.details["rows"] == 2
+
+
+def test_an_empty_cell_of_an_existing_column_is_still_a_missing_value() -> None:
+    from test_validation_rules import boq, by_rule
+
+    from qurylys.validation.config import ValidationConfig
+
+    ln = replace(line(1, "2", "1,00", "1,00"), line_total=None, line_total_raw=None)
+    cells = {
+        r: {"text": "", "bbox": None, "page_no": 1}
+        for r in ("description", "unit", "quantity", "unit_price", "line_total")
+    }
+    drafts = rules.boq_findings(boq(replace(ln, cells=cells)), ValidationConfig())
+    (f,) = by_rule(drafts, "boq.missing_value.v1")
+    assert f.severity == "warning" and f.details["missing"] == ["line_total"]

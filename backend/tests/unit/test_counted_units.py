@@ -26,6 +26,9 @@ def test_counted_objects_are_never_guessed() -> None:
     assert normalize_unit("7 задвижка") is None  # 7 is no pricing base
     assert normalize_unit("грунта") is None
     assert not is_exact_unit("задвижка")  # the unit-column repair still treats it as text
+    # words that often end a wrapped description are not count units
+    assert normalize_unit("переход") is None
+    assert normalize_unit("ввод") is None
 
 
 def test_real_units_win_over_counted_objects() -> None:

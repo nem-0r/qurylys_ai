@@ -296,6 +296,7 @@ def _tolerance_basis(tol: PrecisionTolerance) -> str:
 def _boq_line_findings(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
     out: list[FindingDraft] = []
     did = doc.document_id
+    no_column: dict[str, list[int]] = {}
     for ln in _items(doc):
         base: dict[str, Any] = {"row": ln.row_index, "code": ln.code}
         bad_fields: set[str] = set()
@@ -340,6 +341,13 @@ def _boq_line_findings(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]
             if f not in bad_fields
             and not (getattr(ln, _RAW_ATTR.get(f, f if f != "unit" else "unit_raw")) or "").strip()
         ]
+        absent = [f for f in missing if ln.cells and f not in ln.cells]
+        if absent:
+            # the line's table has no such column (a quantity statement without prices): not a
+            # value missing from this line; reported once per document below
+            for f in absent:
+                no_column.setdefault(f, []).append(ln.row_index)
+            missing = [f for f in missing if f not in absent]
         is_cost = COST_FLAG in ln.flags  # a cost-structure row, not a work item
         if missing and SUBLINE_FLAG not in ln.flags and not is_cost and not _text_only(ln):
             out.append(
@@ -407,6 +415,25 @@ def _boq_line_findings(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]
                     line_ids=_line_ids(ln),
                 )
             )
+    if no_column:
+        fields = [f for f in REQUIRED_FIELDS if f in no_column]
+        rows = sorted({r for f in fields for r in no_column[f]})
+        out.append(
+            FindingDraft(
+                "boq.missing_value.v1",
+                f"boq.missing_value:{did}:no_column",
+                "missing",
+                "info",
+                render(
+                    "boq.missing_column",
+                    fields=", ".join(_FIELD_RU[f] for f in fields),
+                    count=len(rows),
+                ),
+                did,
+                details={"missing_columns": fields, "rows": len(rows)},
+                affected_fields=tuple(fields),
+            )
+        )
     return out
 
 
