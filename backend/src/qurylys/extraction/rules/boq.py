@@ -30,8 +30,10 @@ from qurylys.document_processing.tables.numbers import (
     NUMERIC_PRECISION,
     fits_numeric,
     in_numeric_range,
+    infer_decimal_mark,
     infer_group_separator,
     parse_number,
+    proven_decimal_marks,
     resolve_grouped,
 )
 from qurylys.document_processing.tables.units import normalize_unit_ex
@@ -204,6 +206,47 @@ def split_bled_total(qty: str, price: str, total: str) -> tuple[str, str] | None
         if p is not None and t is not None and abs(q * p - t) <= _BLEED_MATCH:
             return p_raw, t_raw
     return None
+
+
+ARITH_RESOLVED_FLAG = "ambiguity_resolved_by_arithmetic"
+# |quantity * price - total| allowed for a reading to reconcile: the printed rounding of the
+# total (whole tenge) or 0.5 %; the two readings of "6,912" differ by a factor of 1000.
+_RESOLVE_ABS = Decimal(1)
+_RESOLVE_REL = Decimal("0.005")
+
+
+def resolve_by_arithmetic(
+    texts: dict[str, str],
+    parsed: dict[str, Decimal | None],
+    flags: list[str],
+    decimal_marks: frozenset[str] = frozenset(),
+) -> tuple[str, Decimal] | None:
+    """(role, value) for the one ambiguous cell of a line ("6,912": 6.912 or 6912) whose two
+    readings are told apart by quantity x price = total: exactly one reading reconciles with the
+    two other, unambiguous values. The grouped reading is never taken with a mark the document
+    uses as a decimal mark (``decimal_marks``): "50,000" next to "5000,00" stays as printed.
+    None when there is nothing to resolve or both or neither reading reconciles."""
+    ambiguous = [r for r in _NUMERIC_ROLES if f"ambiguous:{r}" in flags]
+    if len(ambiguous) != 1 or any(parsed.get(r) is None for r in _NUMERIC_ROLES):
+        return None
+    (role,) = ambiguous
+    raw = texts.get(role, "")
+    mark = "," if "," in raw else "." if "." in raw else None
+    grouped = resolve_grouped(raw, mark) if mark else None
+    decimal = parsed[role]
+    if grouped is None or decimal is None:
+        return None
+
+    def fits(value: Decimal) -> bool:
+        vals = {**parsed, role: value}
+        q, p, t = vals["quantity"], vals["unit_price"], vals["line_total"]
+        assert q is not None and p is not None and t is not None
+        return abs(q * p - t) <= max(_RESOLVE_ABS, abs(t) * _RESOLVE_REL)
+
+    dec_ok, grp_ok = fits(decimal), fits(grouped) and mark not in decimal_marks
+    if dec_ok == grp_ok:
+        return None
+    return role, decimal if dec_ok else grouped
 
 
 def is_currency_unit(unit: str | None) -> bool:
@@ -549,6 +592,10 @@ class _Builder:
         # Thousands separator the whole document proves (see ``infer_group_separator``): resolves
         # "938,460" in a document that prints "2,750,432" and never a decimal comma.
         self.group_sep: str | None = None
+        # marks the document uses as decimal marks: a cell is never read as grouped by them
+        self.decimal_marks: frozenset[str] = frozenset()
+        # decimal mark the whole document proves (see ``infer_decimal_mark``)
+        self.decimal_mark: str | None = None
 
     # -- emit ----------------------------------------------------------------------------
     def _emit(self, d: _Draft, kind: str) -> None:
@@ -580,6 +627,9 @@ class _Builder:
                     value = grouped
                     p = replace(p, value=grouped, ambiguous=False)
                     flags.append(f"group_separator_resolved:{role}")
+            if p.ambiguous and self.decimal_mark and self.decimal_mark in raw:
+                p = replace(p, ambiguous=False)  # the decimal reading is the value already
+                flags.append(f"decimal_mark_resolved:{role}")
             if p.multi_value:
                 flags += [f"unparseable:{role}", "multi_value_cell", f"multi_value_cell:{role}"]
             elif value is not None and not in_numeric_range(value, *NUMERIC_PRECISION[role]):
@@ -599,6 +649,14 @@ class _Builder:
             parsed[role] = value
             if p.ambiguous and value is not None:
                 flags.append(f"ambiguous:{role}")
+        if kind == "item" and not any(f.startswith("cost_unit:") for f in d.schema_flags):
+            # (a table priced in thousands has an expected x1000 gap: never resolved by it)
+            resolved = resolve_by_arithmetic(t, parsed, flags, self.decimal_marks)
+            if resolved is not None:
+                role, value = resolved
+                parsed[role] = value
+                flags = [f for f in flags if f != f"ambiguous:{role}"]
+                flags.append(f"{ARITH_RESOLVED_FLAG}:{role}")
         if kind == "item" and not t["code"]:
             flags.append("missing_code")
         if kind == "item" and d.code_from_row_no:
@@ -1179,14 +1237,17 @@ def _header_match_flags(table: ExtractedTable) -> tuple[str, ...]:
 def build_boq_lines(tables: Sequence[ExtractedTable]) -> list[BoqLineRecord]:
     """Structured BoQ lines from the extracted tables, in document order."""
     b = _Builder()
-    b.group_sep = infer_group_separator(
+    numeric_cells = [
         row.cells[i].text
         for table in tables
         if table.schema in LINE_SCHEMAS
         for row in table.rows
         for i, role in table.roles.items()
         if role in _NUMERIC_ROLES and i < len(row.cells)
-    )
+    ]
+    b.group_sep = infer_group_separator(numeric_cells)
+    b.decimal_marks = proven_decimal_marks(numeric_cells)
+    b.decimal_mark = infer_decimal_mark(numeric_cells)  # never the same mark as group_sep
     summary = _SummaryBuilder(b.records)
     for table in tables:
         if table.schema == "summary" and is_cost_summary(list(table.header_texts.values())):

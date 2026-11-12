@@ -145,6 +145,32 @@ def _separator_votes(raw: str) -> tuple[str | None, str | None]:
     return None, sep
 
 
+def proven_decimal_marks(raws: Iterable[str]) -> frozenset[str]:
+    """The marks (',' / '.') some numeric cell of the document uses as a decimal mark."""
+    return frozenset(d for raw in raws if raw for _g, d in [_separator_votes(raw)] if d)
+
+
+def infer_decimal_mark(raws: Iterable[str]) -> str | None:
+    """',' or '.' when a document's numeric cells use it as a decimal mark at least
+    ``GROUP_STYLE_MIN_EVIDENCE`` times and NEVER as a thousands separator (its thousands are
+    grouped by spaces, or not at all): an ambiguous "6,912" of that document is 6.912. The
+    mirror of :func:`infer_group_separator`; one contrary cell keeps every value ambiguous."""
+    group = {",": 0, ".": 0}
+    decimal = {",": 0, ".": 0}
+    for raw in raws:
+        if not raw:
+            continue
+        g, d = _separator_votes(raw)
+        if g:
+            group[g] += 1
+        if d:
+            decimal[d] += 1
+    styles = [
+        sep for sep in (",", ".") if group[sep] == 0 and decimal[sep] >= GROUP_STYLE_MIN_EVIDENCE
+    ]
+    return styles[0] if len(styles) == 1 else None
+
+
 def infer_group_separator(raws: Iterable[str]) -> str | None:
     """',' or '.' when a document's numeric cells NEVER use it as a decimal mark and either use
     it as a thousands separator, or the other mark as the decimal mark, at least

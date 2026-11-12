@@ -302,3 +302,46 @@ def test_an_empty_cell_of_an_existing_column_is_still_a_missing_value() -> None:
     drafts = rules.boq_findings(boq(replace(ln, cells=cells)), ValidationConfig())
     (f,) = by_rule(drafts, "boq.missing_value.v1")
     assert f.severity == "warning" and f.details["missing"] == ["line_total"]
+
+
+# ------------------------------------------------------------------ ambiguity by arithmetic
+
+
+def _row6(qty: str, price: str, total: str) -> list[str]:
+    return ["1101-0102-0302", "Разработка грунта", "м3", qty, price, total]
+
+
+def test_ambiguous_quantity_is_resolved_when_one_reading_reconciles() -> None:
+    (dec,) = _lines([_row6("6,912", "1 000", "6 912")])
+    assert dec.quantity == D("6.912")
+    assert "ambiguous:quantity" not in dec.flags
+    assert "ambiguity_resolved_by_arithmetic:quantity" in dec.flags
+
+    (grp,) = _lines([_row6("6,912", "10", "69 120")])
+    assert grp.quantity == D("6912")
+    assert "ambiguity_resolved_by_arithmetic:quantity" in grp.flags
+
+
+def test_ambiguity_stays_when_nothing_or_both_reconcile() -> None:
+    (none,) = _lines([_row6("6,912", "10", "5")])
+    assert "ambiguous:quantity" in none.flags
+    (no_price,) = _lines([["1", "Работа", "м3", "6,912", "", "6 912"]])
+    assert "ambiguous:quantity" in no_price.flags
+
+
+def test_document_with_decimal_commas_and_space_groups_reads_ambiguous_cells_as_decimal() -> None:
+    from qurylys.document_processing.tables.numbers import infer_decimal_mark
+
+    assert infer_decimal_mark(["22,5", "0,25", "7 975", "130,08", "6,912"]) == ","
+    assert infer_decimal_mark(["22,5", "0,25", "130,08", "1,545,281"]) is None  # comma groups too
+    got = _lines(
+        [
+            ["1", "Работа", "м3", "22,5", "7 975", "179 438"],
+            ["2", "Работа", "м3", "0,25", "1 000", "250"],
+            ["3", "Работа", "м3", "130,08", "100", "13 008"],
+            ["4", "Ресурс", "т", "6,912", "", ""],
+        ]
+    )
+    assert got[-1].quantity == D("6.912")
+    assert "ambiguous:quantity" not in got[-1].flags
+    assert "decimal_mark_resolved:quantity" in got[-1].flags
