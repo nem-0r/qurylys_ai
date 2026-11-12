@@ -141,6 +141,9 @@ class ExtractedTable:
     # captions say so) or "page_note" (a standalone unit note such as "(в тыс. тенге)" on the
     # page). Empty: no evidence. The values are never rescaled.
     cost_unit_evidence: str = ""
+    # "header": roles read from the column captions; "arithmetic": the money/quantity roles were
+    # re-assigned because the rows prove another assignment (see ``_arithmetic_roles``)
+    roles_source: str = "header"
 
 
 @dataclass
@@ -281,6 +284,88 @@ def _arithmetic_rows(rows: list[TableRow], col: dict[str, int]) -> tuple[int, in
         if product and abs(product - t) <= ARITHMETIC_TOLERANCE * max(abs(product), abs(t)):
             ok += 1
     return ok, complete
+
+
+_MONEY_ROLES = ("quantity", "unit_price", "line_total")
+ROLE_CHECK_MIN_ROWS = 5  # rows that must reconcile under the better assignment
+ROLE_CHECK_MIN_NUMERIC = 0.3  # share of filled rows a candidate column must hold numbers in
+
+
+def _arithmetic_roles(roles: dict[int, str], rows: list[TableRow]) -> dict[int, str] | None:
+    """Roles with quantity / unit price / total re-assigned when the rows prove it, else None.
+
+    A misread header (glued captions, a caption leaking into the neighbouring column) maps the
+    money columns wrongly while every row of the table says otherwise. Every ordered triple of
+    numeric columns that the header left numeric or unassigned is tried; the one under which
+    quantity x price = total holds in the most rows wins, if it reconciles at least
+    ROLE_CHECK_MIN_ROWS rows, at least twice as many as the header assignment (+2) and most
+    of its complete rows. Code, row-number, description and unit columns are never touched."""
+    filled = [r for r in rows if any(c.text.strip() for c in r.cells)]
+    if len(filled) < ROLE_CHECK_MIN_ROWS:
+        return None
+    ncols = max(len(r.cells) for r in filled)
+    values: list[list[Decimal | None]] = [
+        [parse_number(r.cells[i].text).value if i < len(r.cells) else None for i in range(ncols)]
+        for r in filled
+    ]
+    cands = [
+        i
+        for i in range(ncols)
+        if roles.get(i) in (None, *_MONEY_ROLES)
+        and sum(v[i] is not None for v in values) >= ROLE_CHECK_MIN_NUMERIC * len(filled)
+    ]
+    if len(cands) < 3 or len(cands) > 8:
+        return None
+
+    def score(q: int, p: int, t: int) -> tuple[int, int]:
+        ok = complete = 0
+        for v in values:
+            a, b, c = v[q], v[p], v[t]
+            if a is None or b is None or c is None:
+                continue
+            complete += 1
+            prod = a * b
+            if prod and abs(prod - c) <= ARITHMETIC_TOLERANCE * max(abs(prod), abs(c)):
+                ok += 1
+        return ok, complete
+
+    col = {r: i for i, r in roles.items() if r in _MONEY_ROLES}
+    current = (
+        score(col["quantity"], col["unit_price"], col["line_total"])
+        if all(r in col for r in _MONEY_ROLES)
+        else (0, 0)
+    )
+    best: tuple[int, int, int] | None = None
+    best_ok, best_complete = -1, 0
+    for q, p, t in itertools.permutations(cands, 3):
+        ok, complete = score(q, p, t)
+        if ok > best_ok:
+            best, best_ok, best_complete = (q, p, t), ok, complete
+    if best is None or best == tuple(col.get(r) for r in _MONEY_ROLES):
+        return None
+    if (
+        best_ok < ROLE_CHECK_MIN_ROWS
+        or best_ok < 2 * current[0] + 2
+        or best_ok < MIN_ARITHMETIC_SHARE * best_complete
+    ):
+        return None
+    new = {i: r for i, r in roles.items() if r not in _MONEY_ROLES}
+    new.update(dict(zip(best, _MONEY_ROLES, strict=True)))
+    return new
+
+
+def _check_roles(tables: list[ExtractedTable]) -> None:
+    """Apply ``_arithmetic_roles`` to the item tables of a page (in place)."""
+    for t in tables:
+        if t.schema not in ("item", "quantity_statement") or t.cost_unit_evidence:
+            continue
+        new = _arithmetic_roles(t.roles, t.rows)
+        if new is None:
+            continue
+        t.roles = new
+        t.roles_source = "arithmetic"
+        if t.carry is not None:
+            t.carry = replace(t.carry, roles=dict(new))
 
 
 def _gate_schema(
@@ -1038,6 +1123,7 @@ def extract_page_tables(
         tbl = _borderless_table(words, page_no, carry)
         tables = [tbl] if tbl else []
     _mark_cost_unit(tables, words, carry)
+    _check_roles(tables)
     return tables
 
 

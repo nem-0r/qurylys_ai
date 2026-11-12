@@ -1270,6 +1270,8 @@ def build_boq_lines(tables: Sequence[ExtractedTable]) -> list[BoqLineRecord]:
             f"column_confidence:{table.confidence:.2f}",
             *_header_match_flags(table),
         )
+        if table.roles_source == "arithmetic":
+            schema_flags += ("roles_from_arithmetic",)
         if table.cost_unit_evidence:  # amounts printed in thousands: validation reads the flag
             schema_flags += (THOUSAND_FLAG, f"cost_unit_evidence:{table.cost_unit_evidence}")
         for row in table.rows:
