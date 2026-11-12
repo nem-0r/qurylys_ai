@@ -816,6 +816,66 @@ def _separators(
     return tuple(itertools.pairwise(edges))
 
 
+# Vertical cell borders: stroked lines or thin filled bars (Word / estimate exports draw a grid
+# as filled rectangles, which find_tables does not read, so such pages take the borderless path).
+RULING_MAX_THICKNESS = 1.5
+RULING_MIN_LENGTH = 5.0
+# a border must run down a good part of the data rows to fix a column cut
+RULING_MIN_COVER = 0.5
+
+
+def _vertical_rulings(page: pymupdf.Page) -> list[tuple[float, float, float]]:
+    """(x, y0, y1) of thin vertical strokes and filled bars of the page."""
+    out: list[tuple[float, float, float]] = []
+    for d in page.get_drawings():
+        for item in d.get("items", ()):
+            if item[0] == "l":
+                a, b = item[1], item[2]
+                if abs(a.x - b.x) <= RULING_MAX_THICKNESS and abs(a.y - b.y) >= RULING_MIN_LENGTH:
+                    out.append(((a.x + b.x) / 2, min(a.y, b.y), max(a.y, b.y)))
+            elif item[0] == "re":
+                r = item[1]
+                if r.width <= RULING_MAX_THICKNESS and r.height >= RULING_MIN_LENGTH:
+                    out.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
+    return out
+
+
+def _snap_to_rulings(
+    bands: tuple[tuple[float, float], ...],
+    centres: list[float],
+    verticals: Sequence[tuple[float, float, float]],
+    data_lines: list[list[Word]],
+) -> tuple[tuple[float, float], ...]:
+    """Move each column cut onto the printed border between the two column numbers.
+
+    A text-gap cut drifts when a long description line runs up to the next column (the last
+    word "10" of "... грузоподъёмностью 10" lands in the unit cell). A border drawn between the
+    two column-number centres along most of the data rows is where the cell really ends; with
+    several such borders the one nearest the text-gap cut wins. Without borders nothing moves."""
+    if not verticals or not data_lines or len(bands) != len(centres):
+        return bands
+    top = min(w.bbox[1] for w in data_lines[0])
+    bottom = max(w.bbox[3] for w in data_lines[-1])
+    if bottom <= top:
+        return bands
+    cover: dict[int, tuple[float, float]] = {}  # rounded x -> (x of the border, covered height)
+    for x, y0, y1 in verticals:
+        span = min(y1, bottom) - max(y0, top)
+        if span > 0:
+            first_x, covered = cover.get(round(x), (x, 0.0))
+            cover[round(x)] = (first_x, covered + span)
+    lines_x = [x for x, c in cover.values() if c >= RULING_MIN_COVER * (bottom - top)]
+    if not lines_x:
+        return bands
+    cuts = [hi for _, hi in bands[:-1]]
+    for i, (lo, hi) in enumerate(itertools.pairwise(centres)):
+        between = [x for x in lines_x if lo < x < hi]
+        if between:
+            cuts[i] = min(between, key=lambda x: abs(x - cuts[i]))
+    edges = [float("-inf"), *cuts, float("inf")]
+    return tuple(itertools.pairwise(edges))
+
+
 def _band_of_word(w: Word, bands: tuple[tuple[float, float], ...]) -> int:
     x = (w.bbox[0] + w.bbox[2]) / 2
     for i, (lo, hi) in enumerate(bands):
@@ -853,7 +913,10 @@ def _looks_like_header_line(line: list[Word], height: float, *, deep: bool) -> b
 
 
 def _numbered_table(
-    lines: list[list[Word]], page_no: int, carry: Carry | None
+    lines: list[list[Word]],
+    page_no: int,
+    carry: Carry | None,
+    verticals: Sequence[tuple[float, float, float]] = (),
 ) -> ExtractedTable | None:
     """Borderless table with a column-number row (1 2 3 ... n): the numbers fix the columns, the
     lines above them (possibly several, with spanning group headers) are the header text."""
@@ -882,7 +945,7 @@ def _numbered_table(
         return None
     centres = [(w.bbox[0] + w.bbox[2]) / 2 for w in lines[num_at]]
     data_lines = lines[num_at + 1 :]
-    bands = _separators(centres, data_lines[:80])
+    bands = _snap_to_rulings(_separators(centres, data_lines[:80]), centres, verticals, data_lines)
     gap_tol = max(5.0, 0.8 * height)
     parts: dict[int, list[str]] = {k: [] for k in range(len(bands))}
     boxes: dict[int, list[BBox]] = {k: [] for k in range(len(bands))}
@@ -1137,12 +1200,15 @@ def _borderless_rows(
 
 
 def _borderless_table(
-    words: list[Word], page_no: int, carry: Carry | None
+    words: list[Word],
+    page_no: int,
+    carry: Carry | None,
+    verticals: Sequence[tuple[float, float, float]] = (),
 ) -> ExtractedTable | None:
     lines = _lines_of(words)
     if not lines:
         return None
-    numbered = _numbered_table(lines, page_no, carry)
+    numbered = _numbered_table(lines, page_no, carry, verticals)
     if numbered is not None:
         return numbered
     if carry is not None and carry.mode == MODE_BORDERLESS and carry.bands:
@@ -1228,7 +1294,8 @@ def extract_page_tables(
     if ocr_words is None and page.rotation == 0:
         tables = _grid_tables(page, page_no, words, carry)
     if not tables:
-        tbl = _borderless_table(words, page_no, carry)
+        verticals = _vertical_rulings(page) if ocr_words is None and page.rotation == 0 else []
+        tbl = _borderless_table(words, page_no, carry, verticals)
         tables = [tbl] if tbl else []
     _mark_cost_unit(tables, words, carry)
     _check_roles(tables)
