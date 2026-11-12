@@ -303,7 +303,7 @@ def test_real_ru_kk_construction_units(raw: str, unit: str) -> None:
         "м3, маш.-ч",
         "3 кг",
         "7 м2",
-        "опора",
+        "опоры",  # a case form of a count unit is not guessed ("опора" is read, flagged)
         "колодца",
         "",
         "%  кг",
@@ -317,5 +317,5 @@ def test_non_units_and_ambiguous_cells_stay_unknown(raw: str) -> None:
 def test_validation_reads_units_of_lines_stored_before_the_normalizer_grew() -> None:
     old = replace(line(1, "1", "1,00", "1,00"), unit_raw="100 м2", unit_normalized=None)
     assert not by_rule(rules.boq_findings(boq(old), CFG), "boq.unknown_unit.v1")
-    unknown = replace(old, unit_raw="опора")
+    unknown = replace(old, unit_raw="грунта")
     assert by_rule(rules.boq_findings(boq(unknown), CFG), "boq.unknown_unit.v1")

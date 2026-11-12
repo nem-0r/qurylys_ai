@@ -99,6 +99,34 @@ _DISTINCT = ("чел.-ч", "маш.-ч", "т·км", "чел.-дн")
 _WORD = re.compile(r"[^\W\d_]+(?:[-.][^\W\d_]+)*\.?", re.UNICODE)
 
 
+# Count units of the normative base (ЭСН/РСНБ "1 задвижка", "1 опора", "колодец"): the
+# quantity counts these objects, i.e. pieces. Read as "шт" with FLAG_COUNTED; unit_raw keeps
+# the printed noun. Nominative singular only: a case form or a plural is not guessed.
+FLAG_COUNTED = "unit:counted_object"
+_COUNTED_OBJECTS = frozenset(
+    {
+        "муфта", "задвижка", "клапан", "опора", "фланец", "врезка", "колодец", "насос",
+        "шкаф", "фильтр", "вентилятор", "светильник", "решетка", "переход", "секция", "стык",
+        "отверстие", "люк", "камера", "подстанция", "зонт", "дефлектор", "терминал",
+        "иглофильтр", "заземлитель", "ковер", "узел", "точка", "прибор", "щит", "блок",
+        "агрегат", "тройник", "отвод", "кран", "вентиль", "затвор", "компенсатор", "гидрант",
+        "скважина", "ввод", "трансформатор", "выключатель", "розетка", "датчик", "извещатель",
+        "дверь", "окно", "ворота", "люк-лаз", "сорғы", "тірек", "құдық", "нүкте",
+    }
+)  # fmt: skip
+
+
+def _counted_object(raw: str) -> str | None:
+    k = _key(raw)
+    m = _BASE_PREFIX.match(k)
+    base, noun = (int(m.group(1)), m.group(2)) if m else (1, k)
+    if noun not in _COUNTED_OBJECTS:
+        return None
+    if base == 1:
+        return "шт"
+    return f"{base} шт" if base in UNIT_BASES else None
+
+
 def _lookup(raw: str, table: dict[str, str] = _LOOKUP) -> str | None:
     k = _key(raw)
     if not k:
@@ -215,6 +243,9 @@ def normalize_unit_ex(raw: str | None) -> tuple[str | None, str | None]:
     code = _lookup(folded, _FOLDED) or _with_base(folded, _FOLDED)
     if code is not None and code != "%":
         return code, FLAG_FOLDED
+    code = _counted_object(raw)
+    if code is not None:
+        return code, FLAG_COUNTED
     return None, None
 
 
