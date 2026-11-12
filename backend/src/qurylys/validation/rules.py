@@ -452,7 +452,23 @@ def _sums(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
     items = _summable_items(doc)
     totals = [ln for ln in doc.lines if ln.row_kind == "total" and ln.line_total is not None]
     unknown = [ln.row_index for ln in items if ln.line_total is None]
-    if totals and not unknown:
+    if len({ln.line_total for ln in totals}) > 1:
+        # Several different grand totals (one file holding several estimates, or a total per
+        # part): the document-wide item sum has no single total to be checked against.
+        rows = [ln.row_index for ln in totals]
+        out.append(
+            FindingDraft(
+                "boq.sum_skipped.v1",
+                f"boq.sum_skipped:{did}",
+                "missing",
+                "info",
+                render("boq.sum_skipped_totals", rows=", ".join(map(str, rows))),
+                did,
+                details={"reason": "multiple_totals", "total_rows": rows},
+                affected_lines=tuple(rows),
+            )
+        )
+    elif totals and not unknown:
         total = totals[0]
         assert total.line_total is not None
         parts = [ln.line_total for ln in items if ln.line_total is not None]
@@ -530,7 +546,9 @@ def _sums(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
         elif ln.row_kind == "section":
             run, incomplete = [], False
         elif ln.row_kind == "subtotal":
-            if ln.line_total is not None and not incomplete:
+            # an empty run is a repeated subtotal (or one after a page of resources only):
+            # there is nothing to add up, so a computed 0 says nothing about the document
+            if ln.line_total is not None and run and not incomplete:
                 chk = check_sum(run, ln.line_total, cfg.line_tolerance)
                 if not chk.within_tolerance:
                     allowed = exact_product(cfg.line_tolerance, Decimal(max(1, len(run))))

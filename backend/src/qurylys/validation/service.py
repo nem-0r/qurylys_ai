@@ -120,6 +120,54 @@ class _Batch:
     unread_pages: dict[uuid.UUID, frozenset[int] | None] = field(default_factory=dict)
 
 
+def _manifest_inputs(manifest: Mapping[str, Any] | None) -> dict[str, str]:
+    """document id -> extraction run id the validation was given (manifest "documents")."""
+    docs = (manifest or {}).get("documents") or []
+    return {str(d[0]): str(d[2]) for d in docs if len(d) >= 3 and d[2]}
+
+
+def _origin_inputs(
+    session: Session, prev: Mapping[str, ValidationFinding], prev_inputs: Mapping[str, str]
+) -> dict[uuid.UUID, str]:
+    """old finding id -> extraction run its rule actually evaluated.
+
+    A produced finding was evaluated on the previous run's input. A carried one keeps the
+    input it was produced on (`details.input_run`); older carried rows without it are traced
+    back through `previous_finding_id` to the run that produced them."""
+    out: dict[uuid.UUID, str] = {}
+    for old in prev.values():
+        if old.document_id is None:
+            continue
+        details = old.details or {}
+        if not details.get("not_rechecked"):
+            run_of = prev_inputs.get(str(old.document_id))
+        elif details.get("input_run"):
+            run_of = str(details["input_run"])
+        else:
+            run_of = _traced_input(session, old)
+        if run_of:
+            out[old.id] = run_of
+    return out
+
+
+def _traced_input(session: Session, old: ValidationFinding) -> str | None:
+    cur: ValidationFinding | None = old
+    for _ in range(1000):  # carried chains are short; the bound only guards against cycles
+        if cur is None or not (cur.details or {}).get("not_rechecked"):
+            break
+        cur = (
+            session.get(ValidationFinding, cur.previous_finding_id)
+            if cur.previous_finding_id
+            else None
+        )
+    if cur is None or (cur.details or {}).get("not_rechecked"):
+        return None
+    counts = session.scalar(
+        select(ValidationRun.counts).where(ValidationRun.id == cur.validation_run_id)
+    )
+    return _manifest_inputs((counts or {}).get("input_manifest")).get(str(cur.document_id))
+
+
 def _input_manifest(batch: _Batch) -> dict[str, Any]:
     """Identity of immutable extraction inputs and append-only human decisions.
 
@@ -499,7 +547,9 @@ def _event_row(
     }
 
 
-def _carried_row(run: ValidationRun, old: ValidationFinding) -> dict[str, Any]:
+def _carried_row(
+    run: ValidationRun, old: ValidationFinding, input_run: str | None = None
+) -> dict[str, Any]:
     """A finding of the new run that re-creates an unverifiable old one, flagged as not
     re-checked (its input was incomplete), so it neither disappears nor is declared fixed."""
     return {
@@ -515,7 +565,11 @@ def _carried_row(run: ValidationRun, old: ValidationFinding) -> dict[str, Any]:
         "explanation": old.explanation,
         "expected": old.expected,
         "actual": old.actual,
-        "details": {**old.details, "not_rechecked": True},
+        "details": {
+            **old.details,
+            "not_rechecked": True,
+            **({"input_run": input_run} if input_run else {}),
+        },
         "affected_fields": list(old.affected_fields),
         "affected_lines": list(old.affected_lines),
         "evidence": list(old.evidence),
@@ -576,8 +630,14 @@ def _persist(
     unverifiable_groups: frozenset[str] = frozenset(),
     incomplete_documents: frozenset[uuid.UUID] | None = None,
     unread_pages: Mapping[uuid.UUID, frozenset[int] | None] | None = None,
+    current_inputs: Mapping[str, str] | None = None,
 ) -> list[_Created]:
-    """`incomplete_documents` scopes carry-forward: a finding of a document whose input was
+    """`current_inputs` (document id -> extraction run being validated) lets carry-forward tell
+    a rule change from missing input: an old finding whose rule already evaluated this very
+    extraction run and that is not reproduced now disappeared because the rules changed, so it
+    is resolved instead of carried. Carried rows record the run they were produced on.
+
+    `incomplete_documents` scopes carry-forward: a finding of a document whose input was
     complete IS re-checked, so it must not be carried just because another document of the
     project was partial. None = legacy behaviour (carry every finding of the group).
 
@@ -665,6 +725,14 @@ def _persist(
     failed = set(result.failed_groups)
     to_resolve: list[ValidationFinding] = []
     carried: list[tuple[uuid.UUID, uuid.UUID]] = []  # (old finding id, new finding id)
+    origin: dict[uuid.UUID, str] = {}
+    if prev_run_id is not None and current_inputs is not None:
+        prev_counts = session.scalar(
+            select(ValidationRun.counts).where(ValidationRun.id == prev_run_id)
+        )
+        origin = _origin_inputs(
+            session, prev, _manifest_inputs((prev_counts or {}).get("input_manifest"))
+        )
     recheck = _on_read_pages_only(session, prev, seen, failed, unverifiable_groups, unread_pages)
     for key, old in prev.items():
         if key in seen or old.status not in ("open", "confirmed"):
@@ -680,10 +748,15 @@ def _persist(
                 or _group_of(old.rule_id) == "compare"
             )
             and old.id not in recheck
+            and not (
+                _group_of(old.rule_id) != "compare"
+                and old.id in origin
+                and origin[old.id] == (current_inputs or {}).get(str(old.document_id))
+            )
         ):
             # the input of that group is incomplete (partial reprocess): "not reproduced" does
             # not mean "corrected" - keep the finding, flagged as not re-checked
-            row = _carried_row(run, old)
+            row = _carried_row(run, old, origin.get(old.id))
             finding_rows.append(row)
             fid = row["id"]
             event_rows.append(_event_row(fid, 1, "created", None, OPEN, None))
@@ -845,6 +918,7 @@ def run_validation(
                 frozenset(batch.incomplete_groups),
                 frozenset(uuid.UUID(i["document_id"]) for i in batch.incomplete),
                 batch.unread_pages,
+                _manifest_inputs(manifest),
             )
             break
         except StaleValidationInputs as exc:

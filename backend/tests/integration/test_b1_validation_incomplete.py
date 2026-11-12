@@ -139,3 +139,54 @@ def test_partial_other_document_does_not_freeze_findings_of_a_complete_document(
     assert inc["document_id"] == b_id
     assert by_rule(findings(client, project_id), ARITH) == []
     assert client.get(f"/api/v1/findings/{old['id']}").json()["status"] == "resolved_by_correction"
+
+
+class PartialTablesRunner:
+    """The real pipeline with all BoQ rows, but reported as partial (a tables stage error)."""
+
+    def run(self, pdf_path: Path, methods: object = None) -> PipelineOutput:
+        out = PymupdfPipelineRunner().run(pdf_path)
+        return replace(out, stage_errors={"tables": "RuntimeError: page cap reached"})
+
+
+def test_rule_fix_on_unchanged_partial_input_resolves_instead_of_carrying(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    boq_id = _setup(client, project_id, session_factory, storage)
+    _reprocess(client, boq_id, session_factory, storage, PartialTablesRunner())
+    run = validate(client, project_id)
+    assert run["counts"]["incomplete_inputs"]  # the document is partial
+    (fresh,) = by_rule(findings(client, project_id), ARITH)
+    assert "not_rechecked" not in fresh["details"]  # produced on this input, not carried
+
+    # the rule is corrected; the extraction run is the same one, so nothing is unverifiable
+    from qurylys.validation import rules
+
+    monkeypatch.setattr(rules, "_line_arithmetic", lambda *a, **k: None)
+    validate(client, project_id)
+
+    assert not by_rule(findings(client, project_id), ARITH)
+    assert (
+        client.get(f"/api/v1/findings/{fresh['id']}").json()["status"] == "resolved_by_correction"
+    )
+
+
+def test_carried_finding_stays_carried_while_its_input_is_still_missing(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    boq_id = _setup(client, project_id, session_factory, storage)
+    _reprocess(client, boq_id, session_factory, storage, LostTablesRunner())
+    validate(client, project_id)
+    validate(client, project_id)  # same (partial) input again: still not re-checkable
+
+    (carried,) = by_rule(findings(client, project_id), ARITH)
+    assert carried["details"]["not_rechecked"] is True and carried["status"] == "open"
+    # it remembers the extraction run its rule last evaluated (the one before the reprocess)
+    assert carried["details"]["input_run"]

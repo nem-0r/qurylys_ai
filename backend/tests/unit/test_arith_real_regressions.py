@@ -147,3 +147,83 @@ def test_price_groups_cut_into_the_total_cell_are_moved_back() -> None:
     assert (ln.unit_price, ln.line_total) == (D("40231"), D("160924"))
     assert "column_bleed_repaired:line_total" in ln.flags
     assert ln.cells["line_total"].text == "231 160 924"
+
+
+# ------------------------------------------------------------------ sums (reprocess 11)
+
+
+def test_repeated_subtotal_with_nothing_to_add_is_not_checked() -> None:
+    from test_validation_rules import boq, by_rule, total_row
+
+    from qurylys.validation.config import ValidationConfig
+
+    cfg = ValidationConfig()
+    # "ИТОГО ПО РАЗДЕЛУ 1" -> "ВСЕГО" -> labour-norm subline -> "ИТОГО ПО РАЗДЕЛУ 1" again
+    from test_validation_rules import item
+
+    norm = item(4, None, None, None, flags=("resource_subline", "labour_norm"))
+    doc = boq(
+        line(1, "2", "50,00", "100,00"),
+        total_row(2, "subtotal", "100.00"),
+        total_row(3, "total", "100.00"),
+        norm,
+        total_row(5, "subtotal", "100.00"),
+    )
+    assert not by_rule(rules.boq_findings(doc, cfg), "boq.subtotal.v1")
+    # a subtotal over real items that disagrees is still an error
+    bad = boq(line(1, "2", "50,00", "100,00"), total_row(2, "subtotal", "150.00"))
+    assert by_rule(rules.boq_findings(bad, cfg), "boq.subtotal.v1")
+
+
+def test_several_different_grand_totals_skip_the_document_sum() -> None:
+    from test_validation_rules import boq, by_rule, total_row
+
+    from qurylys.validation.config import ValidationConfig
+
+    doc = boq(
+        line(1, "1", "100,00", "100,00"),
+        total_row(2, "total", "100.00", "ВСЕГО ПО СМЕТЕ:"),
+        line(3, "1", "50,00", "50,00"),
+        total_row(4, "total", "50.00", "ВСЕГО ПО СМЕТЕ:"),
+    )
+    drafts = rules.boq_findings(doc, ValidationConfig())
+    assert not by_rule(drafts, "boq.sum_total.v1")
+    (skip,) = by_rule(drafts, "boq.sum_skipped.v1")
+    assert skip.severity == "info" and skip.details["reason"] == "multiple_totals"
+
+
+def test_ndcs_resource_rows_are_sublines_of_the_priced_work() -> None:
+    def r(code: str, desc: str, unit: str, qty: str, price: str, total: str) -> list[str]:
+        return [code, desc, unit, qty, price, total]
+
+    got = _lines(
+        [
+            r(
+                "1146-0401-0107",
+                "Перекрытия монолитные. Разборка",
+                "м3",
+                "205.83",
+                "96 267",
+                "19 814 637",
+            ),
+            r(
+                "2.1.1 006-0133",
+                "Затраты труда рабочих",
+                "чел.-ч",
+                "2 415.950208",
+                "5 006",
+                "12 094 247",
+            ),
+            r(
+                "2.2.1 315-102-0102",
+                "Компрессоры передвижные",
+                "маш.-ч",
+                "816.074784",
+                "8 569",
+                "6 992 945",
+            ),
+            r("2.3.1 217-605-0108", "Ацетилен технический", "м3", "53.5158", "5 628", "301 187"),
+        ]
+    )
+    assert "resource_subline" not in got[0].flags
+    assert all("resource_subline" in g.flags for g in got[1:])

@@ -294,6 +294,10 @@ LABOUR_NORM_FLAG = "labour_norm"
 # Hierarchical item numbers in the code column: "49" heads "49.1", "49.1.1" (its breakdown).
 _TOP_NUMBER = re.compile(r"^\d{1,5}$")
 _SUB_NUMBER = re.compile(r"^\d{1,5}(?:\.\d{1,3}){1,3}$")
+# Resource-method estimates (NDCS RK 2022): a priced work line is followed by its resources
+# coded "<position>.<group>.<n> <resource code>", group 1 labour, 2 machines, 3 materials,
+# 4 equipment, e.g. "2.2.1 315-102-0102". They break the work's cost down.
+_NDCS_RESOURCE = re.compile(r"^\d{1,4}\.[1-4]\.\d{1,3}\s+\d{3,4}-\d{2,4}(?:-\d{2,4})*$")
 
 
 # In the code column any "<token>=<number>" is a coefficient ("=0,3", "К=2", "Kоб =2"); in the
@@ -616,7 +620,9 @@ class _Builder:
             return
         if self.head is not None and self._take_head(d):
             return
-        if self.has_row_no:
+        if _NDCS_RESOURCE.match(" ".join(d.texts["code"].split())):
+            d.schema_flags = (*d.schema_flags, "resource_subline")
+        elif self.has_row_no:
             self._mark_subline(d)
         else:
             self._mark_code_subline(d)
