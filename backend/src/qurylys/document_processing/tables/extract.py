@@ -736,6 +736,12 @@ def _numbered_table(
     boxes: dict[int, list[BBox]] = {k: [] for k in range(len(bands))}
     for ln in header_lines:
         for ph in _split_phrases(ln, gap_tol):
+            pieces = _glued_captions(ph, bands)
+            if pieces is not None:  # neighbouring captions printed without a gap
+                for k, ws in pieces.items():
+                    parts[k].append(" ".join(w.text for w in ws))
+                    boxes[k].extend(w.bbox for w in ws)
+                continue
             spanned = sorted({_band_of_word(w, bands) for w in ph})
             text = " ".join(w.text for w in ph)
             for k in spanned:  # a phrase over several columns is a group header for each
@@ -763,6 +769,26 @@ def _numbered_table(
         ),
         _gate_schema(schema, roles, rows, conf), conf, texts,
     )  # fmt: skip
+
+
+def _glued_captions(
+    phrase: list[Word], bands: tuple[tuple[float, float], ...]
+) -> dict[int, list[Word]] | None:
+    """Words of one phrase split by column, when the phrase is really two or more captions
+    printed without a gap ("Стоимость единицы Общая стоимость," over the per-unit and the total
+    column): at least two of the per-column pieces name a column role, and the roles differ.
+    A group header ("Сметная стоимость, тенге" over both cost columns) has at most one such
+    piece and stays shared. None = not glued."""
+    pieces: dict[int, list[Word]] = {}
+    for w in phrase:
+        pieces.setdefault(_band_of_word(w, bands), []).append(w)
+    if len(pieces) < 2:
+        return None
+    roles = [header_role(" ".join(w.text for w in ws)) for ws in pieces.values()]
+    named = [r for r in roles if r]
+    if len(named) < 2 or len(set(named)) != len(named):
+        return None
+    return pieces
 
 
 def _split_phrases(line: list[Word], gap: float) -> list[list[Word]]:
