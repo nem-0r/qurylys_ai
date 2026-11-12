@@ -345,3 +345,20 @@ def test_document_with_decimal_commas_and_space_groups_reads_ambiguous_cells_as_
     assert got[-1].quantity == D("6.912")
     assert "ambiguous:quantity" not in got[-1].flags
     assert "decimal_mark_resolved:quantity" in got[-1].flags
+
+
+def test_short_row_keeps_its_table_columns_as_empty_cells() -> None:
+    got = _lines(
+        [
+            ["1", "Работа", "шт", "3", "10", "30"],
+            ["2", "Работа", "шт", "3"],  # trailing cells lost (ragged OCR row)
+        ]
+    )
+    short = got[-1]
+    assert {"unit_price", "line_total"} <= set(short.cells)
+    assert short.cells["line_total"].text == ""
+
+
+def test_no_arithmetic_resolution_with_a_pricing_base() -> None:
+    (ln,) = _lines([["1", "Болты", "1000 шт", "6,912", "5 000", "34 560"]])
+    assert "ambiguity_resolved_by_arithmetic:quantity" not in ln.flags

@@ -230,6 +230,9 @@ def resolve_by_arithmetic(
     if len(ambiguous) != 1 or any(parsed.get(r) is None for r in _NUMERIC_ROLES):
         return None
     (role,) = ambiguous
+    unit_code = normalize_unit_ex(texts.get("unit") or None)[0]
+    if unit_code is not None and " " in unit_code:
+        return None  # a pricing base ("1000 шт", "100 м2"): total = quantity / base x price
     raw = texts.get(role, "")
     mark = "," if "," in raw else "." if "." in raw else None
     grouped = resolve_grouped(raw, mark) if mark else None
@@ -540,6 +543,9 @@ def _draft(
     cells: dict[str, CellRef] = {}
     for idx, role in roles.items():
         if idx >= len(row.cells):
+            # a short (ragged) row: the column exists in the table, its cell is empty; keeping
+            # the role lets validation tell a missing value from a table without the column
+            cells[role] = CellRef("", None, row.page_no)
             continue
         c = row.cells[idx]
         texts[role] = " ".join(c.text.split())
@@ -776,7 +782,7 @@ class _Builder:
             # head line of a wrapped item: words in the unit cell are overflow of the description
             d.texts["description"] = f"{d.texts['description']} {d.texts['unit']}".strip()
             d.texts["unit"] = ""
-            d.cells.pop("unit", None)
+            d.cells["unit"] = CellRef("", None, d.page_no)  # the column stays, now empty
 
         if self.pending is not None:
             if not d.texts["code"] and not d.texts["description"] and _has_values(d):
