@@ -544,17 +544,24 @@ def _sums(doc: BoqDoc, cfg: ValidationConfig) -> list[FindingDraft]:
                 )
             )
     elif not totals:
-        known = exact_sum([ln.line_total for ln in items if ln.line_total is not None])
+        priced = [ln.line_total for ln in items if ln.line_total is not None]
+        known = exact_sum(priced)
+        # A quantity-only statement has no costs at all: "sum 0,00" would read as a real sum.
+        message = (
+            render("boq.total_missing", computed=fmt_ru(known))
+            if priced
+            else render("boq.total_missing_unpriced")
+        )
         out.append(
             FindingDraft(
                 "boq.total_missing.v1",
                 f"boq.total_missing:{did}",
                 "missing",
                 "info",
-                render("boq.total_missing", computed=fmt_ru(known)),
+                message,
                 did,
-                actual=known,
-                details={"computed_sum": dec_str(known)},
+                actual=known if priced else None,
+                details={"computed_sum": dec_str(known), "priced_items": len(priced)},
             )
         )
     else:

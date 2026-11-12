@@ -485,3 +485,10 @@ def test_rules_module_returns_plain_records() -> None:
     )[0]
     assert isinstance(d.expected, Decimal) and isinstance(d.actual, Decimal)
     assert isinstance(BoqLineRecord, type)
+
+
+def test_a2_total_absent_without_prices_says_quantity_only() -> None:
+    drafts = rules.boq_findings(boq(item(1, "1", None, None)), CFG)
+    (f,) = by_rule(drafts, "boq.total_missing.v1")
+    assert f.actual is None and f.details["priced_items"] == 0
+    assert "0,00" not in f.explanation and "объём" in f.explanation
