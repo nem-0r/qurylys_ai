@@ -160,6 +160,22 @@ class TablesResult:
     unread_pages: list[int] = field(default_factory=list)
     # Pages whose tables were read from OCR word boxes (a subset of ``pages_scanned``).
     ocr_pages_read: list[int] = field(default_factory=list)
+    # Pages of an estimate program's source-data printout (see :func:`is_source_listing`):
+    # scanned, deliberately not read as a table.
+    listing_pages: list[int] = field(default_factory=list)
+
+
+# An estimate program's source-data printout ("ИСХОДНЫЕ ДАННЫЕ" of АВС): records like
+# ``152 С1221-102-0101'0,265.8+0,127.2=Ф2''Блок для стен'м3*`` in two text columns. The
+# quantities there are formulas and the prices are absent; column clustering turns the two
+# record columns into a fake table. A record is ``'<formula>''<text>`` or ``'<unit>*``.
+_LISTING_RECORD = re.compile(r"'[^'\n]*''|'[^'\n]{0,40}\*\s*$", re.MULTILINE)
+LISTING_MIN_RECORDS = 8
+
+
+def is_source_listing(text: str) -> bool:
+    """The page text is a source-data printout of an estimate program (not a BoQ table)."""
+    return len(_LISTING_RECORD.findall(text)) >= LISTING_MIN_RECORDS
 
 
 # --------------------------------------------------------------------------- geometry
@@ -1227,6 +1243,9 @@ def extract_tables(
                         raise TimeoutError(
                             f"limit_exceeded: ocr table page budget of {ocr_page_seconds}s"
                         )
+                elif is_source_listing(page.get_text()):
+                    result.listing_pages.append(n)
+                    tables = []
                 else:
                     tables = extract_page_tables(page, n, carry)
             except Exception as exc:  # per-page isolation; recorded, not swallowed
