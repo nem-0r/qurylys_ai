@@ -13,9 +13,10 @@ from __future__ import annotations
 from decimal import Decimal as D
 
 import pytest
-from test_cost_components import _lines
+from test_cost_components import HEADER, ROLES, _lines
 
-from qurylys.extraction.rules.boq import NOTE_FLAG, is_justification_note
+from qurylys.document_processing.tables.extract import Cell, ExtractedTable, TableRow
+from qurylys.extraction.rules.boq import NOTE_FLAG, build_boq_lines, is_justification_note
 
 
 @pytest.mark.parametrize(
@@ -175,3 +176,55 @@ def test_labour_norm_line_is_a_breakdown_not_a_priced_item() -> None:
     assert {"labour_norm", "resource_subline"} <= set(norm.flags)
     paid = next(g for g in got if g.description == "Затраты труда рабочих")
     assert "labour_norm" not in paid.flags
+
+
+# ------------------------------------------------------------------ volume formulas and price
+# bases under an item (real shapes, reprocess 20: "Формула объема = ..." ~1 700 item rows under
+# a junk section in 3 docs, "СпрСЦ | 04.2025" ~2 500 in 5 docs, "8.04-08-2024 табл.7" in 4 docs)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Формула объема = 7,2*0,01",
+        "Формула объёма = 20+40+30+30",
+        "36*0,18+36*0,1+12*0,08+13*0,16",
+        "СпрСЦ 04.2025",
+        "ПрСЦ 07.2026 № 1-3",
+        "Прайс.",
+        "8.04-08-2024 табл.7",
+        "РК.8.03-04-2024г. 1601-0203-01 п.2",
+        "ТЧ 09 табл.3 п.3.5 Кзтр=0,6,",
+    ],
+)
+def test_volume_formulas_and_price_bases_are_notes(text: str) -> None:
+    assert is_justification_note(text)
+
+
+@pytest.mark.parametrize("text", ["25*2", "57х3,5", "100", "2. Присоединение", "Трубы 25*2"])
+def test_sizes_and_numbered_titles_are_not_formula_notes(text: str) -> None:
+    assert not is_justification_note(text)
+
+
+def test_price_basis_starting_in_the_number_column_is_not_a_section() -> None:
+    roles = {0: "row_no", **{k + 1: v for k, v in ROLES.items()}}
+    header = {0: "№ п/п", **{k + 1: v for k, v in HEADER.items()}}
+    rows = [
+        ["", "", "Раздел 1. Пожарная сигнализация", "", "", "", ""],
+        ["3", "248-306-0373", "Аккумулятор 12 В, 4,5 А/ч", "шт.", "1", "15 541", "15 541"],
+        ["СпрСЦ", "", "04.2025", "", "", "", ""],
+        ["", "", "Формула объема =", "", "", "", ""],
+        ["", "", "36*0,18+36*0,1+12*0,08", "", "", "", ""],
+        ["4", "6125-0601-0202", "Монтаж извещателя", "шт.", "16", "12 537", "200 592"],
+    ]
+    trs = [TableRow(1, tuple(Cell(t, None) for t in r), (0.0, 0.0, 1.0, 1.0)) for r in rows]
+    table = ExtractedTable(
+        1, "borderless", roles, trs, None, (0.0, 0.0, 1.0, 1.0), None, "item", 1.0, header
+    )
+    got = build_boq_lines([table])
+    assert [g.description for g in got if g.row_kind == "section"] == [
+        "Раздел 1. Пожарная сигнализация"
+    ]
+    items = [g for g in got if g.row_kind == "item"]
+    assert [g.item_code for g in items] == ["248-306-0373", "6125-0601-0202"]
+    assert {g.section for g in items} == {"Раздел 1. Пожарная сигнализация"}

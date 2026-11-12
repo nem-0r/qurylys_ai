@@ -374,8 +374,9 @@ _ROW_NUMBER = re.compile(r"^\d{1,5}(?:[.\-]\d{1,3})*\.?$")
 # They are never a section and never an item.
 _JUSTIFICATION_NOTE = re.compile(
     r"""^\s*(?:
-        (?:ЕСЦ\s*)?(?:РСНБ|ЕСЦ|ЭСН|ССЦ|НДЦС|СпрСЦ|ОП\s*РСР|ГЭСН|ФЕР|ТЕР|ЕНиР|СЦ\s*РК)\b
-      | РК(?:\s+20\d\d)?(?:\s|$)
+        (?:ЕСЦ\s*)?(?:РСНБ|ЕСЦ|ЭСН|ССЦ|НДЦС|СпрСЦ|ПрСЦ|Прайс|ОП\s*РСР|ГЭСН|ФЕР|ТЕР|ЕНиР|СЦ\s*РК)\b
+      | РК(?:\s+20\d\d)?(?:\s|$) | РК\s*\.?\s*\d\.\d\d-\d\d-20\d\d | \d\.\d\d-\d\d-20\d\d\b
+      | ТЧ\s*\d | формула\s+объ[её]ма
       | (?:\d+\s*,\s*)?К(?:зтр|эм|мат|клим|об|пер|экс|ст)\b
       | и\s+доп\b | доп\.\s*вып | вып\.\s*\d | изм\.
       | из\s+них\s*:?\s*$ | состав\s+работ | оның\s+ішінде\s*:?\s*$
@@ -411,11 +412,19 @@ _NDCS_RESOURCE = re.compile(r"^\d{1,4}\.[1-4]\.\d{1,3}\s+\d{3,4}-\d{2,4}(?:-\d{2
 _COEFFICIENT = re.compile(r"^\s*[\w.]{0,10}\s*=\s*\d")
 
 
+# The wrapped tail of a volume formula ("36*0,18+36*0,1+12*0,08"): arithmetic, no words.
+_FORMULA_TAIL = re.compile(r"^[=\d\s,.:/()*+×xх-]*\d[\d\s,.]*[*+×/][=\d\s,.:/()*+×xх-]*$")
+
+
 def is_justification_note(text: str, *, code_cell: bool = False) -> bool:
     flat = " ".join(text.split())
     if not flat:
         return False
-    return bool(_JUSTIFICATION_NOTE.match(flat) or (code_cell and _COEFFICIENT.match(flat)))
+    return bool(
+        _JUSTIFICATION_NOTE.match(flat)
+        or (_FORMULA_TAIL.match(flat) is not None and len(re.findall(r"[*+]", flat)) >= 2)
+        or (code_cell and _COEFFICIENT.match(flat))
+    )
 
 
 def _row_no(d: _Draft) -> str:
@@ -878,6 +887,14 @@ class _Builder:
             d.flags.append(NOTE_FLAG)
         if not t["code"] and is_justification_note(t["description"]):
             t["description"] = ""
+        # the note may start in the number column ("СпрСЦ" | "04.2025", a price basis and its
+        # date printed under the code of the item above)
+        stray_no = t["row_no"] if not _ROW_NUMBER.match(t["row_no"]) else ""
+        if stray_no and not t["unit"]:
+            label = " ".join(x for x in (stray_no, t["code"], t["description"]) if x)
+            if is_justification_note(label):
+                t["row_no"] = t["code"] = t["description"] = ""
+                d.flags.append(NOTE_FLAG)
         return not (t["code"] or t["description"] or t["unit"] or t["row_no"])
 
     def _mark_code_subline(self, d: _Draft) -> None:
