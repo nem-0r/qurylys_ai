@@ -734,8 +734,15 @@ def _numbered_table(
     gap_tol = max(5.0, 0.8 * height)
     parts: dict[int, list[str]] = {k: [] for k in range(len(bands))}
     boxes: dict[int, list[BBox]] = {k: [] for k in range(len(bands))}
+    header_phrases = [ph for ln in header_lines for ph in _split_phrases(ln, gap_tol)]
+    spans = [(ph[0].bbox[0], max(w.bbox[2] for w in ph)) for ph in header_phrases]
     for ln in header_lines:
         for ph in _split_phrases(ln, gap_tol):
+            own = _centred_column(ph, centres, spans)
+            if own is not None:  # a caption centred in its own cell, as the column number is
+                parts[own].append(" ".join(w.text for w in ph))
+                boxes[own].extend(w.bbox for w in ph)
+                continue
             pieces = _glued_captions(ph, bands)
             if pieces is not None:  # neighbouring captions printed without a gap
                 for k, ws in pieces.items():
@@ -769,6 +776,38 @@ def _numbered_table(
         ),
         _gate_schema(schema, roles, rows, conf), conf, texts,
     )  # fmt: skip
+
+
+CENTRE_TOLERANCE = 0.25  # share of the distance to the neighbouring column number
+
+
+def _nearest(centres: list[float], x: float) -> int:
+    return min(range(len(centres)), key=lambda i: abs(centres[i] - x))
+
+
+def _centred_column(
+    phrase: list[Word], centres: list[float], captions: Sequence[tuple[float, float]] = ()
+) -> int | None:
+    """Column of a caption phrase centred on one column number (as cell captions are) that does
+    not reach the neighbouring numbers. The data-based cuts can run through a long caption
+    ("Шифр позиции норматива, код" over a code column next to a narrow row-number column), so
+    such a phrase is placed by its centre, whole. None = not that clear: glued captions, and a
+    group header, i.e. a phrase overlapping other captions (``captions``: x-spans) centred on
+    other columns ("Общая стоимость" over "всего | зарплата | эксплуатация машин")."""
+    x0, x1 = phrase[0].bbox[0], max(w.bbox[2] for w in phrase)
+    mid = (x0 + x1) / 2
+    k = _nearest(centres, mid)
+    if any(a < x1 and b > x0 and _nearest(centres, (a + b) / 2) != k for a, b in captions):
+        return None
+    lo = centres[k - 1] if k > 0 else float("-inf")
+    hi = centres[k + 1] if k + 1 < len(centres) else float("inf")
+    if not (lo < x0 and x1 < hi):
+        return None
+    near = min(
+        (abs(centres[k] - centres[j]) for j in (k - 1, k + 1) if 0 <= j < len(centres)),
+        default=float("inf"),
+    )
+    return k if abs(centres[k] - mid) <= CENTRE_TOLERANCE * near else None
 
 
 def _glued_captions(
@@ -844,6 +883,11 @@ def _repair_unit_columns(
             n = 0
             while n < len(unit_words) and unit_words[n].bbox[0] < edge - UNIT_LEFT_TOLERANCE:
                 n += 1
+            # a centred long unit ("м3 грунта") starts left of the edge too: the words moved
+            # stop where the rest of the cell reads as a unit
+            split = split_trailing_unit(_words_text(unit_words))
+            if split is not None and len(split[0].split()) < n:
+                n = len(split[0].split())
             has_qty = qty_col is not None and bool(cols[qty_col])
             if n and (n < len(unit_words) or not has_qty):
                 cols[desc_col] = [*cols[desc_col], *unit_words[:n]]

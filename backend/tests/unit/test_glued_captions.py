@@ -49,3 +49,34 @@ def test_numbered_table_maps_per_unit_and_total_columns() -> None:
     assert sorted(t.roles.values()) == [
         "description", "line_total", "quantity", "unit", "unit_price",
     ]  # fmt: skip
+
+
+# ------------------------------------------------------------------ centred captions
+
+
+def test_centred_caption_belongs_to_its_column_even_across_a_data_cut() -> None:
+    from qurylys.document_processing.tables.extract import _centred_column
+
+    centres = [52.0, 133.0, 357.0]  # column numbers 1 2 3 (row no, code, description)
+    shifr = [_w("Шифр", 78, width=23), _w("позиции", 103, width=29), _w("код", 176, width=12)]
+    assert _centred_column(shifr, centres) == 1
+    assert _centred_column([_w("Номер", 40, width=23)], centres) == 0
+
+
+def test_group_header_over_sub_captions_is_not_pinned_to_one_column() -> None:
+    from qurylys.document_processing.tables.extract import _centred_column
+
+    centres = [449.0, 492.0, 539.0, 584.0, 628.0]
+    group = [_w("Общая", 543, width=30), _w("стоимость,", 575, width=48)]  # centre 583
+    subs = [(530.0, 548.0), (573.0, 595.0)]  # "Всего" (539) and "машин" (584) under it
+    assert _centred_column(group, centres, subs) is None
+    assert _centred_column(group, centres) == 3  # without the sub-captions it would look centred
+
+
+def test_labour_intensity_column_is_not_a_code_column() -> None:
+    from qurylys.document_processing.tables.vocab import header_role
+
+    assert header_role("Нормативная трудоемкость, тыс. чел.-ч") is None
+    assert header_role("Нормативтік еңбек сыйымдылығы") is None
+    assert header_role("Шифр позиции норматива, код ресурса") == "code"
+    assert header_role("Обоснование") == "code"

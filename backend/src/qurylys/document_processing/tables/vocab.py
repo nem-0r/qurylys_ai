@@ -27,6 +27,7 @@ _QUANTITY_FIRST = re.compile(r"^(колво|количеств|саны|көле
 _CODE = re.compile(r"(шифр|обоснован|^код|код[аы]?ресурс|кодресурс|^рс|негіздем|нормативн)")
 _ROW_NO = re.compile(r"^(№|n$|no$|номер|пп|поз|нөмір|нп|реттік)|^п/?п")
 _ROW_NO_ONLY = re.compile(r"^(№|n|no|пп|нп|номер|номерпопорядку|нөмір|поз|позиция|т/?б)+$")
+_LABOUR_INTENSITY = re.compile(r"(трудоемк|трудозатрат|еңбексыйымд|еңбекшығын)")
 # Words that make a header a resource statement / summary rather than an item table.
 _RESOURCE = re.compile(r"(ресурс|материал|машин|трудов)")
 _SUMMARY = re.compile(r"(глав|объект|сводн|смет[аы]?\b|документ|затрат.{0,3}всего)")
@@ -39,8 +40,8 @@ def norm_header(text: str) -> str:
 def _role_exact(text: str) -> str | None:
     t = norm_header(text)
     t = t.replace("сметная", "").replace("сметные", "").replace("сметн", "").replace("сметалық", "")
-    if not t:
-        return None
+    if not t or _LABOUR_INTENSITY.search(t):
+        return None  # "Нормативная трудоемкость" is a labour-hours column, not a shifr column
     cost = bool(_COST.search(t))
     if _DESCRIPTION.search(t) and not (cost and _COST.match(t)):
         return "description"
