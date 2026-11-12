@@ -52,6 +52,10 @@ _CANON: dict[str, tuple[str, ...]] = {
     "ч": ("ч", "час", "сағ"),
     "рейс": ("рейс",),
     "пара": ("пара", "пар", "жұп"),
+    "рулон": ("рулон", "рул"),
+    "упак": ("упак", "уп", "упаковка"),
+    "кВт·ч": ("квт·ч", "квтч", "квт.ч", "квт/ч", "квт-ч", "квт*ч", "киловатт-час"),
+    "услуга": ("услуга", "қызмет"),
     "%": ("%",),
 }
 
@@ -110,7 +114,8 @@ _COUNTED_OBJECTS = frozenset(
         "отверстие", "люк", "подстанция", "зонт", "дефлектор", "терминал", "иглофильтр",
         "заземлитель", "ковер", "прибор", "агрегат", "тройник", "вентиль", "затвор",
         "компенсатор", "гидрант", "скважина", "трансформатор", "выключатель", "розетка",
-        "датчик", "извещатель", "люк-лаз", "сорғы", "тірек", "құдық",
+        "датчик", "извещатель", "люк-лаз", "заслонка", "горелка", "ячейка", "сорғы", "тірек",
+        "құдық",
     }
 )  # fmt: skip
 # Left out on purpose: nouns that often end a wrapped description line and would then be
@@ -118,7 +123,15 @@ _COUNTED_OBJECTS = frozenset(
 # "окно", "дверь").
 
 
+# "задвижка или клапан": the normative unit names two alternative counted objects.
+_ALTERNATIVES = re.compile(r"^\s*([^\W\d_]+)\s+(?:или|немесе)\s+([^\W\d_]+)\s*$", re.UNICODE)
+
+
 def _counted_object(raw: str) -> str | None:
+    alt = _ALTERNATIVES.match(raw.lower().replace("ё", "е"))
+    if alt is not None:
+        both = alt.group(1) in _COUNTED_OBJECTS and alt.group(2) in _COUNTED_OBJECTS
+        return "шт" if both else None
     k = _key(raw)
     m = _BASE_PREFIX.match(k)
     base, noun = (int(m.group(1)), m.group(2)) if m else (1, k)

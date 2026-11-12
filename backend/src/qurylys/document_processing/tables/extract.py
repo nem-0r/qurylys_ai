@@ -961,6 +961,7 @@ def _repair_unit_columns(
     if len(lefts) >= MIN_CLEAN_UNIT_ROWS:
         edge = lefts[int(UNIT_LEFT_QUANTILE * (len(lefts) - 1))]
     for cols, _ in staged:
+        _reclaim_unit_head(cols, desc_col, unit_col)
         unit_words = cols[unit_col]
         if not unit_words:
             continue
@@ -983,6 +984,35 @@ def _repair_unit_columns(
             cols[desc_col] = [*cols[desc_col], *unit_words[:k]]
             cols[unit_col] = unit_words[k:]
     return edge
+
+
+# A wide unit cell ("т конструкций", "задвижка или клапан") can start left of the unit column's
+# band, so its first word lands in the description cell. Words that touch the unit cell on the
+# same line (gap below one character) move back when only then does the cell read as a unit.
+UNIT_HEAD_MAX_GAP = 4.0
+UNIT_HEAD_MAX_WORDS = 2
+
+
+def _same_line(a: Word, b: Word) -> bool:
+    return min(a.bbox[3], b.bbox[3]) - max(a.bbox[1], b.bbox[1]) > 0.5 * (b.bbox[3] - b.bbox[1])
+
+
+def _reclaim_unit_head(cols: list[list[Word]], desc_col: int, unit_col: int) -> None:
+    unit_words, desc_words = cols[unit_col], cols[desc_col]
+    if not unit_words or not desc_words or normalize_unit(_words_text(unit_words)) is not None:
+        return
+    first = min(unit_words, key=lambda w: (w.bbox[1], w.bbox[0]))
+    for k in range(1, min(UNIT_HEAD_MAX_WORDS, len(desc_words) - 1) + 1):
+        head = desc_words[-k:]
+        last = head[-1]
+        if not _same_line(last, first) or not 0 <= first.bbox[0] - last.bbox[2] < UNIT_HEAD_MAX_GAP:
+            return
+        if any(head[i + 1].bbox[0] - head[i].bbox[2] >= UNIT_HEAD_MAX_GAP for i in range(k - 1)):
+            return
+        if normalize_unit(_words_text([*head, *unit_words])) is not None:
+            cols[desc_col] = desc_words[:-k]
+            cols[unit_col] = [*head, *unit_words]
+            return
 
 
 def _staged_rows(

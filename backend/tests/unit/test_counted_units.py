@@ -34,3 +34,19 @@ def test_counted_objects_are_never_guessed() -> None:
 def test_real_units_win_over_counted_objects() -> None:
     assert normalize_unit_ex("шт") == ("шт", None)
     assert normalize_unit_ex("м3 грунта")[0] == "м3"
+
+
+def test_alternative_counted_objects_read_as_pieces() -> None:
+    from qurylys.document_processing.tables.units import FLAG_COUNTED, normalize_unit_ex
+
+    assert normalize_unit_ex("задвижка или клапан") == ("шт", FLAG_COUNTED)
+    assert normalize_unit_ex("задвижка или труба") == (None, None)
+    assert normalize_unit_ex("или клапан") == (None, None)
+
+
+def test_new_plain_units() -> None:
+    from qurylys.document_processing.tables.units import normalize_unit
+
+    assert normalize_unit("рулон") == "рулон"
+    assert normalize_unit("кВт/ч") == "кВт·ч"
+    assert normalize_unit("упак.") == "упак"
