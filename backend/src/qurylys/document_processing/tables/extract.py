@@ -386,6 +386,28 @@ def _check_roles(tables: list[ExtractedTable]) -> None:
             t.carry = replace(t.carry, roles=dict(new))
 
 
+# A low-confidence header over numeric rows is also how worker-count, emission or survey tables
+# look. A BoQ shows itself by units of measure in its unit column or by line arithmetic; measured
+# on the real corpus: all 12 low-confidence non-BoQ pages had neither (0 % units, 0 rows).
+MIN_UNIT_SHARE_LOW_CONFIDENCE = 0.3
+
+
+def _units_or_arithmetic(rows: list[TableRow], col: dict[str, int]) -> bool:
+    ok_rows, _ = _arithmetic_rows(rows, col)
+    if ok_rows >= MIN_ARITHMETIC_ROWS_RESCUE:
+        return True
+    unit_col = col.get("unit")
+    if unit_col is None:
+        return True  # nothing to check against; the priced-row share above decided
+    numeric = [r for r in rows if _parses(r, col.get("quantity"))]
+    units = sum(
+        1
+        for r in numeric
+        if unit_col < len(r.cells) and normalize_unit(r.cells[unit_col].text) is not None
+    )
+    return bool(numeric) and units / len(numeric) >= MIN_UNIT_SHARE_LOW_CONFIDENCE
+
+
 def _gate_schema(
     schema: str, roles: dict[int, str], rows: list[TableRow], confidence: float = 1.0
 ) -> str:
@@ -404,6 +426,8 @@ def _gate_schema(
             and (_parses(r, col.get("unit_price")) or _parses(r, col.get("line_total")))
         )
         if not filled_rows or priced / len(filled_rows) < MIN_PRICED_SHARE_LOW_CONFIDENCE:
+            return "unrelated"
+        if not _units_or_arithmetic(filled_rows, col):
             return "unrelated"
     if len(rows) < MIN_ROWS_FOR_GATE:
         return schema
@@ -440,6 +464,31 @@ def _is_numbering(tokens: list[str]) -> bool:
         return False
     nums = [int(t) for t in tokens]
     return nums[0] <= 2 and nums == list(range(nums[0], nums[0] + len(nums)))
+
+
+def _numbering_width(tokens: list[str]) -> int | None:
+    """Column count of a column-number row that may skip merged columns ("1 2 4 5 ... 13"):
+    at least five increasing one- or two-digit integers from 1 or 2, gaps of at most 2."""
+    if len(tokens) < 5 or not all(t.isdigit() and len(t) <= 2 for t in tokens):
+        return None
+    nums = [int(t) for t in tokens]
+    if nums[0] > 2 or any(not 0 < b - a <= 2 for a, b in itertools.pairwise(nums)):
+        return None
+    return len(nums)
+
+
+# A continuation page that prints its own column-number row of another width holds a different
+# table (a carried "Гидрологические характеристики" must not swallow the next "Ведомость").
+OTHER_TABLE_SCAN_LINES = 40
+OTHER_TABLE_MIN_WIDTH_DIFF = 2
+
+
+def _starts_other_table(lines: list[list[Word]], carry: Carry) -> bool:
+    for ln in lines[:OTHER_TABLE_SCAN_LINES]:
+        width = _numbering_width([w.text for w in ln])
+        if width is not None:
+            return abs(width - len(carry.bands)) >= OTHER_TABLE_MIN_WIDTH_DIFF
+    return False
 
 
 def _row_header_texts(rows: list[TableRow], ncols: int) -> dict[int, str]:
@@ -1101,6 +1150,8 @@ def _borderless_table(
         legacy = _borderless_by_header(lines, words, page_no, None)
         if legacy is not None:
             return legacy
+        if _starts_other_table(lines, carry):
+            return None
         # a repeated column-number row ends the page header (program stamp, page number)
         again = next(
             (
