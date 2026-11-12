@@ -56,3 +56,10 @@ def test_a_unit_that_already_reads_is_left_alone() -> None:
     desc = [_w("Кладка", 204, 240), _w("т", 525, 530)]
     unit = [_w("м3", 546, 556)]
     assert _repair(desc, unit) == ("Кладка т", "м3")
+
+
+def test_a_preposition_in_the_unit_cell_does_not_pull_a_letter_in() -> None:
+    # "... +225 °С, Т до 150 °С": "Т" is a temperature, "до" starts the next phrase
+    desc = [_w("пара,", 204, 230), _w("Т", 525, 530)]
+    unit = [_w("до", 532, 540)]
+    assert _repair(desc, unit) == ("пара, Т", "до")

@@ -32,8 +32,10 @@ import pymupdf
 from qurylys.document_processing import pdf
 from qurylys.document_processing.tables.numbers import parse_number
 from qurylys.document_processing.tables.units import (
+    FLAG_COUNTED,
     is_exact_unit,
     normalize_unit,
+    normalize_unit_ex,
     split_trailing_unit,
 )
 from qurylys.document_processing.tables.vocab import (
@@ -991,6 +993,10 @@ def _repair_unit_columns(
 # same line (gap below one character) move back when only then does the cell read as a unit.
 UNIT_HEAD_MAX_GAP = 4.0
 UNIT_HEAD_MAX_WORDS = 2
+# "Т до 150 °С": a preposition left in the unit cell is the description's next phrase, not the
+# overflow of a unit ("т конструкций"); only alternative objects ("задвижка или клапан") pass.
+# Words shorter than three letters ("до", "на", "с") are rejected by length.
+_UNIT_TAIL_STOPWORDS = frozenset({"или", "для", "при", "под", "над", "без"})
 
 
 def _same_line(a: Word, b: Word) -> bool:
@@ -1009,10 +1015,15 @@ def _reclaim_unit_head(cols: list[list[Word]], desc_col: int, unit_col: int) -> 
             return
         if any(head[i + 1].bbox[0] - head[i].bbox[2] >= UNIT_HEAD_MAX_GAP for i in range(k - 1)):
             return
-        if normalize_unit(_words_text([*head, *unit_words])) is not None:
-            cols[desc_col] = desc_words[:-k]
-            cols[unit_col] = [*head, *unit_words]
+        code, flag = normalize_unit_ex(_words_text([*head, *unit_words]))
+        if code is None:
+            continue
+        rest = [w.text.lower().strip(".,;") for w in unit_words]
+        if flag != FLAG_COUNTED and any(t in _UNIT_TAIL_STOPWORDS or len(t) < 3 for t in rest):
             return
+        cols[desc_col] = desc_words[:-k]
+        cols[unit_col] = [*head, *unit_words]
+        return
 
 
 def _staged_rows(
