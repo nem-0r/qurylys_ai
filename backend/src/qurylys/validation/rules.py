@@ -415,17 +415,29 @@ def _norm_description(text: str | None) -> str:
 
 
 def _duplicate_codes(doc: BoqDoc) -> list[FindingDraft]:
-    """The same printed code with the same description in the same section is one position
-    printed twice. A code repeated under other descriptions or in other sections is normal in
-    estimates (the normative code of a work recurs); a code that is only the row number
-    (``code_is_row_number``) and resource components are not codes at all. Rows carry no table
-    id, so the section stands for the table."""
-    groups: dict[tuple[str, str, str], list[LineIn]] = defaultdict(list)
+    """A position printed twice: the same code, description, quantity, price and cost in the
+    same section, so the cost may be counted twice. A code that recurs with other volumes is
+    normal in estimates (a normative work or a resource used again, a repeated sub-estimate)
+    and is not reported. A code that is only the row number (``code_is_row_number``) and
+    resource components are not codes at all. Rows carry no table id, so the section stands
+    for the table."""
+    groups: dict[tuple[object, ...], list[LineIn]] = defaultdict(list)
     for ln in _priced_items(doc):
-        if ln.item_code and "code_is_row_number" not in ln.flags:
-            groups[(ln.item_code, _norm_description(ln.description), ln.section or "")].append(ln)
+        if not ln.item_code or "code_is_row_number" in ln.flags:
+            continue
+        if ln.quantity is None or ln.line_total is None:
+            continue  # without its values a row cannot be shown to be the same position
+        key = (
+            ln.item_code,
+            _norm_description(ln.description),
+            ln.section or "",
+            ln.quantity,
+            ln.unit_price,
+            ln.line_total,
+        )
+        groups[key].append(ln)
     out: list[FindingDraft] = []
-    for (code, _desc, _section), lines in groups.items():
+    for (code, *_rest), lines in groups.items():
         if len(lines) > 1:
             rows = ", ".join(str(ln.row_index) for ln in lines)
             out.append(

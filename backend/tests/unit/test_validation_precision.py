@@ -218,6 +218,19 @@ def test_same_code_in_other_section_or_description_is_not_a_duplicate() -> None:
     assert not dup(a, b, c)
 
 
+def test_a_code_recurring_with_other_volumes_is_not_a_duplicate() -> None:
+    # the same work in two places of an estimate, or a resource used by two works
+    a = line(1, "22,5", "7 975,00", "179 437,50", code="1101-0102-0302", desc="Разработка грунта")
+    b = line(2, "130", "7 975,00", "1 036 750,00", code="1101-0102-0302", desc="Разработка грунта")
+    assert not dup(a, b)
+
+
+def test_rows_without_values_are_not_duplicates() -> None:
+    a = replace(line(1, "1", "1,00", "1,00", code="K1"), quantity=None, line_total=None)
+    b = replace(line(2, "1", "1,00", "1,00", code="K1"), quantity=None, line_total=None)
+    assert not dup(a, b)
+
+
 def test_row_number_codes_and_sublines_are_not_duplicates() -> None:
     a = line(1, "1", "1,00", "1,00", code="1", flags=("code_is_row_number",))
     b = line(2, "1", "1,00", "1,00", code="1", flags=("code_is_row_number",))

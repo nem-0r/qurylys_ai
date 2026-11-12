@@ -203,9 +203,10 @@ def test_f2_no_lines_is_one_missing_finding() -> None:
 def test_duplicate_codes_and_nonpositive_and_unknown_unit() -> None:
     lines = [
         item(1, "1", "10.00", "10.00", code="7"),
-        item(2, "0", "10.00", "0", code="7", unit="бочка"),
+        item(2, "1", "10.00", "10.00", code="7"),
+        item(3, "0", "10.00", "0", code="8", unit="бочка"),
     ]
-    d = rules.boq_findings(boq(*lines, total_row(3, "total", "10.00")), CFG)
+    d = rules.boq_findings(boq(*lines, total_row(4, "total", "20.00")), CFG)
     assert len(by_rule(d, "boq.duplicate_code.v1")) == 1
     assert by_rule(d, "boq.nonpositive.v1")
     assert by_rule(d, "boq.unknown_unit.v1")[0].severity == "info"
