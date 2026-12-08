@@ -101,6 +101,23 @@ def post_labels(
     )
 
 
+def expected_basis(
+    sf: sessionmaker[Session], task_id: str, unit: dict[str, Any]
+) -> dict[str, str | None]:
+    from qurylys.annotation import service
+
+    with sf() as db:
+        state = service.load_state(db, service.get_task(db, uuid.UUID(task_id)))
+        head = state.docs[uuid.UUID(unit["document_id"])].units.get(
+            (unit["field_name"], unit.get("line_key", ""))
+        )
+        return {
+            "a_id": str(head.a.id) if head and head.a else None,
+            "b_id": str(head.b.id) if head and head.b else None,
+            "adjudication_id": str(head.adjudication.id) if head and head.adjudication else None,
+        }
+
+
 def process_contract(
     client: TestClient, project_id: str, sf: sessionmaker[Session], storage: LocalStorage, name: str
 ) -> str:
@@ -185,7 +202,8 @@ def test_full_contract_flow(
 
     # adjudication: annotators cannot adjudicate; rationale is mandatory; only disputed units
     unit_cust = {"document_id": d1, "field_name": "customer", "line_key": ""}
-    adj = {"annotator": "ann-a", "unit": unit_cust, "flag": "value",
+    adj = {"expected_basis": expected_basis(session_factory, tid, unit_cust),
+           "annotator": "ann-a", "unit": unit_cust, "flag": "value",
            "raw_value": PRINTED["customer"], "rationale": "see p.1 header"}  # fmt: skip
     assert_problem(
         client.post(f"{EVAL}/tasks/{tid}/adjudications", json=adj), 409, "adjudicator-conflict"
@@ -198,6 +216,7 @@ def test_full_contract_flow(
     r = client.post(f"{EVAL}/tasks/{tid}/adjudications", json=adj)
     assert r.status_code == 201 and r.json()["role"] == "adjudicator" and r.json()["submitted"]
     not_disputed = {**adj, "unit": {**unit_cust, "field_name": "currency"}}
+    not_disputed["expected_basis"] = expected_basis(session_factory, tid, not_disputed["unit"])
     assert_problem(
         client.post(f"{EVAL}/tasks/{tid}/adjudications", json=not_disputed),
         409,
@@ -205,6 +224,7 @@ def test_full_contract_flow(
     )
     adj2 = {**adj, "unit": {"document_id": d2, "field_name": "currency", "line_key": ""},
             "flag": "value", "raw_value": "KZT", "rationale": "tenge printed in 3.1"}  # fmt: skip
+    adj2["expected_basis"] = expected_basis(session_factory, tid, adj2["unit"])
     assert client.post(f"{EVAL}/tasks/{tid}/adjudications", json=adj2).status_code == 201
     assert client.get(f"{EVAL}/tasks/{tid}/disputes").json() == []
     detail = client.get(f"{EVAL}/tasks/{tid}").json()
@@ -417,7 +437,8 @@ def test_boq_flow_with_sampled_pages_and_line_matching(
     assert [(d["unit"]["field_name"], d["unit"]["line_key"]) for d in disputes] == [
         ("quantity", "p1:r2")
     ]
-    adj = {"annotator": "boss", "unit": disputes[0]["unit"], "flag": "value",
+    adj = {"expected_basis": expected_basis(session_factory, tid, disputes[0]["unit"]),
+           "annotator": "boss", "unit": disputes[0]["unit"], "flag": "value",
            "raw_value": items[1]["quantity"], "rationale": "table cell, p.1"}  # fmt: skip
     assert client.post(f"{EVAL}/tasks/{tid}/adjudications", json=adj).status_code == 201
 
@@ -579,6 +600,7 @@ def test_validation_and_problem_json_errors(
     r = one(flag="not_present", raw_value="KZT")
     assert r.json()["saved"][0]["raw_value"] is None
     assert_problem(client.post(f"{EVAL}/tasks/{tid}/adjudications", json={
+        "expected_basis": {"a_id": None, "b_id": None, "adjudication_id": None},
         "annotator": "boss", "unit": {"document_id": d1, "field_name": "currency"},
         "flag": "value", "raw_value": "KZT", "rationale": "x",
     }), 409, "unit-not-disputed")  # fmt: skip
@@ -666,7 +688,8 @@ def test_value_validation_comments_and_export(
     ]
     assert dispute["b"]["comment"] == "B note" and dispute["a"]["comment"] is None
     unit = dispute["unit"]
-    adj = {"annotator": "boss", "unit": unit, "flag": "value", "raw_value": "ТОО «Демо Строй»",
+    adj = {"expected_basis": expected_basis(session_factory, tid, unit),
+           "annotator": "boss", "unit": unit, "flag": "value", "raw_value": "ТОО «Демо Строй»",
            "rationale": "header", "comment": "checked scan"}  # fmt: skip
     r = client.post(f"{EVAL}/tasks/{tid}/adjudications", json=adj)
     assert r.status_code == 201 and r.json()["comment"] == "checked scan"
@@ -698,7 +721,8 @@ def test_adjudication_value_is_validated(
     unit = {"document_id": d1, "field_name": "contract_date", "line_key": ""}
     r = client.post(
         f"{EVAL}/tasks/{tid}/adjudications",
-        json={"annotator": "boss", "unit": unit, "flag": "value", "raw_value": "вчера",
+        json={"expected_basis": expected_basis(session_factory, tid, unit),
+           "annotator": "boss", "unit": unit, "flag": "value", "raw_value": "вчера",
               "rationale": "x"},
     )  # fmt: skip
     body = assert_problem(r, 422, "invalid-label")
@@ -752,7 +776,8 @@ def test_single_annotator_task_flow(
 
     # adjudicator overrides one single label (rationale mandatory, not an annotator)
     unit = {"document_id": d1, "field_name": "customer", "line_key": ""}
-    adj = {"annotator": "boss", "unit": unit, "flag": "value",
+    adj = {"expected_basis": expected_basis(session_factory, tid, unit),
+           "annotator": "boss", "unit": unit, "flag": "value",
            "raw_value": "ТОО «Другая Компания»", "rationale": "p.1 header"}  # fmt: skip
     r = client.post(f"{EVAL}/tasks/{tid}/adjudications", json=adj)
     assert r.status_code == 201 and r.json()["role"] == "adjudicator"
@@ -792,3 +817,510 @@ def test_annotation_migration_matches_registered_models(engine: Any) -> None:
     with engine.connect() as connection:
         context = MigrationContext.configure(connection, opts={"include_object": include_object})
         assert compare_metadata(context, Base.metadata) == []
+
+
+def test_adjudication_rejects_stale_and_missing_basis_without_appending(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    d1 = process_contract(client, project_id, session_factory, storage, "contract_ru")
+    tid = make_task(client, project_id, [d1], "contract_v1")["id"]
+    assign(client, tid, d1)
+    assert post_labels(client, tid, d1, "ann-a", "A", contract_labels()).status_code == 201
+    assert (
+        post_labels(
+            client,
+            tid,
+            d1,
+            "ann-b",
+            "B",
+            contract_labels(
+                {
+                    "customer": {"raw_value": "ТОО «Иное»"},
+                }
+            ),
+        ).status_code
+        == 201
+    )
+    unit = {"document_id": d1, "field_name": "customer", "line_key": ""}
+    body = {
+        "annotator": "boss",
+        "unit": unit,
+        "flag": "value",
+        "raw_value": PRINTED["customer"],
+        "rationale": "synthetic header",
+    }
+    endpoint = f"{EVAL}/tasks/{tid}/adjudications"
+    assert_problem(client.post(endpoint, json=body), 422, "validation-error")
+    body["expected_basis"] = expected_basis(session_factory, tid, unit)
+    # A correction after the last disputes GET changes the reviewed basis.
+    assert (
+        post_labels(
+            client,
+            tid,
+            d1,
+            "ann-a",
+            "A",
+            contract_labels(
+                {
+                    "customer": {"raw_value": "ТОО «Исправленное»"},
+                }
+            ),
+        ).status_code
+        == 201
+    )
+    assert_problem(client.post(endpoint, json=body), 409, "adjudication-basis-changed")
+    assert len(client.get(f"{EVAL}/tasks/{tid}/disputes").json()) == 1
+    body["expected_basis"] = expected_basis(session_factory, tid, unit)
+    saved = client.post(endpoint, json=body)
+    assert saved.status_code == 201, saved.text
+    # Another adjudicator's append is also part of the expected basis.
+    assert_problem(client.post(endpoint, json=body), 409, "adjudication-basis-changed")
+    body["expected_basis"] = expected_basis(session_factory, tid, unit)
+    corrected = client.post(endpoint, json={**body, "rationale": "synthetic second review"})
+    assert corrected.status_code == 201, corrected.text
+    assert corrected.json()["supersedes_id"] == saved.json()["id"]
+    with session_factory() as db:
+        count = db.scalar(
+            text("SELECT count(*) FROM annotation_label WHERE task_id=:tid AND role='adjudicator'"),
+            {"tid": tid},
+        )
+    assert count == 2
+
+
+@pytest.mark.parametrize("first_role", ["A", "adjudicator"])
+def test_adjudication_basis_is_checked_after_blocked_writer_commits(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+    monkeypatch: pytest.MonkeyPatch,
+    first_role: str,
+) -> None:
+    """Real overlapping transactions: pause the first writer after its locked reads.
+
+    PostgreSQL itself must report the waiting adjudicator blocked by that writer;
+    after release it must see the committed head and refuse the old basis.
+    """
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from qurylys.annotation import dto, service
+    from qurylys.core.errors import ApiProblem
+
+    d1 = process_contract(client, project_id, session_factory, storage, "contract_ru")
+    tid = make_task(client, project_id, [d1], "contract_v1")["id"]
+    assign(client, tid, d1)
+    assert post_labels(client, tid, d1, "ann-a", "A", contract_labels()).status_code == 201
+    assert (
+        post_labels(
+            client,
+            tid,
+            d1,
+            "ann-b",
+            "B",
+            contract_labels(
+                {
+                    "customer": {"raw_value": "ТОО «Иное»"},
+                }
+            ),
+        ).status_code
+        == 201
+    )
+    unit = {"document_id": d1, "field_name": "customer", "line_key": ""}
+    adj = dto.AdjudicationCreate.model_validate(
+        {
+            "expected_basis": expected_basis(session_factory, tid, unit),
+            "annotator": "boss",
+            "unit": unit,
+            "flag": "value",
+            "raw_value": PRINTED["customer"],
+            "rationale": "synthetic concurrent header",
+        }
+    )
+    entered, release, waiting = Event(), Event(), Event()
+    pids: dict[str, int] = {}
+    original = service._new_label
+
+    def pause_first(*args: Any, **kw: Any) -> Any:
+        # Only the first transaction is allowed to reach an append with this basis.
+        if args[3] == first_role:
+            entered.set()
+            assert release.wait(10), "test did not release the first writer"
+        return original(*args, **kw)
+
+    monkeypatch.setattr(service, "_new_label", pause_first)
+
+    def first() -> None:
+        with session_factory() as db:
+            pids["first"] = db.scalar(text("SELECT pg_backend_pid()"))
+            task = service.get_task(db, uuid.UUID(tid))
+            if first_role == "A":
+                service.save_labels(
+                    db,
+                    task,
+                    uuid.UUID(d1),
+                    dto.LabelsSubmit.model_validate(
+                        {
+                            "annotator": "ann-a",
+                            "role": "A",
+                            "submit": True,
+                            "labels": [
+                                {
+                                    "field_name": "customer",
+                                    "flag": "value",
+                                    "raw_value": "ТОО «Исправленное»",
+                                }
+                            ],
+                        }
+                    ),
+                )
+            else:
+                service.adjudicate(db, task, adj)
+
+    def second() -> str:
+        with session_factory() as db:
+            pids["second"] = db.scalar(text("SELECT pg_backend_pid()"))
+            task = service.get_task(db, uuid.UUID(tid))
+            waiting.set()
+            try:
+                service.adjudicate(db, task, adj)
+            except ApiProblem as exc:
+                return exc.slug
+            return "incorrectly-appended"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first_result = executor.submit(first)
+        try:
+            assert entered.wait(5), "first writer never reached locked append"
+            second_result = executor.submit(second)
+            assert waiting.wait(5), "second writer never started"
+            blocked = False
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with session_factory() as db:
+                    blockers = db.scalar(
+                        text("SELECT pg_blocking_pids(:pid)"), {"pid": pids["second"]}
+                    )
+                if pids["first"] in blockers:
+                    blocked = True
+                    break
+                time.sleep(0.01)
+            assert blocked, "adjudicator did not wait for the annotation writer's commit"
+        finally:
+            release.set()
+        first_result.result(timeout=5)
+        assert second_result.result(timeout=5) == "adjudication-basis-changed"
+    with session_factory() as db:
+        count = db.scalar(
+            text("SELECT count(*) FROM annotation_label WHERE task_id=:tid AND role='adjudicator'"),
+            {"tid": tid},
+        )
+    assert count == (1 if first_role == "adjudicator" else 0)
+
+
+def test_adjudication_stale_basis_is_reported_when_correction_resolves_dispute(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    d1 = process_contract(client, project_id, session_factory, storage, "contract_ru")
+    tid = make_task(client, project_id, [d1], "contract_v1")["id"]
+    assign(client, tid, d1)
+    assert post_labels(client, tid, d1, "ann-a", "A", contract_labels()).status_code == 201
+    assert (
+        post_labels(
+            client,
+            tid,
+            d1,
+            "ann-b",
+            "B",
+            contract_labels(
+                {
+                    "customer": {"raw_value": "ТОО «Иное»"},
+                }
+            ),
+        ).status_code
+        == 201
+    )
+    unit = {"document_id": d1, "field_name": "customer", "line_key": ""}
+    body = {
+        "annotator": "boss",
+        "unit": unit,
+        "flag": "value",
+        "raw_value": PRINTED["customer"],
+        "rationale": "synthetic header",
+        "expected_basis": expected_basis(session_factory, tid, unit),
+    }
+    # B corrects its value to match A after the adjudicator read the old conflict.
+    assert post_labels(client, tid, d1, "ann-b", "B", contract_labels()).status_code == 201
+    assert client.get(f"{EVAL}/tasks/{tid}/disputes").json() == []
+    endpoint = f"{EVAL}/tasks/{tid}/adjudications"
+    assert_problem(client.post(endpoint, json=body), 409, "adjudication-basis-changed")
+    body["expected_basis"] = expected_basis(session_factory, tid, unit)
+    assert_problem(client.post(endpoint, json=body), 409, "unit-not-disputed")
+    with session_factory() as db:
+        count = db.scalar(
+            text("SELECT count(*) FROM annotation_label WHERE task_id=:tid AND role='adjudicator'"),
+            {"tid": tid},
+        )
+    assert count == 0
+
+
+@pytest.mark.parametrize("change", ["value", "flag", "evidence", "comment"])
+def test_submitted_assignment_refuses_changed_draft(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+    change: str,
+) -> None:
+    """A stale tab must not replace the displayed submitted heads with a draft."""
+    d1 = process_contract(client, project_id, session_factory, storage, "contract_ru")
+    tid = make_task(client, project_id, [d1], "contract_v1", annotators_required=1)["id"]
+    assert (
+        client.post(
+            f"{EVAL}/tasks/{tid}/assignments",
+            json={"document_id": d1, "annotator": "ann-a", "role": "A"},
+        ).status_code
+        == 201
+    )
+    submitted = post_labels(client, tid, d1, "ann-a", "A", contract_labels()).json()
+    url = f"{EVAL}/tasks/{tid}/documents/{d1}/form"
+    params = {"annotator": "ann-a", "role": "A"}
+    before = client.get(url, params=params).json()
+    exported = client.get(f"{EVAL}/tasks/{tid}/export").content
+    edits: dict[str, dict[str, Any]] = {
+        "value": {"raw_value": "STALE-TAB"},
+        "flag": {"flag": "not_present"},
+        "evidence": {"evidence": {"page_no": 1, "bbox": [1, 2, 30, 40]}},
+        "comment": {"comment": "stale synthetic note"},
+    }
+    changed = contract_labels({"contract_number": edits[change]})[:1]
+    assert_problem(
+        post_labels(client, tid, d1, "ann-a", "A", changed, submit=False),
+        409,
+        "assignment-already-submitted",
+    )
+    assert client.get(url, params=params).json() == before
+    assert client.get(f"{EVAL}/tasks/{tid}/export").content == exported
+    with session_factory() as db:
+        assert db.scalar(
+            text("SELECT count(*) FROM annotation_label WHERE task_id=:tid"), {"tid": tid}
+        ) == len(submitted["saved"])
+    # Empty and identical retries remain harmless/idempotent.
+    for labels in ([], contract_labels()):
+        replay = post_labels(client, tid, d1, "ann-a", "A", labels, submit=False)
+        assert replay.status_code == 201
+        assert replay.json() == {"saved": [], "submitted": True}
+    # Deliberate final corrections remain append-only; only stale drafts are refused.
+    correction = post_labels(client, tid, d1, "ann-a", "A", changed)
+    assert correction.status_code == 201
+    assert len(correction.json()["saved"]) == 1
+    assert correction.json()["saved"][0]["supersedes_id"] == next(
+        lab["id"] for lab in before["labels"] if lab["field_name"] == "contract_number"
+    )
+    assert correction.json()["saved"][0]["submitted"] is True
+
+
+def test_boq_submitted_assignment_refuses_new_draft_row(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    boq, _ = process_boq(client, project_id, session_factory, storage, "boq_ru_grid")
+    tid = make_task(client, project_id, [boq], "boq_v1")["id"]
+    assign(client, tid, boq)
+    labels = [
+        {"field_name": field, "line_key": "p1:r1", "flag": "value", "raw_value": value}
+        for field, value in {
+            "row_kind": "item",
+            "item_code": "1",
+            "description": "Synthetic item",
+            "unit": "м3",
+            "quantity": "1",
+            "unit_price": "10",
+            "line_total": "10",
+        }.items()
+    ]
+    assert post_labels(client, tid, boq, "ann-a", "A", labels).status_code == 201
+    before = client.get(
+        f"{EVAL}/tasks/{tid}/documents/{boq}/form", params={"annotator": "ann-a", "role": "A"}
+    ).json()
+    new_row = [{**label, "line_key": "p1:r2"} for label in labels]
+    assert_problem(
+        post_labels(client, tid, boq, "ann-a", "A", new_row, submit=False),
+        409,
+        "assignment-already-submitted",
+    )
+    assert (
+        client.get(
+            f"{EVAL}/tasks/{tid}/documents/{boq}/form", params={"annotator": "ann-a", "role": "A"}
+        ).json()
+        == before
+    )
+    # The other assignment is independent and can still save its first draft.
+    other = post_labels(client, tid, boq, "ann-b", "B", new_row, submit=False)
+    assert other.status_code == 201 and other.json()["submitted"] is False
+
+
+def test_draft_waits_for_concurrent_submission_then_refuses(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    """Observe actual PostgreSQL blocking, then check the committed submission."""
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from qurylys.annotation import dto, service
+    from qurylys.core.errors import ApiProblem
+
+    d1 = process_contract(client, project_id, session_factory, storage, "contract_ru")
+    tid = make_task(client, project_id, [d1], "contract_v1")["id"]
+    assign(client, tid, d1)
+    waiting = Event()
+    pids: dict[str, int] = {}
+
+    def stale_draft() -> str:
+        with session_factory() as db:
+            pids["draft"] = db.scalar(text("SELECT pg_backend_pid()"))
+            task = service.get_task(db, uuid.UUID(tid))
+            waiting.set()
+            try:
+                service.save_labels(
+                    db,
+                    task,
+                    uuid.UUID(d1),
+                    dto.LabelsSubmit.model_validate(
+                        {
+                            "annotator": "ann-a",
+                            "role": "A",
+                            "submit": False,
+                            "labels": contract_labels(
+                                {"contract_number": {"raw_value": "STALE-TAB"}}
+                            )[:1],
+                        }
+                    ),
+                )
+            except ApiProblem as exc:
+                return exc.slug
+            return "incorrectly-appended"
+
+    with session_factory() as db, ThreadPoolExecutor(max_workers=1) as executor:
+        task = service.get_task(db, uuid.UUID(tid))
+        first_pid = db.scalar(text("SELECT pg_backend_pid()"))
+        service._lock_task_document(db, task, uuid.UUID(d1))
+        result = executor.submit(stale_draft)
+        try:
+            assert waiting.wait(5)
+            blocked = False
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with session_factory() as probe:
+                    blockers = probe.scalar(
+                        text("SELECT pg_blocking_pids(:pid)"), {"pid": pids["draft"]}
+                    )
+                if first_pid in blockers:
+                    blocked = True
+                    break
+                time.sleep(0.01)
+            assert blocked, "draft did not wait for the submission transaction"
+            service.save_labels(
+                db,
+                task,
+                uuid.UUID(d1),
+                dto.LabelsSubmit.model_validate(
+                    {
+                        "annotator": "ann-a",
+                        "role": "A",
+                        "submit": True,
+                        "labels": contract_labels(),
+                    }
+                ),
+            )
+        finally:
+            db.rollback()  # release on assertion failure too, before executor shutdown
+        assert result.result(timeout=5) == "assignment-already-submitted"
+    with session_factory() as db:
+        assert (
+            db.scalar(
+                text("SELECT count(*) FROM annotation_label WHERE task_id=:tid"), {"tid": tid}
+            )
+            == 7
+        )
+
+
+def test_impossible_calendar_dates_cannot_become_annotation_gold(
+    client: TestClient,
+    project_id: str,
+    session_factory: sessionmaker[Session],
+    storage: LocalStorage,
+) -> None:
+    d1 = process_contract(client, project_id, session_factory, storage, "contract_ru")
+    tid = make_task(client, project_id, [d1], "contract_v1")["id"]
+    assign(client, tid, d1)
+    invalid = contract_labels(
+        {
+            "contract_date": {"raw_value": "2025-02-31"},
+            "completion_deadline": {"raw_value": "DATE:1900-02-29"},
+        }
+    )
+    form_url = f"{EVAL}/tasks/{tid}/documents/{d1}/form"
+    for submit in (False, True):
+        body = assert_problem(
+            post_labels(client, tid, d1, "ann-a", "A", invalid, submit=submit),
+            422,
+            "invalid-label",
+        )
+        assert {e["field_name"]: e["code"] for e in body["errors"]} == {
+            "contract_date": "invalid-date",
+            "completion_deadline": "invalid-deadline",
+        }
+        form = client.get(form_url, params={"annotator": "ann-a", "role": "A"}).json()
+        assert form["labels"] == [] and form["submitted"] is False
+
+    # A genuine leap day is accepted; create actual disputes in both date fields.
+    valid = contract_labels(
+        {
+            "contract_date": {"raw_value": "2024-02-29"},
+            "completion_deadline": {"raw_value": "DATE:2000-02-29"},
+        }
+    )
+    assert post_labels(client, tid, d1, "ann-a", "A", valid).status_code == 201
+    assert post_labels(client, tid, d1, "ann-b", "B", contract_labels()).status_code == 201
+    with session_factory() as db:
+        before = db.scalar(
+            text("SELECT count(*) FROM annotation_label WHERE task_id = :t"), {"t": tid}
+        )
+    for field, raw, code in (
+        ("contract_date", "2025-02-29", "invalid-date"),
+        ("completion_deadline", "DATE:2025-13-01", "invalid-deadline"),
+    ):
+        unit = {"document_id": d1, "field_name": field}
+        request = {
+            "annotator": "synthetic adjudicator",
+            "unit": unit,
+            "flag": "value",
+            "raw_value": raw,
+            "rationale": "Synthetic calendar regression",
+            "expected_basis": expected_basis(session_factory, tid, unit),
+        }
+        body = assert_problem(
+            client.post(f"{EVAL}/tasks/{tid}/adjudications", json=request), 422, "invalid-label"
+        )
+        assert body["errors"][0]["code"] == code
+    with session_factory() as db:
+        after = db.scalar(
+            text("SELECT count(*) FROM annotation_label WHERE task_id = :t"), {"t": tid}
+        )
+    assert after == before == 14
+    disputes = client.get(f"{EVAL}/tasks/{tid}/disputes").json()
+    assert {d["unit"]["field_name"] for d in disputes} == {"contract_date", "completion_deadline"}

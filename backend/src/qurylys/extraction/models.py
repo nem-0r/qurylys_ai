@@ -37,7 +37,9 @@ class ExtractedField(BaseModel):
     raw_value: str | None = None
     # Strings, ISO dates, Decimal-as-string, or small JSON objects (party, deadline).
     normalized_value: str | dict[str, Any] | None = None
-    method: Literal["rule", "ocr"] = "rule"
+    # Also represents persisted predictions when preparing a post-LLM fallback.
+    # The method never grants missingness or permission to replace a found value.
+    method: Literal["rule", "ocr", "llm", "vlm"] = "rule"
     rule_id: str | None = None
     evidence: Evidence | None = None
     reason: str | None = Field(

@@ -157,6 +157,7 @@ export interface Dispute {
 export interface AdjudicationCreate {
   annotator: string;
   unit: UnitRef;
+  expected_basis: { a_id: string | null; b_id: string | null; adjudication_id: string | null };
   flag: LabelFlag;
   raw_value?: string | null;
   rationale: string;

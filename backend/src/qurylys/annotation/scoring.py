@@ -1,4 +1,4 @@
-"""Score resolved product gold against the latest extraction run of each document."""
+"""Score resolved product gold against the current published extraction run of each document."""
 
 from __future__ import annotations
 

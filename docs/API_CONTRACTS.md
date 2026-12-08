@@ -202,6 +202,33 @@ Run statuses: `planned`, `in_progress`, `paused`, `completed`, `incomplete`, `fa
 
 **Planned, not mounted** (use the CLI): `GET /research/datasets`. The analysis output (CLI `analyze`/`export`) contains condition accuracy with bootstrap CIs and contrasts. Contrast sign convention is fixed in code: the primary contrasts are S1 = RU_V minus RU_S, S2 = KZ_V minus KZ_S, S3 = MIX_V minus MIX_S (D12/D32); secondary: C1 = pooled **VARIANT minus STANDARD**, C2 = KZ_S minus RU_S, C3 = MIX_S minus RU_S; all in percentage points. `family` is `primary`, `secondary`, `exploratory` or `sensitivity` (BoQ 5-field macro, `analysis_variant` `ALL_BOQ5` / `EXCL_INFRA_BOQ5`). `GET /research/runs/{id}/analysis` exposes the same `contrast_id` rows (there is no `standard_minus_variant` field).
 
+## Product annotation calendar validation (Implemented)
+
+Annotation date labels must name a real calendar date, including leap-year rules.
+ISO-shaped text such as `2025-02-31` is rejected with 422 `invalid-label` /
+`invalid-date`; `DATE:1900-02-29` in a deadline returns `invalid-deadline`.
+This applies to drafts, final submissions and adjudications before any labels
+are appended. Supported RU/KK printed dates and valid ISO dates remain accepted.
+This is a write-time annotation check; frozen research normalisers and existing
+stored labels/results are unchanged.
+
+## Product annotation adjudication (Implemented)
+
+`POST /api/v1/eval/tasks/{id}/adjudications` appends a decision. Besides
+`annotator`, `unit`, `flag`, `raw_value`, and mandatory `rationale`, the body
+requires `expected_basis: {a_id, b_id, adjudication_id}`. Each key is required
+and accepts a label UUID or null. Use the submitted A/B IDs displayed by the
+disputes response and null for `adjudication_id`; a correction of an existing
+decision must supply its current ID too. Missing basis returns 422.
+
+Assignment, label publication and adjudication share a task/document row lock
+through commit. After acquiring it, adjudication reloads submitted heads and
+rejects a changed basis with 409 `adjudication-basis-changed` before appending
+anything. The UI retains the draft and rationale, refreshes disputes, and
+requires explicit review before a retry. A failed refresh keeps writes blocked.
+Direct database writers must follow the same locking protocol. This does not
+make annotation labels research gold or establish extraction accuracy.
+
 ## System endpoints (Implemented)
 
 | Method | Path | Notes |
@@ -210,3 +237,30 @@ Run statuses: `planned`, `in_progress`, `paused`, `completed`, `incomplete`, `fa
 | GET | `/health/ready` | readiness: `{"status": "ok\|degraded", "database", "redis", ["embedder"], "workers", "beat"}`. 503 when the database or Redis is unavailable or the embedder is loading/failed. `workers` (`ok`, `missing`, `missing_queues:<names>`) and `beat` (`ok`, `missing`) come from Redis heartbeats: absent means `degraded` with HTTP 200, or HTTP 503 when `QURYLYS_HEALTH_REQUIRE_WORKERS=1` (production). Worker/beat keys are only reported once database and Redis are up |
 | GET | `/health/retrieval` | embedder state (`unloaded\|loading\|ready\|failed`), pinned model revision, `index_version`, `warmup_enabled` |
 | GET | `/metrics` | Prometheus text exposition for the internal network (not in OpenAPI, not routed by Caddy); 404 when `QURYLYS_METRICS_ENABLED=0`. Families: see `docs/OPERATIONS.md` section 3 |
+
+
+### Annotation draft after submission
+
+`POST /api/v1/eval/tasks/{task_id}/documents/{document_id}/labels` checks prior
+submission for this annotator/role under the task/document transaction lock.
+After submission, changed draft content (`submit=false`, including new BoQ rows,
+flags, evidence or comments) returns 409 `assignment-already-submitted` and appends
+nothing. Empty/identical retries return 201 `{saved:[],submitted:true}`. Explicit
+`submit=true` corrections remain append-only and must satisfy submission
+completeness. The UI locks a stale editor and refreshes its submitted snapshot;
+a failed refresh retains the rejected local draft with an explicit unsaved notice.
+No original labels, stored score runs or exports are rewritten.
+
+### Large editable annotation assignments
+
+The labels endpoint accepts at most 2000 labels per request. The web editor saves
+larger editable assignments sequentially in portions of at most 2000; preceding
+portions use `submit=false`, and only the last carries the requested submission
+flag. The server checks completeness against merged saved heads. This sequence
+is not atomic: a refused or interrupted later request leaves earlier drafts
+persisted. The UI retains the full unsaved draft, reports partial saving, and
+protects acknowledged rows from removal or silent omission. An explicit retry
+replays the portions; identical drafts append nothing. Concurrent submission
+stops further portions and refreshes the submitted form. The raw endpoint remains
+available for atomic bounded writes and explicit post-submission corrections;
+the editable-assignment batching helper does not implement those corrections.

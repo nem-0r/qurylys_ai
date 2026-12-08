@@ -18,7 +18,11 @@ from qurylys.inference.openai_compat import OpenAICompatibleLlm
 
 
 def build_provider(
-    config: ModelConfig, settings: Settings, *, transport: httpx.BaseTransport | None = None
+    config: ModelConfig,
+    settings: Settings,
+    *,
+    transport: httpx.BaseTransport | None = None,
+    allow_output_mode_fallback: bool = True,
 ) -> LlmProvider:
     if config.provider == "mock":
         return MockLlm(config)
@@ -28,6 +32,7 @@ def build_provider(
             base_url=settings.ollama_base_url.rstrip("/") + "/v1",
             is_hosted=False,
             transport=transport,
+            allow_output_mode_fallback=allow_output_mode_fallback,
         )
     if config.provider == "openai_compatible":
         ep = openai_compatible_endpoint(config, settings)
@@ -38,6 +43,7 @@ def build_provider(
             api_key=settings.hosted_llm_api_key if ep.send_key else None,
             prices=settings.llm_prices,
             transport=transport,
+            allow_output_mode_fallback=allow_output_mode_fallback,
         )
     raise ValueError(f"unknown provider {config.provider!r}")
 

@@ -10,6 +10,7 @@ length >= 2. This is a heuristic (and described as such); scanners are deliberat
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping
 
 from qurylys.evaluation.normalize import (
     CURRENCY_ALIASES,
@@ -18,12 +19,18 @@ from qurylys.evaluation.normalize import (
     fold_text,
     normalize,
     parse_decimal,
+    party_core,
     scan_dates,
     scan_durations,
     unit_key,
 )
 
-GROUNDING_VERSION = "1.1.0"  # 1.1.0: unit tokens stripped of edge punctuation ("м2;")
+GROUNDING_VERSION = "1.2.0"
+# 1.1.0: unit tokens stripped of edge punctuation ("м2;").
+# 1.2.0: a non-canonical value (an accepted form as printed, e.g. "8,5 ай" or a KZ party name
+#        with its legal form) is normalised before the scanner lookup; accepted-form grounding
+#        helpers for the gold-in-every-condition invariant (canonical must still be found in
+#        the source-language text).
 MIN_SUBSTRING_LEN = 2
 
 _NUMBER_TOKEN = re.compile(r"\d[\d '’.,]*\d|\d")
@@ -99,17 +106,29 @@ class GroundingIndex:
         return cand
 
     def is_grounded(self, field: str, predicted_canonical: str) -> bool:
-        """Is the normalised prediction supported by the input text?"""
+        """Is the normalised prediction supported by the input text?
+
+        A value that is not in canonical form (an accepted form as printed) is normalised with
+        the frozen ``norm_f`` first; canonical values are unaffected (``norm_f`` is idempotent).
+        """
         kind = FIELD_KINDS[field]
         if kind == "party":
-            core = predicted_canonical.split("|", 1)[-1]
+            core = (
+                predicted_canonical.split("|", 1)[-1]
+                if "|" in predicted_canonical
+                else party_core(predicted_canonical)
+            )
             return len(core) >= MIN_SUBSTRING_LEN and core in self._folded
         if kind == "description":
             return (
                 len(predicted_canonical) >= MIN_SUBSTRING_LEN
                 and predicted_canonical in self._folded
             )
-        if predicted_canonical in self.candidates(field):
+        cand = self.candidates(field)
+        if predicted_canonical in cand:
+            return True
+        renormalised = normalize(field, predicted_canonical)
+        if renormalised is not None and renormalised in cand:
             return True
         if kind == "unit":  # unknown units are kept as raw text: substring rule
             return (
@@ -117,3 +136,56 @@ class GroundingIndex:
                 and predicted_canonical in self._folded
             )
         return False
+
+
+def _form_grounded(index: GroundingIndex, field: str, form: str) -> bool:
+    """One accepted form (a party core, ``CODE|core``, a surface name or a printed value)."""
+    if not form.strip():
+        return False
+    if FIELD_KINDS[field] == "party":
+        return index.is_grounded(field, f"|{party_core(form)}")
+    return index.is_grounded(field, form)
+
+
+def grounded_with_forms(
+    index: GroundingIndex, field: str, canonical: str, accepted_forms: Iterable[str] = ()
+) -> bool:
+    """The gold value or ANY of its accepted forms is found by the frozen scanner in this text.
+
+    For condition texts that are not the source-language text (e.g. an official KZ half that
+    translates the party name). Use ``gold_condition_issues`` for the full invariant, which
+    additionally requires the canonical value itself in the source text."""
+    if index.is_grounded(field, canonical):
+        return True
+    return any(_form_grounded(index, field, f) for f in accepted_forms)
+
+
+def gold_condition_issues(
+    field: str,
+    canonical: str,
+    accepted_forms: Iterable[str],
+    texts: Mapping[str, str],
+    source_condition: str,
+) -> list[str]:
+    """Gold-in-every-condition invariant (RD 5.1 invariant 1) for one resolved gold value.
+
+    ``texts`` is {condition: text}. The canonical value itself must be grounded in the
+    ``source_condition`` text (accepted forms do NOT satisfy that: they are alternatives, not
+    evidence that the gold value was read from the source). In every other condition the
+    canonical value OR any accepted form must be grounded. Returns human-readable issues; an
+    absent source text is itself an issue (never silently skipped)."""
+    forms = tuple(accepted_forms)
+    out: list[str] = []
+    if source_condition not in texts:
+        out.append(f"{source_condition}: source text missing for gold {field}={canonical!r}")
+    elif not GroundingIndex(texts[source_condition]).is_grounded(field, canonical):
+        out.append(
+            f"{source_condition}: gold {field}={canonical!r} not found in the source text "
+            "(accepted forms are not evidence for the source)"
+        )
+    for cond in sorted(texts):
+        if cond == source_condition:
+            continue
+        if not grounded_with_forms(GroundingIndex(texts[cond]), field, canonical, forms):
+            out.append(f"{cond}: gold {field}={canonical!r} (or an accepted form) not found")
+    return out

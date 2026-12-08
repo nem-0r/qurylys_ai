@@ -180,7 +180,11 @@ class OcrEngine(Protocol):              # document_processing/ocr/base.py
     ...                                  # TesseractCli is the only engine
 ```
 
-`VisionProvider` (VLM region extraction) is **Planned**; no code exists.
+Local vision input support is **partial**: `document_processing.vision` renders bounded PDF
+regions, and `inference.vision.LocalVisionProvider` sends versioned inline-PNG requests through
+the existing ledger guard to numeric loopback endpoints only (no proxy/redirect/schema retry).
+Product missing-field extraction/publication and real-model execution remain pending; there
+is no job wiring or Path B runner. See [LOCAL_VISION_PROTOCOL.md](LOCAL_VISION_PROTOCOL.md).
 
 Adapters: `MockLlm` (deterministic, default in tests) and `OpenAICompatibleLlm`, which serves both local Ollama and hosted OpenAI-compatible endpoints (there is no separate `OllamaLlm`/`HostedLlm` class). Every hosted call passes through `BudgetGuard`, which records **every attempt** (all purposes: extraction, research, chat, embedding) in `llm_call_ledger` and refuses when cumulative hosted cost plus reservations of in-flight attempts would exceed `QURYLYS_HOSTED_LLM_BUDGET_USD` (default 3 USD, the pilot gate; the owner raises it explicitly). LangChain model objects are wrapped by `agents.guard.GuardedChat`, so chat calls go through the same guard and ledger. Prices come from `QURYLYS_LLM_PRICES`, never from code. Reservations are rows in `llm_budget_reservation` taken under an advisory lock, so API and all worker processes share one cap; an expired reservation (crashed process) is ignored.
 

@@ -13,14 +13,17 @@ from qurylys.annotation import dto, service
 from qurylys.annotation.schemas import BOQ_ROW_KINDS, BOQ_V1, fields_for
 from qurylys.db.annotation_models import AnnotationTask
 from qurylys.db.models import BoqLine, DocumentPage, ExtractedField, ExtractionRun
+from qurylys.db.published_runs import published_run_query
 
 
 def latest_run(db: Session, document_id: uuid.UUID) -> ExtractionRun | None:
+    """Current published prediction for assisted forms and new score snapshots."""
     return db.scalars(
-        select(ExtractionRun)
-        .where(ExtractionRun.document_id == document_id, ExtractionRun.status != "failed")
-        .order_by(ExtractionRun.created_at.desc(), ExtractionRun.id.desc())
-        .limit(1)
+        select(ExtractionRun).where(
+            ExtractionRun.id == published_run_query(document_id).scalar_subquery(),
+            ExtractionRun.document_id == document_id,
+            ExtractionRun.status != "failed",
+        )
     ).first()
 
 

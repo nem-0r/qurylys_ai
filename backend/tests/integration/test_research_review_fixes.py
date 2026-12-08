@@ -211,7 +211,9 @@ def test_review3_verify_frozen_recomputes_code_hashes(
     final_ds = final_dataset(sf, tmp_path)
     cfg = make_config(sf, "R3")
     with sf.begin() as s:
-        config = freeze_config(s, cfg, FreezeInputs(dataset_id=final_ds))
+        config = freeze_config(
+            s, cfg, FreezeInputs(dataset_id=final_ds, protocol_profile="product_default")
+        )
         code = (config.freeze_manifest or {})["code"]
         assert "qurylys/evaluation/scoring.py" in code["files"]
         assert "qurylys/research/prompts/v1.py" in code["files"]
@@ -231,7 +233,11 @@ def test_review3_verify_frozen_recomputes_code_hashes(
     assert "code:qurylys/evaluation/aggregate.py" in diffs
     with pytest.raises(FreezeError, match="refused"), sf.begin() as s:  # stale caller hash
         freeze_config(
-            s, make_config(sf, "R3b"), FreezeInputs(scoring_sha256="0" * 64, dataset_id=final_ds)
+            s,
+            make_config(sf, "R3b"),
+            FreezeInputs(
+                scoring_sha256="0" * 64, dataset_id=final_ds, protocol_profile="product_default"
+            ),
         )
 
 
@@ -241,20 +247,31 @@ def test_review24_mutable_model_alias_refused_at_freeze(
     final_ds = final_dataset(sf, tmp_path)
     latest = make_config(sf, "R24", provider="ollama", model_id="qwen3:latest")
     with pytest.raises(FreezeError) as exc, sf.begin() as s:
-        freeze_config(s, latest, FreezeInputs(dataset_id=final_ds))
+        freeze_config(
+            s, latest, FreezeInputs(dataset_id=final_ds, protocol_profile="product_default")
+        )
     assert any("model_digest" in d for d in exc.value.details)
     hosted = make_config(sf, "R24h", provider="openai_compatible", model_id="gpt-mini")
     with pytest.raises(FreezeError) as exc, sf.begin() as s:
-        freeze_config(s, hosted, FreezeInputs(dataset_id=final_ds))
+        freeze_config(
+            s, hosted, FreezeInputs(dataset_id=final_ds, protocol_profile="product_default")
+        )
     assert any("mutable alias" in d for d in exc.value.details)
     pinned = make_config(
         sf, "R24p", provider="ollama", model_id="qwen3:latest", model_digest="sha256:" + "a" * 64
     )
     with sf.begin() as s:
-        assert freeze_config(s, pinned, FreezeInputs(dataset_id=final_ds)).status == "frozen"
+        assert (
+            freeze_config(
+                s, pinned, FreezeInputs(dataset_id=final_ds, protocol_profile="product_default")
+            ).status
+            == "frozen"
+        )
     implicit = make_config(sf, "R24i", params={"temperature": 0.0})  # implicit defaults
     with pytest.raises(FreezeError) as exc, sf.begin() as s:
-        freeze_config(s, implicit, FreezeInputs(dataset_id=final_ds))
+        freeze_config(
+            s, implicit, FreezeInputs(dataset_id=final_ds, protocol_profile="product_default")
+        )
     assert any("max_output_tokens" in d for d in exc.value.details)
 
 
@@ -428,7 +445,7 @@ def test_review25_pilot_analysis_needs_flag_and_final_needs_intact_freeze(
     assert out.is_pilot and out.manifest["analysis_kind"] == "pilot"
 
     with sf.begin() as s:
-        freeze_config(s, cfg, FreezeInputs(dataset_id=final_ds))
+        freeze_config(s, cfg, FreezeInputs(dataset_id=final_ds, protocol_profile="product_default"))
     final = make_run(sf, cfg, final_ds, "final")
     execute_run(sf, final, provider_factory=StubLlm(), ledger=DbLedgerWriter(sf), settings=NO_SLEEP)
     score_run(sf, final)

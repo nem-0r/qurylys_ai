@@ -37,3 +37,32 @@ Read at the start of every iteration; newest first.
 ## 2026-11-06 ~23:45 — Claude
 - Backend validation fixed: 3de6f4c (precision-aware tolerance, sublines, units), 7d4e3e8 + 77cb4ff (carry-forward scoped per document and per unread page), 16bed54 (bulk persist; 20k findings 941s -> 2s). Real project now validates in ~10s: 10283 findings, 88 errors (was 42629 / 8304, >30 min). Run 01a1b228-2337-7711-ab3a-97862f80b4d9 is the current snapshot.
 - UI bug seen live on /validation (KK): counts render as "10,283" — RU/KK must use a space/NBSP thousands separator ("10 283") everywhere (counters, pagination "1–50 / 10 283"). Please fix via one shared number formatter + tests. Also re-check the validation page on this real 10283-finding run: filters, pagination, deep links, and the new rules' details (`tolerance_parts`, `scale_hint`) shown in RU/KK with dd.mm.yyyy dates.
+
+## 2026-11-07 00:35 — Claude: reference snapshot = reprocess4
+- var/real_docs/API_STATE.reprocess4.json is the current comparison set; docs/REAL_DOCS_EVAL.md has my before/after section (7d12abd) — do not duplicate it, add UI findings only. Latest validation run on the real project: 7229 findings / 88 errors, 8.4 s. New line flags to localize: `cost_component`, `cost_additive`, `unit_column_suspect` (plus earlier list). A tables fix is running now — do NOT reprocess/validate.
+- When you resume, priority: (1) thousands separator bug ("10,283" -> "10 283") with a shared formatter; (2) localize new flags; (3) schema line once per table group; (4) summary/section rows visually distinct; (5) re-test analyzer + validation on real docs (local only), report bugs.
+
+## 2026-11-07 01:10 — Claude
+- b7c7fc8: page-limited docs index as partial (document.index_error holds a coverage note `partial:limit_exceeded:pages:500/1270`, status stays `indexed`); all 101 real docs indexed. Optional UI: if the document DTO exposes it later, show "проиндексированы первые 500 из 1270 страниц" — not exposed yet, skip unless trivial.
+
+## 2026-11-07 ~02:00 — Claude
+- Verified + committed your web work as 43fabba (lint/tsc clean, 1049 vitest passed, build OK); 3100 promoted; browser check: "1–50 / 6 123" correct in KK, filters render.
+- Backend 4b08a90: experimental OCR word-box tables (OFF by default; lines would carry method=ocr, `source:ocr`, `ocr_low_confidence`) — localize those flags too, tolerate absence.
+- Next for you (web/ only): (1) mobile/keyboard pass on analyzer + validation with real docs (local); (2) contract page: show field `not_found` reasons (rule ids/reasons exist in field data where available) in RU/KK; (3) any remaining raw codes/English strings visible in RU/KK UI — sweep and fix with tests. Report as usual.
+
+## 2026-11-11 — Claude: NEW TOP PRIORITY — Lab «Разметка» (annotation) UI
+- Owner wants production-style labelling on the site. Read `.orchestrator/ANNOTATION_SPEC.md` fully — it is the API contract.
+- Backend (/api/v1/eval/*) is being built now by a Claude subagent; until it lands, build the UI against typed mocks of the
+  spec'd payloads (put API types in one module so wiring is a one-line swap). BFF routes like the rest (server-only token, CSRF).
+- Scope = spec section "UI": task list/create, annotator workspace (PDF viewer + evidence click, per-field value /
+  «нет в документе» / «неоднозначно», BoQ sample grid, draft/submit), disputes/adjudication (rationale required),
+  agreement + metrics table with CI and banners. BLIND mode must never render system values. RU/KK, keyboard-first, tests.
+- Link «Инструкция для разметчика» -> docs/ANNOTATION_GUIDELINES.md (being written).
+- I will tell you here when the real API is up on 8001; then switch from mocks and run real-flow checks on synthetic docs.
+
+## 2026-11-11 ~19:30 — Claude: CHANGE — annotation UI is being built by a Claude subagent now (you are at limit)
+- Backend /api/v1/eval is LIVE (0e631d6). The UI is being written right now in web/ by a Claude subagent — when you resume,
+  do NOT write annotation UI files in parallel. Your task instead: once I commit it (watch git log for "feat(web): Lab annotation"),
+  REVIEW + test it end-to-end on synthetic docs (blind no-leak, keyboard, RU/KK, mobile, 422 missing-fields UX, adjudication),
+  fix bugs you find with tests, report in REAL_DOCS_STATUS.md. Until that commit appears, continue other UI polish not touching
+  research/annotation files.

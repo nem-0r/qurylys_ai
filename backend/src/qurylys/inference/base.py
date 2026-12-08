@@ -62,6 +62,7 @@ class LlmResponse(BaseModel):
     latency_ms: int
     cost_usd: Decimal | None = None
     provider_request_id: str | None = None
+    provider_model: str | None = None  # model name the provider reports serving (A7 run log)
 
 
 class LlmCallError(Exception):
@@ -79,6 +80,18 @@ class LlmCallError(Exception):
         # True when the request may have reached the provider and been billed (timeout after
         # send, 5xx, unreadable response). BudgetGuard then charges the pessimistic estimate.
         self.possibly_billed = possibly_billed
+
+
+class OutputModeFallbackRefusedError(LlmCallError):
+    """Strict output mode (research): the provider rejected the frozen output mode
+    (``json_schema``) and switching to ``json_object`` is forbidden because it would change the
+    treatment. This is NOT a model result (never scored as invalid JSON / schema error) and not
+    retryable: the research runner aborts the whole run with reason ``REASON``."""
+
+    REASON = "output_mode_fallback_refused"
+
+    def __init__(self, message: str, *, possibly_billed: bool = False) -> None:
+        super().__init__(message, kind=FailureKind.INFRA, possibly_billed=possibly_billed)
 
 
 class BudgetExceededError(LlmCallError):
@@ -103,6 +116,12 @@ class LedgerEntry(BaseModel):
     output_tokens: int | None = None
     cost_usd: Decimal | None = None
     latency_ms: int | None = None
+    # Per-attempt provider metadata (e.g. effective output mode). The research ledger stores it
+    # under ``config["output_mode"]`` of the existing JSONB column: no schema migration.
+    output_mode: dict[str, Any] | None = None
+    # Provider-reported identity of the response (request id, served model name); stored under
+    # ``config["provider_response"]`` of the same JSONB column.
+    provider_response: dict[str, Any] | None = None
 
 
 class LedgerWriter(Protocol):

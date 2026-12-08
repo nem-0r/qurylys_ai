@@ -10,6 +10,11 @@ import { AnalyzerDocument } from "./analyzer-page";
 import { line, pages } from "@/lib/boq-test-fixture";
 import type { ExtractedField } from "@/lib/api/types";
 import { api } from "@/lib/api/client";
+import { DisputeCard } from "./annotation-disputes";
+import { annotationApi } from "@/lib/api/annotation";
+import type { Dispute } from "@/lib/api/annotation-types";
+import { AnnotationWorkspace } from "./annotation-workspace";
+import { annotationCopy } from "@/lib/annotation-copy";
 
 const pdf = vi.hoisted(() => ({ getDocument: vi.fn(), getPage: vi.fn(), render: vi.fn(), destroy: vi.fn(), cancel: vi.fn() }));
 vi.mock("pdfjs-dist", () => ({ GlobalWorkerOptions: {}, getDocument: pdf.getDocument }));
@@ -492,6 +497,102 @@ describe("annotation evidence picking", () => {
     await fire(el, "pointerdown", 150, 200); await fire(el, "pointermove", 50, 80); await fire(el, "pointerup", 50, 80);
     expect(onPick).toHaveBeenLastCalledWith({ page: 1, bbox: [50, 80, 150, 200], pageWidth: 600, pageHeight: 800 });
   });
+  it.each([
+    [100, 100, 100, 200],
+    [100, 100, 200, 100],
+    [100.01, 100, 100.04, 200],
+    [-50, 100, -10, 200],
+  ])("keeps zero-area drag (%s, %s) to (%s, %s) as page-only evidence", async (x0, y0, x1, y1) => {
+    const onPick = vi.fn();
+    await show({ evidence: undefined, onPick });
+    const el = await layer();
+    await fire(el, "pointerdown", x0, y0);
+    await fire(el, "pointerup", x1, y1);
+    expect(onPick).toHaveBeenCalledExactlyOnceWith({ page: 1, pageWidth: 600, pageHeight: 800 });
+    expect(el.querySelector(".pdf-highlight")).toBeNull();
+  });
+  it.each(["next", "zoomIn"] as const)("discards a drag after %s changes the painted page", async (control) => {
+    const onPick = vi.fn();
+    await show({ evidence: undefined, onPick });
+    await fire(await layer(), "pointerdown", 50, 80);
+    await click(dictionaries.ru.pdf[control]);
+    const fresh = await layer();
+    expect(fresh.querySelector(".pdf-highlight")).toBeNull();
+    await fire(fresh, "pointerup", 150, 200);
+    expect(onPick).not.toHaveBeenCalled();
+    // A new gesture on the new paint still works.
+    await fire(fresh, "pointerdown", 50, 80);
+    await fire(fresh, "pointerup", 150, 200);
+    expect(onPick).toHaveBeenCalledTimes(1);
+  });
+  it.each(["ru", "kk"] as const)("discards evidence gestures when the active annotation unit changes in %s", async (locale) => {
+    const onPick = vi.fn();
+    await show({ evidence: undefined, onPick, pickKey: "customer|" }, locale);
+    await fire(await layer(), "pointerdown", 50, 80);
+    await show({ evidence: undefined, onPick, pickKey: "contractor|" }, locale);
+    const fresh = await layer();
+    await fire(fresh, "pointerup", 150, 200);
+    expect(onPick).not.toHaveBeenCalled();
+    await fire(fresh, "pointerdown", 50, 80);
+    await show({ evidence: undefined, onPick, pickKey: "contractor|" }, locale);
+    await fire(await layer(), "pointerup", 150, 200);
+    expect(onPick).toHaveBeenCalledExactlyOnceWith({ page: 1, bbox: [50, 80, 150, 200], pageWidth: 600, pageHeight: 800 });
+  });
+  it.each(["gesture", "preview"] as const)("clears %s when picking is disabled and re-enabled", async (state) => {
+    const onPick = vi.fn();
+    const props = { evidence: undefined, onPick, pickKey: "customer|" };
+    await show(props);
+    const el = await layer();
+    await fire(el, "pointerdown", 50, 80);
+    if (state === "preview") await fire(el, "pointerup", 150, 200);
+    onPick.mockClear();
+    await show({ ...props, onPick: undefined });
+    expect(container.querySelector('[data-testid="pdf-pick-layer"]')).toBeNull();
+    await show(props);
+    const fresh = await layer();
+    expect(fresh.querySelector(".pdf-highlight")).toBeNull();
+    await fire(fresh, "pointerup", 150, 200);
+    expect(onPick).not.toHaveBeenCalled();
+    await fire(fresh, "pointerdown", 50, 80);
+    await fire(fresh, "pointerup", 150, 200);
+    expect(onPick).toHaveBeenCalledTimes(1);
+  });
+  it("hides a picked rectangle belonging to another annotation unit", async () => {
+    const onPick = vi.fn();
+    await show({ evidence: undefined, onPick, pickKey: "quantity|p1:r1" });
+    const el = await layer();
+    await fire(el, "pointerdown", 50, 80);
+    await fire(el, "pointerup", 150, 200);
+    expect(el.querySelector(".pdf-highlight")).not.toBeNull();
+    await show({ evidence: undefined, onPick, pickKey: "quantity|p1:r2" });
+    expect((await layer()).querySelector(".pdf-highlight")).toBeNull();
+  });
+  it("cancels a drag when pointer capture is lost", async () => {
+    const onPick = vi.fn();
+    await show({ evidence: undefined, onPick });
+    const el = await layer();
+    await fire(el, "pointerdown", 50, 80);
+    await fire(el, "lostpointercapture", 100, 150);
+    await fire(el, "pointerup", 150, 200);
+    expect(onPick).not.toHaveBeenCalled();
+  });
+  it("keeps a second pointer from replacing or completing the active drag", async () => {
+    const onPick = vi.fn();
+    await show({ evidence: undefined, onPick });
+    const el = await layer();
+    const point = async (type: string, pointerId: number, x: number, y: number) => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 });
+      Object.defineProperty(event, "pointerId", { value: pointerId });
+      await act(async () => { el.dispatchEvent(event); });
+    };
+    await point("pointerdown", 1, 50, 80);
+    await point("pointerdown", 2, 200, 300);
+    await point("pointermove", 2, 300, 400);
+    await point("pointerup", 2, 300, 400);
+    expect(onPick).not.toHaveBeenCalled();
+    await point("pointerup", 1, 150, 200);
+    expect(onPick).toHaveBeenCalledExactlyOnceWith({ page: 1, bbox: [50, 80, 150, 200], pageWidth: 600, pageHeight: 800 });
+  });
   it("reports the current page after navigation", async () => {
     const onPageChange = vi.fn();
     await show({ evidence: undefined, onPick: vi.fn(), onPageChange });
@@ -499,4 +600,192 @@ describe("annotation evidence picking", () => {
     await click(dictionaries.ru.pdf.next);
     expect(onPageChange).toHaveBeenLastCalledWith(2);
   });
+});
+
+// Annotation wire evidence stores points but no page dimensions.
+it.each(["ru", "kk"] as const)("highlights annotation source bounds using loaded PDF dimensions (%s)", async (locale) => {
+  await show({ evidence: undefined, sourcePage: 1, sourceBbox: [10, 20, 100, 40], selectionKey: 1 }, locale);
+  const highlight = container.querySelector<HTMLElement>(".pdf-highlight");
+  expect(highlight).not.toBeNull();
+  expect(highlight!.style.left).toBe("10px");
+  expect(highlight!.style.top).toBe("20px");
+  await show({ evidence: undefined, sourcePage: 1, selectionKey: 2 }, locale);
+  expect(container.querySelector(".pdf-highlight")).toBeNull();
+});
+
+it("scales annotation bounds with the actual original size and zoom", async () => {
+  pdf.getPage.mockImplementation(async () => ({ getViewport: ({ scale }: { scale: number }) => ({ width: 300 * scale, height: 400 * scale }), render: pdf.render }));
+  const props = { evidence: undefined, sourcePage: 2, sourceBbox: [10, 20, 100, 40] as const, selectionKey: 1 };
+  await show(props);
+  expect(pageNumber()).toBe("Страница 2");
+  expect(container.querySelector<HTMLElement>(".pdf-highlight")!.style.left).toBe("20px");
+  await click(dictionaries.ru.pdf.zoomIn);
+  expect(container.querySelector<HTMLElement>(".pdf-highlight")!.style.left).toBe("25px");
+});
+it("rejects annotation bounds outside the original instead of drawing them", async () => {
+  await show({ evidence: undefined, sourcePage: 1, sourceBbox: [10, 20, 601, 40] });
+  expect(container.querySelector(".pdf-highlight")).toBeNull();
+  expect(container.textContent).toContain(dictionaries.ru.pdf.invalidEvidence);
+});
+
+
+describe("annotation visible-page readiness", () => {
+  it("reports no attachable page until loading and painting finish", async () => {
+    const load = deferred<{ numPages: number; getPage: typeof pdf.getPage }>();
+    const paint = deferred<void>();
+    pdf.getDocument.mockImplementationOnce(() => ({ promise: load.promise, destroy: pdf.destroy }));
+    pdf.render.mockImplementation(() => ({ promise: paint.promise, cancel: pdf.cancel }));
+    const onPageChange = vi.fn();
+    await show({ evidence: undefined, onPageChange });
+    expect(onPageChange).toHaveBeenLastCalledWith(null);
+    await act(async () => load.resolve({ numPages: 3, getPage: pdf.getPage }));
+    expect(onPageChange).toHaveBeenLastCalledWith(null);
+    await act(async () => paint.resolve());
+    expect(onPageChange).toHaveBeenLastCalledWith(1);
+  });
+  it("revokes the previous page during navigation, failure and original replacement", async () => {
+    const onPageChange = vi.fn();
+    await show({ evidence: undefined, onPageChange });
+    expect(onPageChange).toHaveBeenLastCalledWith(1);
+    const paint = deferred<void>();
+    pdf.render.mockImplementationOnce(() => ({ promise: paint.promise, cancel: pdf.cancel }));
+    await click(dictionaries.ru.pdf.next);
+    expect(onPageChange).toHaveBeenLastCalledWith(null);
+    await act(async () => paint.reject(new Error("Synthetic failed paint")));
+    expect(onPageChange).toHaveBeenLastCalledWith(null);
+    const load = deferred<{ numPages: number; getPage: typeof pdf.getPage }>();
+    pdf.getDocument.mockImplementationOnce(() => ({ promise: load.promise, destroy: pdf.destroy }));
+    await show({ evidence: undefined, fileUrl: "blob:replacement", onPageChange });
+    expect(onPageChange).toHaveBeenLastCalledWith(null);
+    await act(async () => load.resolve({ numPages: 3, getPage: pdf.getPage }));
+    expect(onPageChange).toHaveBeenLastCalledWith(1);
+    await act(async () => root.render(null));
+    expect(onPageChange).toHaveBeenLastCalledWith(null);
+  });
+});
+
+it.each(["ru", "kk"] as const)("workspace only attaches a page painted by the actual viewer (%s)", async (locale) => {
+  const load = deferred<{ numPages: number; getPage: typeof pdf.getPage }>();
+  pdf.getDocument.mockImplementationOnce(() => ({ promise: load.promise, destroy: pdf.destroy }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(["annotation-form", "t-ready", "d-ready", "Synthetic", "A"], {
+    task_id: "t-ready", document_id: "d-ready", schema: "contract_v1", mode: "blind", guideline_version: "ag-1",
+    fields: [{ name: "customer", value_type: "party", scored: true }], labels: [], submitted: false, system: null,
+  });
+  client.setQueryData(["document", "d-ready"], { id: "d-ready", filename_original: "synthetic.pdf" });
+  const copy = annotationCopy(locale);
+  const attach = () => [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.startsWith(copy.evidenceAttachPage))!;
+  try {
+    await act(async () => root.render(createElement(LocalePreview, { locale }, createElement(QueryClientProvider, { client }, createElement(AnnotationWorkspace, {
+      taskId: "t-ready", documentId: "d-ready", annotator: "Synthetic", role: "A",
+    })))));
+    await act(async () => container.querySelector<HTMLInputElement>('[data-unit="customer|"]')!.focus());
+    expect(attach().disabled).toBe(true);
+    await act(async () => load.resolve({ numPages: 3, getPage: pdf.getPage }));
+    expect(attach().disabled).toBe(false);
+    await act(async () => attach().click());
+    expect(container.querySelector(".ann-evidence .ann-chip")?.textContent).toContain(`${copy.evidencePage} 1`);
+    const paint = deferred<void>();
+    pdf.render.mockImplementationOnce(() => ({ promise: paint.promise, cancel: pdf.cancel }));
+    await click(dictionaries[locale].pdf.next);
+    expect(attach().disabled).toBe(true);
+    await act(async () => attach().click());
+    expect(container.querySelector(".ann-evidence .ann-chip")?.textContent).toContain(`${copy.evidencePage} 1`);
+    await act(async () => paint.reject(new Error("Synthetic paint failure")));
+    expect(attach().disabled).toBe(true);
+    // Retry the original; the viewer returns to page 1 only after a new paint.
+    await act(async () => [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === dictionaries[locale].pdf.retry)!.click());
+    expect(attach().disabled).toBe(false);
+    await click(dictionaries[locale].pdf.next);
+    await act(async () => attach().click());
+    expect(container.querySelector(".ann-evidence .ann-chip")?.textContent).toContain(`${copy.evidencePage} 2`);
+  } finally {
+    await act(async () => root.render(null)); client.clear();
+  }
+});
+
+it.each(["ru", "kk"] as const)("workspace does not transfer an in-flight PDF gesture to another field (%s)", async (locale) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(["annotation-form", "t-owner", "d-owner", "Synthetic", "A"], {
+    task_id: "t-owner", document_id: "d-owner", schema: "contract_v1", mode: "blind", guideline_version: "ag-1",
+    fields: ["customer", "contractor"].map((name) => ({ name, value_type: "party", scored: true })), labels: [], submitted: false, system: null,
+  });
+  client.setQueryData(["document", "d-owner"], { id: "d-owner", filename_original: "synthetic.pdf" });
+  const focus = (name: string) => act(async () => container.querySelector<HTMLInputElement>(`[data-unit="${name}|"]`)!.focus());
+  const fire = (el: Element, type: string) => act(async () => { el.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: type === "pointerdown" ? 50 : 150, clientY: type === "pointerdown" ? 80 : 200, button: 0 })); });
+  try {
+    await act(async () => root.render(createElement(LocalePreview, { locale }, createElement(QueryClientProvider, { client }, createElement(AnnotationWorkspace, {
+      taskId: "t-owner", documentId: "d-owner", annotator: "Synthetic", role: "A",
+    })))));
+    await focus("customer");
+    const layer = container.querySelector<HTMLElement>('[data-testid="pdf-pick-layer"]')!;
+    layer.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 800, right: 600, bottom: 800, x: 0, y: 0, toJSON: () => ({}) });
+    await fire(layer, "pointerdown");
+    await focus("contractor");
+    // Returning to the original field must not revive the cancelled gesture.
+    await focus("customer");
+    await fire(layer, "pointerup");
+    expect(container.querySelector(".ann-evidence .ann-chip")?.textContent).toBe(annotationCopy(locale).evidenceNone);
+    await fire(layer, "pointerdown");
+    await fire(layer, "pointerup");
+    expect(container.querySelector(".ann-evidence .ann-chip")?.textContent).toContain(annotationCopy(locale).evidenceBbox);
+  } finally {
+    await act(async () => root.render(null)); client.clear();
+  }
+});
+
+
+it.each(["ru", "kk"] as const)("submitted workspace keeps PDF navigation without offering evidence picks (%s)", async (locale) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(["annotation-form", "t-lock", "d-lock", "Synthetic", "A"], {
+    task_id: "t-lock", document_id: "d-lock", schema: "contract_v1", mode: "blind", guideline_version: "ag-1",
+    fields: [{ name: "customer", value_type: "party", scored: true }], labels: [], submitted: true, system: null,
+  });
+  client.setQueryData(["document", "d-lock"], { id: "d-lock", filename_original: "synthetic.pdf" });
+  try {
+    await act(async () => root.render(createElement(LocalePreview, { locale }, createElement(QueryClientProvider, { client }, createElement(AnnotationWorkspace, {
+      taskId: "t-lock", documentId: "d-lock", annotator: "Synthetic", role: "A",
+    })))));
+    expect(pageNumber()).toBe(`${dictionaries[locale].pdf.page} 1`);
+    expect(container.querySelector('[data-testid="pdf-pick-layer"]')).toBeNull();
+    await click(dictionaries[locale].pdf.next);
+    expect(pageNumber()).toBe(`${dictionaries[locale].pdf.page} 2`);
+  } finally {
+    await act(async () => root.render(null)); client.clear();
+  }
+});
+
+
+it.each(["ru", "kk"] as const)("actual dispute PDF navigation never submits the adjudication (%s)", async (locale) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(["document", "d-navigation"], { id: "d-navigation", filename_original: "synthetic.pdf" });
+  const send = vi.spyOn(annotationApi, "adjudicate").mockRejectedValue(new Error("Unexpected decision"));
+  const dispute: Dispute = {
+    unit: { document_id: "d-navigation", field_name: "contract_number", line_key: "" },
+    a: { id: "label-a", document_id: "d-navigation", annotator: "Synthetic A", role: "A", field_name: "contract_number", line_key: "", flag: "value", raw_value: "SYNTHETIC-1", canonical_value: "SYNTHETIC-1", evidence: { page_no: 1 }, mode: "blind", guideline_version: "ag-1", rationale: null, comment: null, supersedes_id: null, submitted: true, created_at: "2026-11-11T10:00:00Z" },
+    b: null,
+  };
+  const copy = annotationCopy(locale);
+  const button = (text: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
+  try {
+    await act(async () => root.render(createElement(LocalePreview, { locale }, createElement(QueryClientProvider, { client }, createElement(DisputeCard, { taskId: "t-navigation", dispute, filename: "synthetic.pdf", adjudicator: "Synthetic arbiter" })))));
+    await act(async () => button(copy.takeA).click());
+    const rationale = container.querySelector<HTMLTextAreaElement>('[name="rationale"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(rationale, "Synthetic source verified");
+      rationale.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => container.querySelector<HTMLButtonElement>(".ann-side button")!.click());
+    expect(container.querySelector("form form")).toBeNull();
+    const input = container.querySelector<HTMLInputElement>('[name="pdf-page"]')!;
+    expect(input.disabled).toBe(false);
+    input.value = "3";
+    await act(async () => input.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(pageNumber()).toBe(`${dictionaries[locale].pdf.page} 3`);
+    expect(send).not.toHaveBeenCalled();
+    expect(rationale.value).toBe("Synthetic source verified");
+    expect(button(copy.adjudicate).disabled).toBe(false);
+  } finally {
+    await act(async () => root.render(null)); client.clear();
+  }
 });

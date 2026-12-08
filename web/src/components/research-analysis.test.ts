@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/api/client";
-import type { ResearchAnalysis } from "@/lib/api/research-types";
+import type { AnalysisContrast, ResearchAnalysis } from "@/lib/api/research-types";
 import { analysisMissing, ResearchAnalysisPanel, ResearchAnalysisResults } from "./research-analysis";
 
 const accuracy = { analysis_variant: "ALL", doc_type: "contract", condition: "RU_S", field_name: "__macro__", n_docs: "2", accuracy: "0.123456789012", ci_low: "0", ci_high: "0.246913578024" };
@@ -35,6 +35,11 @@ describe("persisted research results", () => {
   it("shows the actual server decision for a final without calculating significance", () => {
     const html = visible({ ...analysis, is_pilot: false, label: "FINAL", contrasts: [{ ...contrast, decision: "not_supported", p_holm: "0.000000000001" }] });
     expect(html).toContain("FINAL"); expect(html).toContain("Гипотеза не поддержана"); expect(html).not.toContain("Гипотеза поддержана");
+  });
+  it("reads the thesis_v1 p_holm_exploratory column when p_holm is absent", () => {
+    const thesisRow: AnalysisContrast = { ...contrast, decision: "not_supported", p_holm_exploratory: "0.0424242424242" }; delete thesisRow.p_holm;
+    const html = visible({ ...analysis, is_pilot: false, label: "FINAL", contrasts: [thesisRow] });
+    expect(html).toContain("<td>0.0424242424242</td>");
   });
   it("includes provenance and all exact rows/seeds in escaped JSON without mutating the snapshot", () => {
     const value = { ...analysis, label: "<script>alert(1)</script>" };

@@ -150,7 +150,9 @@ export interface AnalysisContrast {
   B: string;
   bootstrap_seed: string;
   p_boot: string;
-  p_holm: string;
+  /** product_default exports; thesis_v1 renames the column to p_holm_exploratory. */
+  p_holm?: string;
+  p_holm_exploratory?: string;
   decision: string;
   n_docs: string;
   n_neg: string;

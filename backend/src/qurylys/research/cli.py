@@ -1,13 +1,22 @@
 """`qurylys-research`: operator CLI for the Path A research pipeline.
 
-    import-dataset <dir> | validate <dataset> [--freeze] | freeze <config.json>
+    import-dataset <dir> | validate <dataset> [--profile P] [--freeze] | freeze <config.json>
     run <config_id> --kind pilot|final --provider mock|ollama|hosted [--dataset D] [--dry-run]
     status <run_id> | score <run_id> | analyze <run_id> | export <run_id>
+    protocol list | protocol show <profile_id>
+
+Protocol profile (research.protocol): `thesis_v1` (submitted A7 protocol) or
+`product_default` (current behaviour, the default). Select it with `--profile` on `validate`
+and with "protocol_profile" in the config JSON given to `freeze` (REQUIRED when the config is
+bound to a final dataset; it is also stored on the draft as params.protocol_profile); the
+freeze manifest records the profile id and content hash, and runs/analyses of that config
+follow it.
 
 Exit codes: 0 ok, 1 domain refusal / invalid dataset, 2 usage or safety refusal.
 """
 
 import argparse
+import csv
 import json
 import platform
 import sys
@@ -23,11 +32,16 @@ from sqlalchemy.orm import Session, sessionmaker
 
 import qurylys.db.models  # noqa: F401  (full metadata before any mapper is used)
 from qurylys.core.config import Settings, get_settings
-from qurylys.db.research_models import ExperimentConfig, ResearchDataset, SampleVariant
+from qurylys.db.research_models import (
+    ExperimentConfig,
+    ResearchDataset,
+    SampleVariant,
+)
 from qurylys.evaluation.aggregate import ANALYSIS_VERSION
 from qurylys.evaluation.normalize import NORMALIZATION_VERSION
 from qurylys.evaluation.scoring import SCORING_VERSION
 from qurylys.inference.base import ModelConfig
+from qurylys.inference.token_estimate import estimate_call_tokens
 from qurylys.research import experiments as svc
 from qurylys.research.analysis import run_analysis
 from qurylys.research.coverage import format_coverage_table
@@ -45,6 +59,16 @@ from qurylys.research.invocation import DEFAULT_RETRY, invocation_config
 from qurylys.research.ledger import DbLedgerWriter
 from qurylys.research.plan import build_call_plan, render_prompt
 from qurylys.research.prompts import build_output_schema, build_template, validate_output
+from qurylys.research.protocol import (
+    DEFAULT_PROFILE_ID,
+    PROFILES,
+    THESIS_ERROR_LABELS,
+    UnknownProfileError,
+    get_profile,
+    profile_for_config,
+    run_problems,
+    unadjusted_ci_decision,
+)
 from qurylys.research.providers import (
     PROVIDER_FOR_KIND,
     ProviderFactory,
@@ -127,18 +151,24 @@ def _agreement_table(agreement: dict[str, FieldAgreement]) -> str:
 
 
 def cmd_validate(sf: sessionmaker[Session], a: argparse.Namespace) -> int:
+    profile = _profile(a.profile)
     with sf.begin() as s:
         ds = resolve_dataset(s, a.dataset)
-        report = validate_dataset(s, ds.id)
+        report = validate_dataset(s, ds.id, profile=profile)
         coverage = dataset_coverage(s, ds.id)
         _emit(
             {
                 "dataset_id": str(ds.id),
+                "protocol_profile": {"id": profile.id, "sha256": profile.sha256},
                 "ok": report.ok,
                 "counts": report.counts,
                 "issues": [
                     {"code": i.code, "message": i.message, "sample": i.sample_ref}
                     for i in report.issues
+                ],
+                "warnings": [
+                    {"code": i.code, "message": i.message, "sample": i.sample_ref}
+                    for i in report.warnings
                 ],
                 "coverage": coverage,
                 "agreement": {
@@ -150,9 +180,16 @@ def cmd_validate(sf: sessionmaker[Session], a: argparse.Namespace) -> int:
         print(format_coverage_table(coverage), file=sys.stderr)
         print(_agreement_table(report.agreement), file=sys.stderr)
         if report.ok and a.freeze:
-            freeze_dataset(s, ds.id)
+            freeze_dataset(s, ds.id, profile=profile)
             print(f"dataset {ds.id} frozen", file=sys.stderr)
         return 0 if report.ok else 1
+
+
+def _profile(profile_id: str | None) -> Any:
+    try:
+        return get_profile(profile_id)
+    except UnknownProfileError as exc:
+        raise CliError(str(exc), 2) from exc
 
 
 def software_versions() -> dict[str, Any]:
@@ -173,7 +210,16 @@ def cmd_freeze(sf: sessionmaker[Session], a: argparse.Namespace) -> int:
     except (OSError, ValueError, KeyError) as exc:
         raise CliError(f"invalid config file: {exc!r}", 2) from exc
     version = spec.get("prompt_version", "v1")
+    # Not stated = None: the freeze then uses the draft's profile, else product_default, and
+    # refuses a config bound to a final dataset (protocol_profile_required_for_final).
+    stated = spec.get("protocol_profile")
+    profile_id = _profile(stated).id if stated is not None else None
+    # Lineage (audit 6a-12): a final config names the pilot config it was derived from, so
+    # pilot-level checks (e.g. output-mode fallback) follow the chain.
+    derived = spec.get("derived_from")
+    derived_from_id = _uuid(str(derived), "derived_from") if derived is not None else None
     with sf.begin() as s:
+        bound_ds = resolve_dataset(s, spec["dataset"]) if spec.get("dataset") else None
         existing = s.scalar(
             select(ExperimentConfig).where(
                 ExperimentConfig.name == name,
@@ -199,24 +245,45 @@ def cmd_freeze(sf: sessionmaker[Session], a: argparse.Namespace) -> int:
                 budget_cap_usd=Decimal(str(cap)) if cap is not None else None,
                 repetitions=int(spec.get("repetitions", 3)),
                 bootstrap_resamples=int(spec.get("bootstrap_resamples", 2000)),
+                protocol_profile=profile_id,
+                # gap #4: the bound dataset's glossary is part of the frozen config
+                glossary_id=bound_ds.glossary_id if bound_ds is not None else None,
+                derived_from_id=derived_from_id,
+            )
+        elif derived_from_id is not None and existing.derived_from_id != derived_from_id:
+            raise CliError(
+                f"config {existing.id} already exists with derived_from "
+                f"{existing.derived_from_id}; give the derived config a new name",
+                2,
             )
         if existing.frozen_at is None:
-            dataset_id = resolve_dataset(s, spec["dataset"]).id if spec.get("dataset") else None
             freeze_config(
                 s,
                 existing.id,
                 FreezeInputs(
-                    dataset_id=dataset_id,
+                    dataset_id=bound_ds.id if bound_ds is not None else None,
                     software_versions=software_versions(),
                     frozen_by=spec.get("frozen_by", "researcher"),
+                    protocol_profile=profile_id,
                 ),
             )
-        _emit({"config_id": str(existing.id), "freeze_sha256": existing.freeze_sha256})
+        recorded = (existing.freeze_manifest or {}).get("protocol") or {}
+        _emit(
+            {
+                "config_id": str(existing.id),
+                "freeze_sha256": existing.freeze_sha256,
+                "protocol_profile": {"id": recorded.get("id"), "sha256": recorded.get("sha256")},
+            }
+        )
     return 0
 
 
 def _estimate(
-    sf: sessionmaker[Session], config: ExperimentConfig, dataset_id: Any, settings: Settings
+    sf: sessionmaker[Session],
+    config: ExperimentConfig,
+    dataset_id: Any,
+    settings: Settings,
+    kind: str = "final",
 ) -> dict[str, Any]:
     with sf() as s:
         refs = load_variant_refs(s, dataset_id)
@@ -237,10 +304,16 @@ def _estimate(
             call.variant.doc_type,
             texts[call.variant.variant_id],
         )
-        in_tokens += (len(r.system) + len(r.user) + len(json.dumps(r.json_schema))) / 3
+        in_tokens += estimate_call_tokens(
+            r.system, r.user, json.dumps(r.json_schema, ensure_ascii=False), 0
+        )[0]
         per_type[call.variant.doc_type] = per_type.get(call.variant.doc_type, 0) + 1
     max_out = int((config.params or {}).get("max_output_tokens", 2048))
     out_tokens = float(max_out * len(plan))  # upper bound: every call fills the output cap
+    try:
+        profile = profile_for_config(config)
+    except UnknownProfileError as exc:
+        raise CliError(str(exc), 1) from exc
     price = settings.llm_prices.get(config.model_id)
     cost: str
     if price is None:
@@ -253,12 +326,18 @@ def _estimate(
         cost = f"{usd:.4f} USD (estimate)"
     return {
         "dry_run": True,
+        "protocol_profile": profile.id,
+        "protocol_problems": run_problems(profile, kind, len(plan)),
         "planned_calls": len(plan),
         "calls_by_doc_type": per_type,
         "repetitions": config.repetitions,
         "est_input_tokens": round(in_tokens),
         "est_output_tokens_upper_bound": round(out_tokens),
-        "heuristic": "tokens = chars/3; output = max_output_tokens per call",
+        "heuristic": (
+            "input = inference.token_estimate.estimate_call_tokens (script-aware, conservative: "
+            "Cyrillic/digits 1.5 chars/token, Latin 4, +64 overhead); "
+            "output = max_output_tokens per call"
+        ),
         "est_cost": cost,
     }
 
@@ -279,9 +358,12 @@ def cmd_run(
             if not bound:
                 raise CliError("--dataset is required (config is not bound to a dataset)", 2)
             dataset_id = uuid.UUID(bound["dataset_id"])
+        dataset_kind = s.scalar(
+            select(ResearchDataset.kind).where(ResearchDataset.id == dataset_id)
+        )
         s.expunge_all()
     if a.dry_run:
-        _emit(_estimate(sf, config, dataset_id, settings))
+        _emit(_estimate(sf, config, dataset_id, settings, a.kind))
         return 0
     ledger = DbLedgerWriter(sf)
     if override is not None:
@@ -289,7 +371,12 @@ def cmd_run(
     else:
         try:
             factory = build_provider_factory(
-                config, a.provider, settings, ledger, confirmed_hosted=a.i_confirm_hosted
+                config,
+                a.provider,
+                settings,
+                ledger,
+                confirmed_hosted=a.i_confirm_hosted,
+                dataset_kind=dataset_kind,
             )
         except ProviderRefusedError as exc:
             raise CliError(exc.message, 2) from exc
@@ -331,15 +418,92 @@ def cmd_analyze(sf: sessionmaker[Session], a: argparse.Namespace, *, persist: bo
         bootstrap_resamples=getattr(a, "bootstrap_resamples", None),
         pilot=a.pilot,
     )
+    # the profile run_analysis actually used (incl. a warned pilot fallback)
+    extra = write_protocol_exports(Path(out.out_dir), out.profile_id, pilot=out.is_pilot)
     _emit(
         {
             "is_pilot": out.is_pilot,
+            "protocol_profile": out.profile_id,
+            "protocol_exports": extra,
             "out_dir": str(out.out_dir),
             "analysis_run_ids": [str(i) for i in out.analysis_run_ids],
             "row_counts": out.manifest["row_counts"],
             "warnings": list(out.warnings),
         }
     )
+    return 0
+
+
+ERROR_LABELS_CSV = "error_categories_labelled.csv"
+THESIS_CONTRASTS_CSV = "contrasts_thesis_v1.csv"
+
+
+def write_protocol_exports(out_dir: Path, profile_id: str, *, pilot: bool) -> list[str]:
+    """Auxiliary CSVs next to the ANALYSIS_PLAN exports (they are derived from them and are not
+    listed in manifest.json):
+
+    - error_categories_labelled.csv: error_categories.csv + ``error_label`` (thesis taxonomy
+      display name; stored codes are unchanged).
+    - contrasts_thesis_v1.csv (thesis_v1 only): contrasts.csv with ``decision_thesis`` from the
+      UNADJUSTED 95 % percentile CI for primary rows and ``p_holm`` renamed
+      ``p_holm_exploratory`` (Holm is an exploratory secondary output under thesis_v1)."""
+    written: list[str] = []
+    src = out_dir / "error_categories.csv"
+    if src.is_file():
+        with src.open(encoding="utf-8", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+            fields = [*(rows[0].keys() if rows else []), "error_label"]
+        with (out_dir / ERROR_LABELS_CSV).open("w", encoding="utf-8", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=fields, lineterminator="\n")
+            w.writeheader()
+            for r in rows:
+                w.writerow({**r, "error_label": THESIS_ERROR_LABELS[r["error_category"]]})
+        written.append(ERROR_LABELS_CSV)
+    src = out_dir / "contrasts.csv"
+    if PROFILES[profile_id].primary_decision == "unadjusted_ci" and src.is_file():
+        with src.open(encoding="utf-8", newline="") as fh:
+            rows = list(csv.DictReader(fh))
+        fields = [
+            "p_holm_exploratory" if f == "p_holm" else f
+            for f in (rows[0].keys() if rows else ["p_holm"])
+        ] + ["decision_thesis"]
+
+        def num(v: str) -> float | None:
+            return float(v) if v not in ("", None) else None
+
+        with (out_dir / THESIS_CONTRASTS_CSV).open("w", encoding="utf-8", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=fields, lineterminator="\n")
+            w.writeheader()
+            for r in rows:
+                out = {("p_holm_exploratory" if k == "p_holm" else k): v for k, v in r.items()}
+                if r.get("family") != "primary":
+                    out["decision_thesis"] = ""
+                elif pilot:
+                    out["decision_thesis"] = "pilot_not_confirmatory"
+                else:
+                    out["decision_thesis"] = unadjusted_ci_decision(
+                        r["contrast_id"],
+                        num(r["estimate_pp"]),
+                        num(r["ci_low_pp"]),
+                        num(r["ci_high_pp"]),
+                    )
+                w.writerow(out)
+        written.append(THESIS_CONTRASTS_CSV)
+    return written
+
+
+def cmd_protocol(a: argparse.Namespace) -> int:
+    if a.action == "list":
+        _emit(
+            [
+                {"id": p.id, "version": p.version, "status": p.status, "sha256": p.sha256}
+                for p in PROFILES.values()
+            ]
+        )
+        return 0
+    if not a.profile_id:
+        raise CliError("protocol show needs a profile id", 2)
+    _emit(_profile(a.profile_id).manifest_block())
     return 0
 
 
@@ -350,6 +514,12 @@ def build_parser() -> argparse.ArgumentParser:
     v = sub.add_parser("validate")
     v.add_argument("dataset")
     v.add_argument("--freeze", action="store_true", help="freeze the dataset if valid")
+    v.add_argument(
+        "--profile",
+        choices=tuple(PROFILES),
+        default=DEFAULT_PROFILE_ID,
+        help="protocol profile to validate against (default: product_default)",
+    )
     sub.add_parser("freeze").add_argument("config", help="config JSON file")
     r = sub.add_parser("run")
     r.add_argument("config_id")
@@ -360,6 +530,9 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--i-confirm-hosted", action="store_true")
     r.add_argument("--max-calls", type=int)
     r.add_argument("--resume", help="resume an existing run id instead of creating one")
+    pr = sub.add_parser("protocol", help="list / show research protocol profiles")
+    pr.add_argument("action", choices=("list", "show"))
+    pr.add_argument("profile_id", nargs="?")
     for name in ("status", "score"):
         sub.add_parser(name).add_argument("run_id")
     for name in ("analyze", "export"):
@@ -404,6 +577,8 @@ def main(
                 return cmd_analyze(sf, args, persist=True)
             case "export":
                 return cmd_analyze(sf, args, persist=False)
+            case "protocol":
+                return cmd_protocol(args)
     except CliError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return exc.code

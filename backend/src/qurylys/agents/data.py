@@ -22,9 +22,9 @@ from qurylys.db.models import (
     ExtractedField,
     FieldEvidence,
     FieldReview,
-    ProcessingJob,
     ValidationFinding,
 )
+from qurylys.db.published_runs import published_run_query
 from qurylys.documents import review as review_service
 from qurylys.retrieval.chunking import Corpus
 from qurylys.retrieval.embedder import Embedder
@@ -205,12 +205,7 @@ class SqlAgentData:
         doc_uuid = _as_uuid(document_id)
         if doc_uuid is None or self._get_document(s, document_id) is None:
             return []
-        run_id = s.scalar(
-            select(ProcessingJob.current_run_id)
-            .where(ProcessingJob.document_id == doc_uuid, ProcessingJob.current_run_id.is_not(None))
-            .order_by(ProcessingJob.created_at.desc(), ProcessingJob.id.desc())
-            .limit(1)
-        )
+        run_id = s.scalar(published_run_query(doc_uuid))
         if run_id is None:
             return []
         fields = list(

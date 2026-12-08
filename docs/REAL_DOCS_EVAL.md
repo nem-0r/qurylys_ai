@@ -2,7 +2,13 @@
 
 **Product test on public documents, NOT thesis evidence.** Reuse rights and independent gold labels remain pending. No real-document accuracy estimate is available. Field presence, pipeline success, geometric evidence location and numeric completeness are separate observations.
 
-Final API snapshot: `2026-11-06T14:21:10.760758+00:00`; 101 documents, 0 metric-collection API errors. All 101 uploads accepted and all jobs terminal: 77 COMPLETED, 8 PARTIALLY_COMPLETED, 16 FAILED. All 55 contract jobs completed; among 42 estimate/BoQ files 18 completed, 8 were partial and 16 failed. Four other files completed. These outcomes expose work still required before claiming real-layout readiness.
+**Reading this report:** the opening results describe the preserved initial baseline.
+The section “Reprocess after backend fixes — 2026-11-07” records the later comparison:
+zero failed jobs, with 28 completed and 14 partial estimate jobs. Neither snapshot
+measures independent real-document accuracy or establishes the behavior of later code.
+Historical snapshots below have not been recomputed.
+
+Initial baseline API snapshot: `2026-11-06T14:21:10.760758+00:00`; 101 documents, 0 metric-collection API errors. All 101 uploads accepted and all jobs terminal: 77 COMPLETED, 8 PARTIALLY_COMPLETED, 16 FAILED. All 55 contract jobs completed; among 42 estimate/BoQ files 18 completed, 8 were partial and 16 failed. Four other files completed. These outcomes expose work still required before claiming real-layout readiness.
 
 ## Method, provenance and limits
 

@@ -1,0 +1,100 @@
+// @vitest-environment jsdom
+/** Actual local BFF concurrent adjudication; synthetic labels only, source DOM rather than native browser. */
+import { readFileSync } from "node:fs";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { expect, it, vi } from "vitest";
+import { AnnotationDisputes } from "../src/components/annotation-disputes";
+import { LocalePreview } from "../src/components/i18n-provider";
+import { annotationCopy } from "../src/lib/annotation-copy";
+import type { Dispute, TaskDetail } from "../src/lib/api/annotation-types";
+const fixture: { project_id: string; document_id: string } = JSON.parse(readFileSync(".smoke/annotation-synthetic-state.json", "utf8"));
+const base = process.env.WEB_SMOKE_URL || "http://127.0.0.1:3100";
+const target = new URL(base);
+if (target.protocol !== "http:" || !["localhost", "127.0.0.1"].includes(target.hostname) || ["8000", "8001"].includes(target.port)) throw new Error("Local BFF required");
+const nativeFetch = globalThis.fetch;
+async function request(path: string, body?: unknown) {
+  const response = await nativeFetch(`${base}/api/v1${path}`, body === undefined ? {} : { method: "POST", headers: { Origin: base, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  expect(response.status).toBe(body === undefined ? 200 : 201);
+  return response.json();
+}
+it.each(["ru", "kk"] as const)("retains a draft after an external adjudication removes the dispute (%s)", async (locale) => {
+  const project = await request(`/projects/${fixture.project_id}`);
+  expect(project.name.startsWith("Synthetic annotation acceptance ")).toBe(true);
+  const task = await request("/eval/tasks", { name: `Synthetic withdrawn dispute ${locale}`, project_id: fixture.project_id, document_ids: [fixture.document_id], schema: "contract_v1", mode: "blind", guideline_version: "ag-1" });
+  for (const role of ["A", "B"]) {
+    const annotator = `Synthetic-${role}`;
+    await request(`/eval/tasks/${task.id}/assignments`, { document_id: fixture.document_id, annotator, role });
+    const form = await request(`/eval/tasks/${task.id}/documents/${fixture.document_id}/form?annotator=${annotator}&role=${role}`);
+    expect(form.system).toBeNull();
+    const labels = form.fields.map((field: { name: string }) => field.name === "contract_number"
+      ? { field_name: field.name, flag: "value", raw_value: `SYNTHETIC-${role}`, evidence: { page_no: 1 } }
+      : { field_name: field.name, flag: "not_present" });
+    await request(`/eval/tasks/${task.id}/documents/${fixture.document_id}/labels`, { annotator, role, labels, submit: true });
+  }
+  const detail: TaskDetail = await request(`/eval/tasks/${task.id}`);
+  const rows: Dispute[] = await request(`/eval/tasks/${task.id}/disputes`);
+  expect(rows).toHaveLength(1);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  let posts = 0;
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const path = String(input);
+    expect(path).toBe(`/api/v1/eval/tasks/${task.id}/${init?.method === "POST" ? "adjudications" : "disputes"}`);
+    const response = await nativeFetch(`${base}${path}`, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), Origin: base } });
+    expect(response.status).toBe(init?.method === "POST" ? 201 : 200);
+    if (init?.method === "POST") posts++;
+    return response;
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  client.setQueryData(["annotation-disputes", task.id], rows);
+  const host = document.createElement("div"); document.body.append(host);
+  const root = createRoot(host);
+  const copy = annotationCopy(locale);
+  const button = (text: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text)!;
+  const fill = async (el: HTMLInputElement | HTMLTextAreaElement, value: string) => act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  const flush = () => act(async () => { return new Promise<void>((resolve) => setTimeout(resolve, 30)); });
+  try {
+    await act(async () => root.render(createElement(LocalePreview, { locale }, createElement(QueryClientProvider, { client }, createElement(AnnotationDisputes, { task: detail })))));
+    await fill(host.querySelector<HTMLInputElement>('input[name="adjudicator"]')!, "Synthetic-Refresh-Arbiter");
+    await act(async () => button(copy.takeB).click());
+    const rationale = host.querySelector<HTMLTextAreaElement>('textarea[name="rationale"]')!;
+    await fill(rationale, "Synthetic read recovery rationale");
+    rationale.focus();
+    // A separate client resolves the same unit against its actual persisted basis.
+    await request(`/eval/tasks/${task.id}/adjudications`, {
+      annotator: "Synthetic-Other-Arbiter", unit: rows[0].unit,
+      flag: "value", raw_value: "SYNTHETIC-A", rationale: "Synthetic concurrent resolution",
+      expected_basis: { a_id: rows[0].a!.id, b_id: rows[0].b!.id, adjudication_id: null },
+    });
+    expect(await request(`/eval/tasks/${task.id}/disputes`)).toEqual([]);
+    await act(async () => { await client.invalidateQueries({ queryKey: ["annotation-disputes", task.id] }); });
+    await flush();
+    expect(host.querySelector('textarea[name="rationale"]')).toBe(rationale);
+    expect(rationale.value).toBe("Synthetic read recovery rationale");
+    expect(host.querySelector<HTMLInputElement>('input[name="raw"]')!.value).toBe("SYNTHETIC-B");
+    expect(host.textContent).toContain(copy.disputeWithdrawn);
+    expect(button(copy.adjudicate).matches(":disabled")).toBe(true);
+    const unloading = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event); return event.defaultPrevented;
+    };
+    expect(unloading()).toBe(true);
+    await act(async () => host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(posts).toBe(0);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await act(async () => button(copy.discardDisputeDraft).click());
+    expect(host.querySelector('textarea[name="rationale"]')).toBe(rationale);
+    confirm.mockReturnValue(true);
+    await act(async () => button(copy.discardDisputeDraft).click());
+    expect(host.querySelector(".ann-dispute")).toBeNull();
+    expect(host.textContent).toContain(copy.noDisputes);
+    expect(unloading()).toBe(false);
+    expect(posts).toBe(0);
+  } finally {
+    await act(async () => root.unmount()); client.clear(); host.remove(); vi.restoreAllMocks(); vi.unstubAllGlobals();
+  }
+});

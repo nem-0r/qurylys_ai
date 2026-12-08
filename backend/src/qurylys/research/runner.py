@@ -52,6 +52,7 @@ from qurylys.inference.base import (
     LlmCallError,
     LlmProvider,
     ModelConfig,
+    OutputModeFallbackRefusedError,
     StructuredRequest,
 )
 from qurylys.research.claim_lock import live_call_lock
@@ -78,6 +79,14 @@ ProviderFactory = Callable[[ModelConfig], LlmProvider]
 class InvocationMismatchError(ResearchError):
     slug = "invocation-mismatch"
     status = 409
+
+
+class OutputModeRefusedError(InvocationMismatchError):
+    """Strict output mode refused a json_schema -> json_object fallback. The run is aborted
+    (``execute_run`` -> ``_fail``) with a reason starting ``output_mode_fallback_refused``; the
+    call goes back to ``pending`` (never terminal, never scored as invalid_json)."""
+
+    slug = "output-mode-fallback-refused"
 
 
 @dataclass
@@ -191,6 +200,25 @@ def _mark_terminal(s: Session, claim: _Claim, values: dict[str, Any]) -> bool:
     return bool(result.rowcount)  # type: ignore[attr-defined]
 
 
+def response_output_mode(resp: Any) -> dict[str, Any] | None:
+    """Effective output-mode metadata of a response (None for providers without the concept,
+    e.g. the mock). Persisted per attempt in ``llm_call_ledger.config["output_mode"]``."""
+    fn = getattr(resp, "output_mode_metadata", None)
+    meta = fn() if callable(fn) else None
+    return dict(meta) if isinstance(meta, dict) else None
+
+
+def response_provider_identity(resp: Any) -> dict[str, Any] | None:
+    """Provider request id and served model name of a response (A7: record the model and the
+    raw exchange). None when the provider reports neither (e.g. the mock). Persisted per attempt
+    in ``llm_call_ledger.config["provider_response"]``."""
+    ident = {
+        "request_id": getattr(resp, "provider_request_id", None),
+        "model": getattr(resp, "provider_model", None),
+    }
+    return ident if any(v is not None for v in ident.values()) else None
+
+
 def _commit_attempt(
     session_factory: sessionmaker[Session],
     claim: _Claim,
@@ -225,15 +253,18 @@ def _release(
     claim: _Claim,
     entry: LedgerEntry | None,
     held: HeldReservation | None = None,
+    *,
+    keep_attempt: bool = False,
 ) -> None:
-    """Budget refusal / refused invocation: no request was made, so the attempt does not count."""
+    """Budget refusal / refused invocation: no request was made, so the attempt does not count.
+    ``keep_attempt`` (strict output-mode refusal): a request WAS sent, so the attempt stays
+    counted and its ledger row is written, but the call returns to ``pending``, unscored."""
     with session_factory.begin() as s:
         if held is not None:
             lock_budget(s)
+        attempts = ModelCall.attempts if keep_attempt else func.greatest(ModelCall.attempts - 1, 0)
         s.execute(
-            update(ModelCall)
-            .where(_fenced(claim))
-            .values(status="pending", attempts=func.greatest(ModelCall.attempts - 1, 0))
+            update(ModelCall).where(_fenced(claim)).values(status="pending", attempts=attempts)
         )
         if entry is not None:
             s.add(ledger_row(entry))
@@ -346,6 +377,23 @@ def _execute_call_locked(
         except ModelIdentityError as exc:  # nothing was sent: the attempt does not count
             _release(session_factory, claim, None, _take_held(active))
             raise InvocationMismatchError(str(exc)) from exc
+        except OutputModeFallbackRefusedError as exc:
+            # Strict output mode (thesis profile): not a model result and not retryable.
+            held = _take_held(active)
+            _release(
+                session_factory,
+                claim,
+                entry(
+                    attempts,
+                    "infra_failure",
+                    failure_kind=FailureKind.INFRA,
+                    error=str(exc),
+                    cost_usd=_charge(held, exc.possibly_billed),
+                ),
+                held,
+                keep_attempt=True,
+            )
+            raise OutputModeRefusedError(str(exc)) from exc
         except BudgetExceededError as exc:
             _release(
                 session_factory,
@@ -427,6 +475,8 @@ def _execute_call_locked(
                     output_tokens=resp.output_tokens,
                     cost_usd=cost,
                     latency_ms=resp.latency_ms,
+                    output_mode=response_output_mode(resp),
+                    provider_response=response_provider_identity(resp),
                 ),
                 {
                     "outcome": outcome,

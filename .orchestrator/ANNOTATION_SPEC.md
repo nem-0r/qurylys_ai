@@ -56,8 +56,22 @@ Writers: backend = Claude subagent (backend/**), UI = Codex (web/**), guidelines
 - `GET /tasks/{id}/documents/{doc_id}/form?annotator=&role=` -> schema fields + this annotator's latest labels
   (+ system values ONLY if mode=assisted) + sampled pages for boq
 - `POST /tasks/{id}/documents/{doc_id}/labels` {annotator, role, labels[], submit: bool} -> saved rows
+  Once this assignment has submitted labels, a changed draft (`submit=false`)
+  returns 409 `assignment-already-submitted` without appending any label. Empty
+  or identical draft retries return 201 `{saved:[],submitted:true}`. Deliberate
+  append-only corrections require `submit=true`. The submission check shares the
+  task/document transaction lock with final publication; a waiting stale draft
+  sees the committed submission. UI locks on this conflict, refreshes its form
+  and says the rejected draft was not saved, including when refresh fails.
 - `GET /tasks/{id}/disputes` -> units with A/B values + evidence
-- `POST /tasks/{id}/adjudications` {annotator, unit, flag, raw_value, rationale}
+- `POST /tasks/{id}/adjudications` {annotator, unit, flag, raw_value, rationale, expected_basis: {a_id, b_id, adjudication_id}}
+  All three basis keys are required nullable label UUIDs. For a disputes-list item,
+  send its A/B label IDs (null if absent) and adjudication_id=null. Replacing a prior
+  adjudication requires its current ID too. Missing basis is 422; a changed basis
+  is 409 `adjudication-basis-changed`, with no decision appended. Assignment,
+  label publication and adjudication serialize on the task/document membership
+  row through commit. The client retains the draft, refreshes disputes and requires
+  explicit review before retrying; a failed refresh keeps submission blocked.
 - `GET /tasks/{id}/agreement` -> per-field percent agreement, kappa, n
 - `POST /tasks/{id}/score` {method_filter?} -> ScoreRun ; `GET /tasks/{id}/scores` -> ScoreRun[]
 - `GET /tasks/{id}/export`

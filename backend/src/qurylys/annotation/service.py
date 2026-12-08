@@ -138,6 +138,24 @@ def get_task_document(
     return row[0], row[1]
 
 
+def _lock_task_document(db: Session, task: AnnotationTask, document_id: uuid.UUID) -> None:
+    """Serialize annotation writers through commit, including their fresh head reads.
+
+    The document membership is frozen, so its row is a stable task/document lock.
+    Read-only endpoints do not acquire this lock. All label/assignment writers must.
+    """
+    found = db.scalar(
+        select(AnnotationTaskDocument)
+        .where(
+            AnnotationTaskDocument.task_id == task.id,
+            AnnotationTaskDocument.document_id == document_id,
+        )
+        .with_for_update()
+    )
+    if found is None:
+        raise ApiProblem(404, "document-not-in-task", "Document is not part of this task")
+
+
 def is_single(task: AnnotationTask) -> bool:
     return task.annotators_required == 1
 
@@ -366,7 +384,7 @@ def add_assignment(
             "Role B cannot be assigned in a single-annotator task",
             detail="annotators_required=1: only role A labels; adjudication may override",
         )
-    get_task_document(db, task, body.document_id)
+    _lock_task_document(db, task, body.document_id)
     existing = list(
         db.scalars(
             select(AnnotationAssignment).where(
@@ -584,6 +602,7 @@ def _missing_for_submit(task: AnnotationTask, effective: set[UnitKey]) -> list[s
 def save_labels(
     db: Session, task: AnnotationTask, document_id: uuid.UUID, body: dto.LabelsSubmit
 ) -> dto.LabelsSaved:
+    _lock_task_document(db, task, document_id)
     td, document = get_task_document(db, task, document_id)
     require_assignment(db, task, document_id, body.annotator, body.role)
     # Draft saves validate too: any invalid label rejects the WHOLE request (nothing is saved)
@@ -606,6 +625,34 @@ def save_labels(
     if errors:
         raise _invalid_many(errors)
     heads = annotator_heads(db, task.id, document_id, body.annotator, body.role)
+    # Submission belongs to the assignment history, not just its latest heads.
+    # This also detects legacy drafts that superseded every submitted head.
+    previously_submitted = bool(
+        db.scalar(
+            select(
+                select(AnnotationLabel.id)
+                .where(
+                    AnnotationLabel.task_id == task.id,
+                    AnnotationLabel.document_id == document_id,
+                    AnnotationLabel.annotator == body.annotator,
+                    AnnotationLabel.role == body.role,
+                    AnnotationLabel.submitted.is_(True),
+                )
+                .exists()
+            )
+        )
+    )
+    if not body.submit and previously_submitted:
+        if any(key not in heads or not _same_content(heads[key], p) for key, p in prepared.items()):
+            raise ApiProblem(
+                409,
+                "assignment-already-submitted",
+                "Assignment already submitted",
+                detail=(
+                    "Draft not saved; reload the submitted form. Corrections require submit=true."
+                ),
+            )
+        return dto.LabelsSaved(saved=[], submitted=True)
     effective = {k: _head_to_prepared(h) for k, h in heads.items()}
     effective.update(prepared)
     if body.submit:
@@ -640,7 +687,7 @@ def save_labels(
         )
     db.add_all(saved)
     db.commit()
-    submitted = body.submit or any(h.submitted for h in heads.values())
+    submitted = body.submit or previously_submitted
     return dto.LabelsSaved(saved=[label_out(s) for s in saved], submitted=submitted)
 
 
@@ -663,6 +710,7 @@ def disputes(state: TaskState) -> list[dto.DisputeOut]:
 
 
 def adjudicate(db: Session, task: AnnotationTask, body: dto.AdjudicationCreate) -> dto.LabelOut:
+    _lock_task_document(db, task, body.unit.document_id)
     td, document = get_task_document(db, task, body.unit.document_id)
     state = load_state(db, task)
     ds = state.docs[document.id]
@@ -672,6 +720,18 @@ def adjudicate(db: Session, task: AnnotationTask, body: dto.AdjudicationCreate) 
         )
     key = (body.unit.field_name, body.unit.line_key)
     unit = ds.units.get(key)
+    current_basis = dto.AdjudicationBasis(
+        a_id=unit.a.id if unit and unit.a else None,
+        b_id=unit.b.id if unit and unit.b else None,
+        adjudication_id=unit.adjudication.id if unit and unit.adjudication else None,
+    )
+    if body.expected_basis != current_basis:
+        raise ApiProblem(
+            409,
+            "adjudication-basis-changed",
+            "The reviewed annotation labels have changed",
+            detail="Refresh the labels and explicitly review the new basis before adjudicating",
+        )
     allowed: tuple[str, ...] = (DISPUTED, "adjudicated")
     if ds.single:  # an adjudicator may override the single annotator's label
         allowed = (*allowed, RESOLVED_SINGLE, EXCLUDED)

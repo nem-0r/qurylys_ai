@@ -7,6 +7,7 @@ from typing import Any
 
 from sqlalchemy import (
     ARRAY,
+    JSON,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -48,6 +49,60 @@ class TaskDispatchLease(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     # Successful claims while this row lived; the research reconciler caps it per run.
     publish_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+
+class VisionInvocationClaim(Base):
+    """Permanent pre-HTTP admission; never expire/reclaim after an uncertain call."""
+
+    __tablename__ = "vision_invocation_claim"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("project.id"))
+    binding_sha256: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class VisionArtifactReference(Base):
+    """Append-only trusted invocation evidence; never an accepted extraction."""
+
+    __tablename__ = "vision_artifact_reference"
+    __table_args__ = (CheckConstraint("size_bytes > 0 AND size_bytes <= 16777216", name="size"),)
+
+    attempt_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid,
+        ForeignKey("vision_invocation_claim.id"),
+        ForeignKey("llm_call_ledger.id"),
+        primary_key=True,
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("project.id"))
+    # Invocation snapshots can be retained even when no product generation was published.
+    document_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    generation_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    original_sha256: Mapped[str] = mapped_column(String(64))
+    binding_sha256: Mapped[str] = mapped_column(String(64))
+    storage_key: Mapped[str] = mapped_column(Text, unique=True)
+    sha256: Mapped[str] = mapped_column(String(64))
+    size_bytes: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class VisionCandidateAcceptance(Base):
+    """Historical guarded admission, NOT a product generation or human approval."""
+
+    __tablename__ = "vision_candidate_acceptance"
+
+    attempt_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("vision_artifact_reference.attempt_id"), primary_key=True
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("project.id"))
+    document_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("document.id"))
+    generation_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("extraction_run.id"))
+    original_sha256: Mapped[str] = mapped_column(String(64))
+    binding_sha256: Mapped[str] = mapped_column(String(64))
+    validation_version: Mapped[str] = mapped_column(Text)
+    # Names only: exact values, raw output and evidence stay in the immutable artifact.
+    field_names: Mapped[list[str]] = mapped_column(JSON().with_variant(JSONB(), "postgresql"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 JOB_STATUSES = (

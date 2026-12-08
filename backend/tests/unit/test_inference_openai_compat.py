@@ -57,7 +57,20 @@ def test_success_and_request_body() -> None:
     assert b["temperature"] == 0.0 and b["seed"] == 7 and b["max_tokens"] == 1024
     assert b["response_format"]["json_schema"]["strict"] is True
     assert resp.provider_request_id == "req-1"
+    assert resp.provider_model is None  # body without "model"
     assert resp.cost_usd == Decimal(0)  # local
+
+
+def test_provider_model_is_recorded_verbatim() -> None:
+    body = {**ok_body(), "model": "gpt-x-2026-01-01"}
+    resp = make(lambda r: httpx.Response(200, json=body)).complete_structured(REQ)
+    assert resp.provider_model == "gpt-x-2026-01-01"
+
+
+def test_malformed_provider_model_is_dropped_and_the_answer_kept() -> None:
+    body = {**ok_body(), "model": {"echo": "PRIVATE"}}
+    resp = make(lambda r: httpx.Response(200, json=body)).complete_structured(REQ)
+    assert resp.provider_model is None and resp.parsed == {"a": "x"}
 
 
 def test_reasoning_effort_passthrough_and_auth_header() -> None:

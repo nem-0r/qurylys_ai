@@ -1,18 +1,19 @@
 "use client";
 import Link from "next/link";
-import { useState, type KeyboardEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { annotationApi } from "@/lib/api/annotation";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { useIsFetching, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { annotationApi, uncertainAnnotationWrite } from "@/lib/api/annotation";
 import type { AnnotatorRole, DocumentStatus, TaskDetail, TaskDocument } from "@/lib/api/annotation-types";
 import { languageBucket, languageOrder, loadAnnotatorName, saveAnnotatorName } from "@/lib/annotation";
-import { annotationCopy, languageLabel, type AnnotationCopy } from "@/lib/annotation-copy";
+import { annotationCopy, languageLabel, schemaLabel, type AnnotationCopy } from "@/lib/annotation-copy";
 import type { BadgeTone } from "@/lib/status";
 import { formatNumber } from "@/lib/number-format";
 import { enumLabel } from "@/lib/enum-label";
 import { AnnotationDisputes } from "./annotation-disputes";
+import { AnnotationExport } from "./annotation-export";
 import { AnnotationMetrics } from "./annotation-metrics";
 import { ModeBadge } from "./annotation-page";
-import { AnnotationProblem } from "./annotation-problem";
+import { AnnotationProblem, problemSlug } from "./annotation-problem";
 import { DisplayDate } from "./display-date";
 import { Loading, PageHeading } from "./feedback";
 import { useI18n } from "./i18n-provider";
@@ -30,9 +31,15 @@ const STATUS: Record<DocumentStatus, { tone: BadgeTone; key: keyof AnnotationCop
 };
 
 export function AnnotationTaskPage({ taskId }: { taskId: string }) {
+  // Keep local panels and drafts scoped to one task across cached route changes.
+  return <TaskPage key={taskId} taskId={taskId} />;
+}
+
+function TaskPage({ taskId }: { taskId: string }) {
   const { locale } = useI18n();
   const copy = annotationCopy(locale);
   const [section, setSection] = useState<Section>("documents");
+  const [visited, setVisited] = useState<Set<Section>>(() => new Set(["documents"]));
   const [tabStop, setTabStop] = useState<Section>("documents");
   const task = useQuery({ queryKey: ["annotation-task", taskId], queryFn: () => annotationApi.task(taskId) });
   const refusal = useAccessRefusal(["annotation-task", taskId], task.error);
@@ -59,7 +66,7 @@ export function AnnotationTaskPage({ taskId }: { taskId: string }) {
   return (
     <>
       <PageHeading
-        eyebrow={data.schema}
+        eyebrow={schemaLabel(copy, data.schema)}
         title={data.name}
         description={data.mode === "blind" ? copy.modeBlindNote : copy.modeAssistedNote}
         action={<div className="ann-actions">
@@ -76,18 +83,23 @@ export function AnnotationTaskPage({ taskId }: { taskId: string }) {
         </dd></div>
       </dl>
       {task.isError && <p className="notice" role="status">{copy.taskRefreshFailed} <Button type="button" variant="outline" disabled={task.isFetching} onClick={() => { void task.refetch(); }}>{copy.refresh}</Button></p>}
+      <AnnotationExport taskId={data.id} readBlocked={task.isError} />
       <div className="ann-tabs" role="tablist" aria-label={copy.sections}>
         {sections.map(([id, label]) => (
           <button key={id} role="tab" type="button" id={`ann-tab-${id}`} aria-selected={section === id} aria-controls={`ann-panel-${id}`}
             tabIndex={tabStop === id ? 0 : -1} onFocus={() => setTabStop(id)} onKeyDown={(event) => navigateTabs(event, id)}
-            className={`ann-tab${section === id ? " active" : ""}`} onClick={() => { setTabStop(id); setSection(id); }}>{label}</button>
+            className={`ann-tab${section === id ? " active" : ""}`} onClick={() => { setTabStop(id); setSection(id); setVisited((current) => new Set([...current, id])); }}>{label}</button>
         ))}
       </div>
-      <div role="tabpanel" tabIndex={0} id={`ann-panel-${section}`} aria-labelledby={`ann-tab-${section}`}>
-        {section === "documents" && <DocumentsSection key={data.id} task={data} readBlocked={task.isError} />}
-        {section === "disputes" && <AnnotationDisputes task={data} readBlocked={task.isError} />}
-        {section === "metrics" && <AnnotationMetrics task={data} readBlocked={task.isError} />}
-      </div>
+      {/* Lazy mounting avoids unused reads; hiding visited panels retains local
+          drafts and pending mutation guards without persisting private input. */}
+      {sections.map(([id]) => (
+        <div key={id} role="tabpanel" tabIndex={0} hidden={section !== id} id={`ann-panel-${id}`} aria-labelledby={`ann-tab-${id}`}>
+          {visited.has(id) && (id === "documents" ? <DocumentsSection task={data} readBlocked={task.isError} />
+            : id === "disputes" ? <AnnotationDisputes task={data} readBlocked={task.isError} />
+            : <AnnotationMetrics task={data} readBlocked={task.isError} />)}
+        </div>
+      ))}
     </>
   );
 }
@@ -98,31 +110,75 @@ function DocumentsSection({ task, readBlocked }: { task: TaskDetail; readBlocked
   const client = useQueryClient();
   const [name, setName] = useState(() => (typeof window === "undefined" ? "" : loadAnnotatorName()));
   const [nameError, setNameError] = useState(false);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const nameErrorId = useId();
+  const assigning = useRef(false);
+  // Resolve each possible write independently: another role's acknowledged
+  // assignment cannot prove what happened to a lost response.
+  const [uncertainAssignments, setUncertainAssignments] = useState<string[]>([]);
+  const assignmentKey = (input: { document_id: string; role: AnnotatorRole }) => JSON.stringify([input.document_id, input.role]);
+  const taskRefreshing = useIsFetching({ queryKey: ["annotation-task", task.id], exact: true }) > 0;
+  const refreshAssignments = () => client.invalidateQueries({ queryKey: ["annotation-task", task.id], exact: true });
   const [language, setLanguage] = useState("");
   const languages = languageOrder([...new Set(task.documents.map((d) => languageBucket(d.language)))]);
   const documents = language ? task.documents.filter((d) => languageBucket(d.language) === language) : task.documents;
   const assign = useMutation({
-    mutationFn: (input: { document_id: string; role: AnnotatorRole }) =>
-      annotationApi.assign(task.id, { ...input, annotator: name.trim() }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ["annotation-task", task.id] }),
+    mutationFn: (input: { document_id: string; role: AnnotatorRole; annotator: string }) =>
+      annotationApi.assign(task.id, input),
+    onSuccess: async (assignment, input) => {
+      setUncertainAssignments((current) => current.filter((key) => key !== assignmentKey(input)));
+      const key = ["annotation-task", task.id];
+      // Keep the acknowledged identity even if the follow-up GET fails. A
+      // mutation must never turn a failed/refused read into a successful one,
+      // or replace an assignment already observed by a newer task read.
+      if (client.getQueryState(key)?.status === "success") {
+        client.setQueryData<TaskDetail>(key, (current) => current && ({
+          ...current,
+          documents: current.documents.map((doc) => doc.document_id !== assignment.document_id || doc.assignments.some((a) => a.role === assignment.role)
+            ? doc : { ...doc, assignments: [...doc.assignments, assignment], status: doc.status === "unassigned" && !assignment.submitted ? "in_progress" : doc.status }),
+        }));
+      }
+      await refreshAssignments();
+    },
+    onError: async (error, input) => {
+      if (uncertainAnnotationWrite(error)) {
+        setUncertainAssignments((current) => [...new Set([...current, assignmentKey(input)])]);
+        // A lost response may hide a committed assignment. GET only; never replay.
+        await refreshAssignments();
+      } else if (["role-taken", "annotator-already-assigned"].includes(problemSlug(error))) {
+        // Another tab's assignment makes the local task stale even though this
+        // POST was refused. Read its identity/role without replaying the write.
+        await refreshAssignments();
+      }
+    },
+    onSettled: () => { assigning.current = false; },
     retry: false,
   });
   function run(documentId: string, role: AnnotatorRole) {
-    if (readBlocked || assign.isPending) return;
-    if (!name.trim()) return setNameError(true);
+    if (readBlocked || assigning.current) return;
+    if (!name.trim()) {
+      setNameError(true);
+      nameInput.current?.focus();
+      return;
+    }
     setNameError(false);
+    assigning.current = true;
     saveAnnotatorName(name.trim());
-    assign.mutate({ document_id: documentId, role });
+    assign.mutate({ document_id: documentId, role, annotator: name.trim() });
   }
   return (
     <section className="panel" aria-labelledby="ann-docs-title">
       <h2 id="ann-docs-title">{copy.sectionDocuments}</h2>
       <label className="ann-name">{copy.annotatorName}
-        <input name="annotator" value={name} aria-invalid={nameError} onChange={(e) => { setName(e.target.value); setNameError(false); }} maxLength={200} />
+        <input ref={nameInput} name="annotator" value={name} aria-invalid={nameError} aria-describedby={nameError ? nameErrorId : undefined} onChange={(e) => { setName(e.target.value); setNameError(false); }} maxLength={200} />
         <span className="muted">{copy.annotatorNameHint}</span>
       </label>
-      {nameError && <p className="error" role="alert">{copy.nameRequiredAssign}</p>}
+      {nameError && <p id={nameErrorId} className="error" role="alert">{copy.nameRequiredAssign}</p>}
       <AnnotationProblem error={assign.error} />
+      {uncertainAssignments.length > 0 && <p className="notice" role="status" data-assignment-uncertain>
+        {copy.assignmentOutcomeUnknown}{" "}
+        <Button type="button" variant="outline" disabled={taskRefreshing || assign.isPending} onClick={() => { void refreshAssignments(); }}>{copy.refresh}</Button>
+      </p>}
       <label className="inline-label">{copy.langFilter}
         <select name="document-language" value={language} onChange={(e) => setLanguage(e.target.value)}>
           <option value="">{copy.langFilterAll}</option>

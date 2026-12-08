@@ -71,7 +71,8 @@ TEMPLATE = {
 }
 SCHEMA = {"contract": {"type": "object"}, "boq": {"type": "object"}}
 # Normalisation/scoring hashes are computed from the installed code at freeze (review #3).
-FREEZE_IN: dict[str, Any] = {}
+# A config bound to a final dataset must name its protocol profile explicitly.
+FREEZE_IN: dict[str, Any] = {"protocol_profile": "product_default"}
 PARAMS: dict[str, Any] = {
     "temperature": 0.0,
     "top_p": 1.0,

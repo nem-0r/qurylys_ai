@@ -113,7 +113,7 @@ def test_review11_contract_date_with_foreign_digits_is_not_a_date() -> None:
 
 
 def test_review11_13_versions_bumped() -> None:
-    assert NORMALIZATION_VERSION == "1.3.0"
+    assert NORMALIZATION_VERSION == "1.5.0"
     assert SCORING_VERSION == "1.2.0"
 
 

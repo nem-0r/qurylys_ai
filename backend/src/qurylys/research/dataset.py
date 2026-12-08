@@ -44,7 +44,10 @@ from qurylys.research.gold import (
     MIN_KAPPA,
     MIN_PERCENT_AGREEMENT,
     NOT_PRESENT_FLAG,
+    AgreementSnapshot,
     SampleGold,
+    adjudication_start,
+    agreement_snapshot,
     cohen_kappa,
     gold_unit_issues,
     invariant_issues,
@@ -52,7 +55,27 @@ from qurylys.research.gold import (
     span_issues,
 )
 from qurylys.research.hashing import sha256_json, sha256_text
+from qurylys.research.invariants import (
+    VARIANT_LANGUAGES,
+    VARIANT_OF,
+    GlossaryFormView,
+    GlossaryPair,
+    GlossaryTermView,
+    SourceDoc,
+    glossary_normaliser_issues,
+    glossary_term_issues,
+    numeric_token_issues,
+    source_document_issues,
+    strict_substitution_issues,
+    substitution_issues,
+)
 from qurylys.research.plan import VariantRef
+from qurylys.research.protocol import (
+    PRODUCT_DEFAULT,
+    ProtocolProfile,
+    get_profile,
+    gold_structure_issues,
+)
 
 CONDITION_AXES: dict[str, tuple[str, str]] = {
     "RU_STANDARD": ("ru", "standard"),
@@ -306,6 +329,35 @@ def _import_glossary(session: Session, spec: GlossarySpec) -> Any:
     return glossary.id
 
 
+def glossary_full_sha256(session: Session, glossary_id: Any) -> str:
+    """Hash of the complete glossary content, including the evidence and validity ratings
+    (attestation, valid_a, valid_b) that ``glossary_sha256`` leaves out. Recorded in freeze
+    manifests that carry a protocol block, so a rating or attestation edit after freeze is
+    detected. ``glossary_sha256`` itself is unchanged (stored hashes stay valid)."""
+    rows = session.scalars(
+        select(GlossaryTerm)
+        .where(GlossaryTerm.glossary_id == glossary_id)
+        .order_by(GlossaryTerm.concept_key, GlossaryTerm.language)
+    )
+    return sha256_json(
+        [
+            [
+                t.concept_key,
+                t.language,
+                t.standard_form,
+                t.variant_form,
+                sorted(t.field_scope or []),
+                t.category,
+                t.status,
+                t.attestation,
+                t.valid_a,
+                t.valid_b,
+            ]
+            for t in rows
+        ]
+    )
+
+
 def glossary_sha256(session: Session, glossary_id: Any) -> str:
     rows = session.scalars(
         select(GlossaryTerm)
@@ -354,21 +406,27 @@ class ValidationReport:
     issues: list[Issue] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
     agreement: dict[str, FieldAgreement] = field(default_factory=dict)
+    # Computed checks whose profile severity is "warn": reported, never blocking.
+    warnings: list[Issue] = field(default_factory=list)
+    profile_id: str = PRODUCT_DEFAULT.id
 
     @property
     def ok(self) -> bool:
         return not self.issues
 
 
-def _heads(labels: Sequence[GoldLabel]) -> dict[tuple[str, Any, str, str], GoldLabel]:
-    """Latest non-superseded label per (role, variant, field, line) for roles A and B."""
-    superseded = {lab.supersedes_id for lab in labels if lab.supersedes_id}
-    heads: dict[tuple[str, Any, str, str], GoldLabel] = {}
-    for lab in sorted(labels, key=lambda x: (x.created_at, x.id)):
-        if lab.role not in ("A", "B") or lab.id in superseded:
-            continue
-        heads[(lab.role, lab.sample_variant_id, lab.field_name, lab.line_key)] = lab
-    return heads
+def agreement_snapshots(
+    labels: Sequence[GoldLabel],
+) -> tuple[datetime | None, dict[Any, AgreementSnapshot]]:
+    """(adjudication start, per-sample pre-adjudication A/B snapshot) of a whole dataset.
+
+    Inter-annotator agreement reports the independent labelling (thesis A7): A/B labels added or
+    revised after the dataset's first adjudicator label do not count (``agreement_snapshot``)."""
+    start = adjudication_start(labels)
+    by_sample: dict[Any, list[GoldLabel]] = defaultdict(list)
+    for lab in labels:
+        by_sample[lab.sample_id].append(lab)
+    return start, {sid: agreement_snapshot(group, start) for sid, group in by_sample.items()}
 
 
 def _label_value(lab: GoldLabel) -> str:
@@ -381,23 +439,26 @@ def compute_agreement(
     """Percent agreement per field on canonical values (A vs B).
 
     Returns (stats, unpaired keys). Cohen's kappa (default `cohen_kappa`) is computed for
-    CATEGORICAL_FIELDS and for the NOT_PRESENT decision over all units (RD 7).
+    CATEGORICAL_FIELDS and for the NOT_PRESENT decision over all units (RD 7). Labels are the
+    pre-adjudication snapshot (``agreement_snapshots``); with no adjudicator label in the
+    dataset that is the latest non-superseded A/B label per unit.
     """
     kappa = kappa_fn if kappa_fn is not None else cohen_kappa
-    by_sample: dict[Any, list[GoldLabel]] = defaultdict(list)
-    for lab in labels:
-        by_sample[lab.sample_id].append(lab)
+    _, snapshots = agreement_snapshots(labels)
     stats: dict[str, FieldAgreement] = defaultdict(FieldAgreement)
     pairs: dict[str, tuple[list[str], list[str]]] = defaultdict(lambda: ([], []))
     unpaired: list[tuple[Any, str, str, str]] = []
-    for sample_id, group in by_sample.items():
-        heads = _heads(group)
-        keys = {k[1:] for k in heads}
-        for variant_id, fname, lkey in sorted(keys, key=str):
-            a = heads.get(("A", variant_id, fname, lkey))
-            b = heads.get(("B", variant_id, fname, lkey))
+    for sample_id, snap in snapshots.items():
+        heads = snap.heads
+        keys = {k[1] for k in heads}
+        for unit in sorted(keys, key=str):
+            _, fname, lkey = unit
+            a = heads.get(("A", unit))
+            b = heads.get(("B", unit))
             if a is None or b is None:
                 unpaired.append((sample_id, "B" if b is None else "A", fname, lkey))
+                continue
+            if unit in snap.excluded:
                 continue
             st = stats[fname]
             st.n += 1
@@ -455,12 +516,24 @@ def validate_dataset(
     *,
     expected_counts: dict[str, int] | None = None,
     kappa_fn: KappaFn | None = None,
+    profile: ProtocolProfile | str | None = None,
 ) -> ValidationReport:
-    """Completeness and provenance rules (BP-10, RESEARCH_DESIGN 15.1). Pure read."""
+    """Completeness and provenance rules (BP-10, RESEARCH_DESIGN 15.1). Pure read.
+
+    ``profile`` (default product_default) drives the required gold fields, the BoQ gold-line
+    count and the severity of the computed invariants (``research.protocol``)."""
+    prof = get_profile(profile)
     dataset = session.get(ResearchDataset, dataset_id)
     if dataset is None:
         raise NotFoundError("dataset not found")
-    report = ValidationReport()
+    report = ValidationReport(profile_id=prof.id)
+
+    def add(severity: str, issue: Issue) -> None:
+        if severity == "error":
+            report.issues.append(issue)
+        elif severity == "warn":
+            report.warnings.append(issue)
+
     samples = list(
         session.scalars(
             select(ResearchSample)
@@ -470,9 +543,15 @@ def validate_dataset(
     )
     if not samples:
         report.issues.append(Issue("empty_dataset", "dataset has no samples"))
+    glossary_pairs: list[GlossaryPair] | None = None  # loaded on first strict log check
     for s in samples:
         report.counts[s.doc_type] = report.counts.get(s.doc_type, 0) + 1
-    want = expected_counts if expected_counts is not None else DEFAULT_COUNTS.get(dataset.kind)
+    if expected_counts is not None:
+        want: dict[str, int] | None = expected_counts
+    elif prof is PRODUCT_DEFAULT:
+        want = DEFAULT_COUNTS.get(dataset.kind)
+    else:
+        want = prof.expected_counts(dataset.kind)
     if want is not None:
         for doc_type, n in want.items():
             if report.counts.get(doc_type, 0) != n:
@@ -519,11 +598,59 @@ def validate_dataset(
         if s.doc_type == "boq" and not line_keys:
             report.issues.append(Issue("no_gold_lines", "BoQ sample has no gold lines", ref))
         s_labels = list(session.scalars(select(GoldLabel).where(GoldLabel.sample_id == s.id)))
+        report.issues.extend(
+            Issue(code, msg, ref)
+            for code, msg in gold_structure_issues(
+                prof, s.doc_type, len(line_keys), [lab.field_name for lab in s_labels]
+            )
+        )
+        texts = {v.condition: v.text for v in variants}
+        for msg in numeric_token_issues(texts):
+            add(prof.invariants.numeric_tokens_identical, Issue("numeric_tokens_differ", msg, ref))
+        by_cond = {v.condition: v for v in variants}
+        spans_policy = prof.invariants.substitution_spans_only
+        strict_spans = spans_policy == "error"  # thesis_v1
+        for var_cond, std_cond in sorted(VARIANT_OF.items()):
+            var, std = by_cond.get(var_cond), by_cond.get(std_cond)
+            if var is None or std is None:
+                continue
+            if strict_spans and var.substitution_log is not None:
+                if glossary_pairs is None:
+                    glossary_pairs = _glossary_pairs(session, dataset)
+                msgs = strict_substitution_issues(
+                    std.text,
+                    var.text,
+                    var.substitution_log,
+                    languages=VARIANT_LANGUAGES[var_cond],
+                    terms=glossary_pairs,
+                )
+            else:
+                msgs = substitution_issues(std.text, var.text, var.substitution_log)
+            for msg in msgs:
+                add(spans_policy, Issue("substitution_outside_log", f"{var_cond}: {msg}", ref))
+            if var.substitution_log is None and var.text != std.text:
+                # Under a strict profile a differing VARIANT without a log is an error: the
+                # human flag alone cannot show that only glossary spans changed.
+                add(
+                    spans_policy,  # error under thesis_v1 (was always warn), warn, or off
+                    Issue(
+                        "substitution_log_absent",
+                        f"{var_cond}: differs from {std_cond} but has no substitution_log"
+                        + ("" if strict_spans else "; invariant 4 rests on the human flag"),
+                        ref,
+                    ),
+                )
         if s_labels:
             report.issues.extend(
                 Issue(code, msg, ref)
                 for code, msg in gold_unit_issues(
-                    s.doc_type, s_labels, line_keys, {v.id: v.condition for v in variants}
+                    s.doc_type,
+                    s_labels,
+                    line_keys,
+                    {v.id: v.condition for v in variants},
+                    required_fields=(
+                        None if prof is PRODUCT_DEFAULT else prof.scored_fields(s.doc_type)
+                    ),
                 )
             )
             base_text = next((v.text for v in variants if v.condition == "RU_STANDARD"), None)
@@ -545,6 +672,20 @@ def validate_dataset(
         )
     )
     report.agreement, unpaired = compute_agreement(labels, kappa_fn)
+    adj_start, snapshots = agreement_snapshots(labels)
+    late = sum(snap.late_ignored for snap in snapshots.values())
+    tainted = sum(len(snap.excluded) for snap in snapshots.values())
+    if adj_start is not None and (late or tainted):
+        report.warnings.append(
+            Issue(
+                "ab_labels_after_adjudication",
+                f"{late} A/B label(s) added or revised after adjudication started"
+                f" ({adj_start.isoformat()}) are not used for inter-annotator agreement;"
+                f" {tainted} unit(s) excluded from agreement because an annotator's first label"
+                " followed the unit's adjudication (pre-adjudication snapshot; gold resolution"
+                " still uses the latest labels)",
+            )
+        )
     by_ref = {s.id: s.source_doc_ref for s in samples}
     for sample_id, missing_role, fname, lkey in unpaired:
         report.issues.append(
@@ -583,7 +724,93 @@ def validate_dataset(
             Issue(code, msg, ref) for code, msg, ref in coverage_issues(_coverage(samples), rules)
         )
     report.issues.extend(_overlap_issues(session, dataset))
+    for ref, msg in source_document_issues(
+        SourceDoc(s.source_doc_ref, s.source_doc_group, s.source_file_sha256) for s in samples
+    ):
+        add(prof.invariants.distinct_source_documents, Issue("shared_source_document", msg, ref))
+    for issue in _glossary_issues(session, dataset, prof):
+        add(prof.glossary_severity(dataset.kind), issue)
     return report
+
+
+def _glossary_pairs(session: Session, dataset: ResearchDataset) -> list[GlossaryPair]:
+    """Glossary terms of the dataset (empty without a glossary: every logged pair then fails
+    the strict glossary match)."""
+    if dataset.glossary_id is None:
+        return []
+    return [
+        GlossaryPair(t.concept_key, t.language, t.standard_form, t.variant_form, t.status)
+        for t in session.scalars(
+            select(GlossaryTerm).where(GlossaryTerm.glossary_id == dataset.glossary_id)
+        )
+    ]
+
+
+def _glossary_issues(
+    session: Session, dataset: ResearchDataset, prof: ProtocolProfile
+) -> list[Issue]:
+    if dataset.glossary_id is None:
+        if dataset.kind == "final" and prof.invariants.glossary_required_final:
+            return [Issue("glossary_missing", f"{prof.id}: a final dataset needs a glossary")]
+        return []
+    terms = list(
+        session.scalars(select(GlossaryTerm).where(GlossaryTerm.glossary_id == dataset.glossary_id))
+    )
+    out = [
+        Issue("glossary_invalid", msg)
+        for msg in glossary_term_issues(
+            GlossaryTermView(
+                t.concept_key, t.language, t.attestation, t.valid_a, t.valid_b, t.status
+            )
+            for t in terms
+        )
+    ]
+    # value terms (units, ...) must normalise the way the glossary says (protocol A6/A7)
+    out += [
+        Issue("glossary_normaliser", msg)
+        for msg in glossary_normaliser_issues(
+            GlossaryFormView(
+                t.concept_key, t.language, t.standard_form, t.variant_form, t.category, t.status
+            )
+            for t in terms
+        )
+    ]
+    return out
+
+
+def profile_dataset_issues(
+    session: Session, dataset_id: Any, profile: ProtocolProfile | str | None
+) -> list[Issue]:
+    """Structural profile conformance only (no completeness/agreement): BoQ gold-line counts,
+    gold fields outside the scored set and shared source documents at error severity. Used
+    when a run is created, so even a pilot run never scores a field the profile excludes."""
+    prof = get_profile(profile)
+    out: list[Issue] = []
+    samples = list(
+        session.scalars(
+            select(ResearchSample)
+            .where(ResearchSample.dataset_id == dataset_id)
+            .order_by(ResearchSample.source_doc_ref)
+        )
+    )
+    for s in samples:
+        n_lines = len(list(session.scalars(select(GoldLine.id).where(GoldLine.sample_id == s.id))))
+        fields = list(
+            session.scalars(select(GoldLabel.field_name).where(GoldLabel.sample_id == s.id))
+        )
+        out += [
+            Issue(code, msg, s.source_doc_ref)
+            for code, msg in gold_structure_issues(prof, s.doc_type, n_lines, fields)
+        ]
+    if prof.invariants.distinct_source_documents == "error":
+        out += [
+            Issue("shared_source_document", msg, ref)
+            for ref, msg in source_document_issues(
+                SourceDoc(s.source_doc_ref, s.source_doc_group, s.source_file_sha256)
+                for s in samples
+            )
+        ]
+    return out
 
 
 def _coverage(samples: Sequence[ResearchSample]) -> list[SampleCoverage]:
@@ -653,8 +880,11 @@ def freeze_dataset(
     *,
     expected_counts: dict[str, int] | None = None,
     kappa_fn: KappaFn | None = None,
+    profile: ProtocolProfile | str | None = None,
 ) -> ResearchDataset:
-    """Validate then freeze: stores content_hash and frozen_at (server time). Caller commits."""
+    """Validate (under ``profile``, default product_default) then freeze: stores content_hash
+    and frozen_at (server time). Caller commits. The profile is not stored on the dataset (no
+    column); the config freeze re-validates the bound dataset under the config's profile."""
     # Lock FIRST (#8): child writers take FOR SHARE on the dataset in their triggers, so nothing
     # can change between the validation/hash reads below and the frozen_at write.
     dataset = session.get(ResearchDataset, dataset_id, with_for_update=True)
@@ -663,7 +893,7 @@ def freeze_dataset(
     if dataset.frozen_at is not None:
         return dataset
     report = validate_dataset(
-        session, dataset_id, expected_counts=expected_counts, kappa_fn=kappa_fn
+        session, dataset_id, expected_counts=expected_counts, kappa_fn=kappa_fn, profile=profile
     )
     if not report.ok:
         raise DatasetValidationError(

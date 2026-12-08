@@ -43,6 +43,7 @@ from qurylys.db.models import (
     ProcessingJob,
     Project,
 )
+from qurylys.db.published_runs import published_run_query
 from qurylys.db.session import get_db
 from qurylys.documents import review as review_service
 from qurylys.documents.service import start_job, upload_document
@@ -359,14 +360,7 @@ def get_fields(document_id: uuid.UUID, db: Db, run_id: uuid.UUID | None = None) 
     """
     document = get_document_or_404(db, document_id)
     if run_id is None:
-        run_id = db.scalar(
-            select(ProcessingJob.current_run_id)
-            .where(
-                ProcessingJob.document_id == document_id, ProcessingJob.current_run_id.is_not(None)
-            )
-            .order_by(ProcessingJob.created_at.desc(), ProcessingJob.id.desc())
-            .limit(1)
-        )
+        run_id = db.scalar(published_run_query(document_id))
     elif (
         db.scalar(
             select(ExtractionRun.id).where(

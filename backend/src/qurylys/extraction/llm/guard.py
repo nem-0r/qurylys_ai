@@ -10,7 +10,7 @@ rejected as ``role_mismatch``. An unlabelled mention gives no evidence and is no
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from qurylys.extraction.llm.locate import InvalidValue, Span, fold
@@ -45,8 +45,10 @@ def _name_key(m: re.Match[str]) -> str:
     return f"{_LEGAL_FORM_KEYS[form]}:{fold(m.group('name') or m.group('name2'))[0]}"
 
 
-def _bindings(page: PageText) -> list[tuple[_Mention, str | None]]:
-    """Each ORG mention on the page with the role label it is bound to (or None)."""
+def _bindings(
+    page: PageText, accept_span: Callable[[Span], bool] | None = None
+) -> list[tuple[_Mention, str | None]]:
+    """Bind mentions; optional predicate admits the complete label-to-party context."""
     text = page.text
     orgs = [_Mention(m.start("org"), m.end("org"), _name_key(m)) for m in _ORG_RE.finditer(text)]
     labels = [(m.start(), m.end(), m.lastgroup or "") for m in _LABEL_RE.finditer(text)]
@@ -70,7 +72,9 @@ def _bindings(page: PageText) -> list[tuple[_Mention, str | None]]:
             blocked = any(lo <= x.start < hi for k, x in enumerate(orgs) if k != oi) or any(
                 lo <= s < hi for k, (s, _e, _r) in enumerate(labels) if k != li
             )
-            if not blocked:
+            if not blocked and (
+                accept_span is None or accept_span(Span(page, min(ls, o.start), max(le, o.end)))
+            ):
                 cands.append((cost, li, oi))
     out: dict[int, str] = {}
     used_labels: set[int] = set()
@@ -88,7 +92,9 @@ def roles_key(party: str) -> str | None:
     return _name_key(m) if m else None
 
 
-def roles_of(pages: Sequence[PageText], value: str) -> set[str]:
+def roles_of(
+    pages: Sequence[PageText], value: str, *, accept_span: Callable[[Span], bool] | None = None
+) -> set[str]:
     """Roles bound to any mention of `value` (a party string) across the pages."""
     vm = _ORG_RE.fullmatch(value.strip())
     if vm is None:
@@ -96,17 +102,24 @@ def roles_of(pages: Sequence[PageText], value: str) -> set[str]:
     key = _name_key(vm)
     found: set[str] = set()
     for page in pages:
-        for mention, role in _bindings(page):
+        for mention, role in _bindings(page, accept_span):
             if role and mention.key == key:
                 found.add(role)
     return found
 
 
-def check_role(field_name: str, value: str, span: Span | None, pages: Sequence[PageText]) -> None:
+def check_role(
+    field_name: str,
+    value: str,
+    span: Span | None,
+    pages: Sequence[PageText],
+    *,
+    accept_span: Callable[[Span], bool] | None = None,
+) -> None:
     """Raise InvalidValue(role_mismatch) when the value is bound only to the other role."""
     if field_name not in ROLES:
         return
     want = ROLES[field_name][1]
-    roles = roles_of(pages if span is None else [span.page], value)
+    roles = roles_of(pages if span is None else [span.page], value, accept_span=accept_span)
     if roles and want not in roles:
         raise InvalidValue(ROLE_MISMATCH)

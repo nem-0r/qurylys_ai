@@ -71,6 +71,18 @@ ERROR_PRECEDENCE: tuple[ErrorCategory, ...] = (
 NA = "n/a"  # match_method for contract units
 
 
+_LINE_VALUE_FIELDS = ("quantity", "unit", "unit_price", "line_total")
+
+
+def _has_line_values(pred_line: Mapping[str, object]) -> bool:
+    """A predicted BoQ line carrying none of quantity/unit/unit_price/line_total is not an item
+    row (e.g. a section heading); RESEARCH_DESIGN §9 pass 2 never pairs a gold row with it."""
+    return any(
+        v is not None and str(v).strip() != ""
+        for v in (pred_line.get(f) for f in _LINE_VALUE_FIELDS)
+    )
+
+
 def scoring_sha256() -> str:
     """Hash of the scoring rule definition (versions, precedence, normaliser hash)."""
     blob = json.dumps(
@@ -274,7 +286,11 @@ def score_boq(gold: BoqGold, call: CallInput, input_text: str) -> CallScore:
         line.values["item_code"].canonical if "item_code" in line.values else None
         for line in gold.lines
     ]
-    result = match_lines(gold_codes, [p.get("item_code") for p in call.boq_lines])
+    result = match_lines(
+        gold_codes,
+        [p.get("item_code") for p in call.boq_lines],
+        [_has_line_values(p) for p in call.boq_lines],
+    )
     out: list[UnitScore] = []
     for line, m in zip(gold.lines, result.matches, strict=True):
         units_gold = _ordered(line.values, BOQ_ALL_FIELDS)

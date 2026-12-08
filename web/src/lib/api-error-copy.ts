@@ -59,6 +59,7 @@ export function apiErrorCopy(problem: LocalizedProblem | undefined, locale: Loca
 }
 export function apiValidationCopy(error: NonNullable<Problem["errors"]>[number], locale: Locale): string {
   const index = locale === "kk" ? 1 : 0;
-  const field = fields[error.loc.at(-1) ?? ""] ?? ["Поле запроса", "Сұрау өрісі"];
+  const name = "loc" in error && Array.isArray(error.loc) ? error.loc.at(-1) : undefined;
+  const field = fields[name ?? ""] ?? ["Поле запроса", "Сұрау өрісі"];
   return `${field[index]}: ${locale === "kk" ? "мәнін тексеріңіз." : "проверьте значение."}`;
 }

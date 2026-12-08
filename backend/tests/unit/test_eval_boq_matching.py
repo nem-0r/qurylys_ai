@@ -86,3 +86,26 @@ def test_deterministic() -> None:
     a = match_lines(["1", "2", "3"], ["3", "x", "1", "y"])
     b = match_lines(["1", "2", "3"], ["3", "x", "1", "y"])
     assert a == b
+
+
+def test_order_fallback_skips_lines_flagged_as_not_item_rows() -> None:
+    # model emitted the section heading as a line first and got the item code wrong
+    r = match_lines(["01-01-001"], ["Раздел 1", "01-01-999"], [False, True])
+    assert _pairs(r) == [(0, 1, "order")]
+    assert r.spurious == (0,)
+    # without flags (annotation metrics, MATCHING 1.0.0 behaviour) the heading is paired
+    assert _pairs(match_lines(["01-01-001"], ["Раздел 1", "01-01-999"])) == [(0, 0, "order")]
+
+
+def test_item_code_match_wins_over_flags_and_only_heading_left_is_unmatched() -> None:
+    r = match_lines(["7"], ["7"], [False])
+    assert _pairs(r) == [(0, 0, "item_code")]
+    r = match_lines(["7"], ["Раздел 1"], [False])
+    assert _pairs(r) == [(0, None, "unmatched")] and r.n_spurious == 1
+
+
+def test_flags_must_align_with_predicted_lines() -> None:
+    import pytest
+
+    with pytest.raises(ValueError):
+        match_lines(["1"], ["1", "2"], [True])

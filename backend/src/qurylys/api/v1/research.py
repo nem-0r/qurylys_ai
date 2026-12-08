@@ -14,7 +14,7 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -39,6 +39,7 @@ from qurylys.evaluation.export import COLUMNS, read_csv_rows, read_export_bytes
 from qurylys.research import experiments as svc
 from qurylys.research.errors import ResearchError
 from qurylys.research.freeze import FreezeInputs, freeze_config
+from qurylys.research.protocol import PROFILES
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/research", tags=["research"])
@@ -88,6 +89,16 @@ class ExperimentCreate(BaseModel):
     budget_cap_usd: Decimal | None = Field(default=None, ge=0)
     repetitions: int = Field(default=3, ge=1, le=10)
     bootstrap_resamples: int = Field(default=2000, ge=100)
+    # Profile the draft is meant for (stored as params.protocol_profile); pilot runs of the
+    # draft follow it and the freeze must agree with it.
+    protocol_profile: str | None = None
+
+    @field_validator("protocol_profile")
+    @classmethod
+    def _known_profile(cls, v: str | None) -> str | None:
+        if v is not None and v not in PROFILES:
+            raise ValueError(f"unknown protocol profile {v!r}; known: {sorted(PROFILES)}")
+        return v
 
 
 class ExperimentOut(BaseModel):
@@ -125,6 +136,16 @@ class FreezeBody(BaseModel):
     dataset_id: uuid.UUID | None = None
     software_versions: dict[str, Any] | None = None
     frozen_by: str = "researcher"
+    # Required (or stated on the draft) when dataset_id is a FINAL dataset:
+    # otherwise 409 "protocol_profile_required_for_final".
+    protocol_profile: str | None = None
+
+    @field_validator("protocol_profile")
+    @classmethod
+    def _known_profile(cls, v: str | None) -> str | None:
+        if v is not None and v not in PROFILES:
+            raise ValueError(f"unknown protocol profile {v!r}; known: {sorted(PROFILES)}")
+        return v
 
 
 class RunCreate(BaseModel):
@@ -247,7 +268,8 @@ def get_experiment(experiment_id: uuid.UUID, db: Db) -> ExperimentConfig:
 @router.post("/experiments/{experiment_id}/freeze", response_model=ExperimentOut)
 def freeze_experiment(experiment_id: uuid.UUID, body: FreezeBody, db: Db) -> ExperimentConfig:
     with _problems():
-        config = freeze_config(db, experiment_id, FreezeInputs(**body.model_dump()))
+        fields = body.model_dump(exclude_none=True)  # None -> FreezeInputs default
+        config = freeze_config(db, experiment_id, FreezeInputs(**fields))
         db.commit()
     return config
 

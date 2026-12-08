@@ -275,7 +275,7 @@ def test_extracted_duration_and_missing() -> None:
     assert extracted_canonical("completion_deadline", d, None) == "DUR:45:D:working"
     assert label_canonical("completion_deadline", "45 рабочих дней") == "DUR:45:D:working"
     y = '{"amount": 1, "kind": "duration", "unit": "year"}'
-    assert extracted_canonical("completion_deadline", y, None) == "DUR:12:M:unspecified"
+    assert extracted_canonical("completion_deadline", y, None) == "DUR:1:Y:unspecified"
     assert extracted_canonical("customer", None, None) is None
     assert extracted_canonical("customer", " ", None) is None
     assert extracted_canonical("currency", None, "тенге") == label_canonical("currency", "тенге")
@@ -297,6 +297,7 @@ def test_dto_rejects_bad_input() -> None:
         dto.Evidence(page_no=1, bbox=[5, 5, 1, 9])
     with pytest.raises(ValidationError):
         dto.AdjudicationCreate(
+            expected_basis=dto.AdjudicationBasis(a_id=None, b_id=None, adjudication_id=None),
             annotator="x",
             unit=dto.UnitRef(document_id=uuid.uuid4(), field_name="currency"),
             flag="value",
@@ -344,6 +345,32 @@ def test_date_rejects_garbage(raw: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "raw", ["2025-02-31", "2025-02-29", "1900-02-29", "2025-13-01", "2025-01-00", "0000-01-01"]
+)
+@pytest.mark.parametrize(
+    "field,prefix,code",
+    [
+        ("contract_date", "", "invalid-date"),
+        ("completion_deadline", "DATE:", "invalid-deadline"),
+    ],
+)
+def test_canonical_shaped_impossible_dates_are_not_valid_labels(
+    raw: str, field: str, prefix: str, code: str
+) -> None:
+    printed = prefix + raw
+    canonical = label_canonical(field, printed)
+    assert canonical is not None
+    error = value_error(field, printed, canonical)
+    assert error is not None and error[0] == code
+
+
+@pytest.mark.parametrize("raw", ["2024-02-29", "2000-02-29", "2025-12-31"])
+@pytest.mark.parametrize("field,prefix", [("contract_date", ""), ("completion_deadline", "DATE:")])
+def test_canonical_shaped_real_dates_remain_valid_labels(raw: str, field: str, prefix: str) -> None:
+    assert _ok(field, prefix + raw)
+
+
+@pytest.mark.parametrize(
     "raw", ["1 250 000,00", "1250000.5", "1,250,000.50", "100", "1 250 000 тенге"]
 )
 def test_amount_accepts(raw: str) -> None:
@@ -388,6 +415,12 @@ def test_currency_symbol_and_word_normalise_to_kzt() -> None:
         "90 күнтізбелік күн",
         "60 жұмыс күні",
         "6 месяцев",
+        "4,5 месяца",
+        "2 года",
+        "3 недели",
+        "2025-09",
+        "сентябрь 2025",
+        "до 2025 жылғы қыркүйек",
     ],
 )
 def test_deadline_accepts(raw: str) -> None:
@@ -457,3 +490,91 @@ def test_task_create_annotators_required_validation() -> None:
     assert ok.annotators_required == 1
     with pytest.raises(ValidationError):
         dto.TaskCreate.model_validate({**base, "schema": "boq_v1", "annotators_required": 3})
+
+
+def test_adjudication_requires_explicit_complete_basis() -> None:
+    body = {
+        "annotator": "arbiter",
+        "unit": {"document_id": str(uuid.uuid4()), "field_name": "currency"},
+        "flag": "not_present",
+        "rationale": "checked original",
+    }
+    with pytest.raises(ValidationError):
+        dto.AdjudicationCreate.model_validate(body)
+    with pytest.raises(ValidationError):
+        dto.AdjudicationCreate.model_validate({**body, "expected_basis": {"a_id": None}})
+    basis = {"a_id": None, "b_id": None, "adjudication_id": None}
+    parsed = dto.AdjudicationCreate.model_validate({**body, "expected_basis": basis})
+    assert parsed.expected_basis.model_dump() == basis
+
+
+@pytest.mark.parametrize(
+    "canonical",
+    ["DUR:4.5:M:unspecified", "DUR:2:W:calendar", "DUR:1.25:Y:unspecified", "DATE:2025-09"],
+)
+def test_deadline_accepts_exact_canonical_forms(canonical: str) -> None:
+    assert value_error("completion_deadline", canonical, canonical) is None
+
+
+@pytest.mark.parametrize(
+    "canonical",
+    [
+        "DUR:4.:M:unspecified",
+        "DUR:.5:M:unspecified",
+        "DUR:4:Q:calendar",
+        "DATE:2025-13",
+        "DATE:2025-00",
+    ],
+)
+def test_deadline_rejects_malformed_canonical_forms(canonical: str) -> None:
+    err = value_error("completion_deadline", canonical, canonical)
+    assert err is not None and err[0] == "invalid-deadline"
+
+
+def test_month_precision_date_accepted_and_bad_month_rejected() -> None:
+    assert value_error("contract_date", "2025-09", "2025-09") is None
+    for bad in ("2025-13", "2025-00", "0000-05"):
+        err = value_error("contract_date", bad, bad)
+        assert err is not None and err[0] == "invalid-date"
+
+
+@pytest.mark.parametrize(
+    "printed,extracted",
+    [
+        ("45 рабочих дней", '{"amount": 45, "kind": "duration", "unit": "working_day"}'),
+        ("90 календарных дней", '{"amount": 90, "kind": "duration", "unit": "calendar_day"}'),
+        ("90 күнтізбелік күн", '{"amount": "90", "kind": "duration", "unit": "calendar_day"}'),
+        ("6 месяцев", '{"amount": 6, "kind": "duration", "unit": "month"}'),
+        ("4,5 месяца", '{"amount": 4.5, "kind": "duration", "unit": "month"}'),
+        ("4,5 ай", '{"amount": "4,5", "kind": "duration", "unit": "month"}'),
+        ("2 года", '{"amount": 2, "kind": "duration", "unit": "year"}'),
+        ("1,5 года", '{"amount": 1.5, "kind": "duration", "unit": "year"}'),
+        ("2,0 жыл", '{"amount": 2.0, "kind": "duration", "unit": "year"}'),
+        ("3 недели", '{"amount": 3, "kind": "duration", "unit": "week"}'),
+        ("10 дней", '{"amount": 10, "kind": "duration", "unit": "day"}'),
+    ],
+)
+def test_predicted_duration_canonical_matches_normaliser(printed: str, extracted: str) -> None:
+    from qurylys.evaluation.normalize import normalize
+
+    expected = normalize("completion_deadline", printed)
+    assert expected is not None and expected.startswith("DUR:")
+    assert extracted_canonical("completion_deadline", extracted, None) == expected
+    assert label_canonical("completion_deadline", printed) == expected
+
+
+def test_predicted_never_truncates_or_converts() -> None:
+    f = '{"amount": 4.5, "kind": "duration", "unit": "month"}'
+    assert extracted_canonical("completion_deadline", f, None) == "DUR:4.5:M:unspecified"
+    y = '{"amount": 2, "kind": "duration", "unit": "year"}'
+    assert extracted_canonical("completion_deadline", y, None) == "DUR:2:Y:unspecified"
+    bad = '{"amount": "много", "kind": "duration", "unit": "month"}'
+    assert extracted_canonical("completion_deadline", bad, None) is None
+
+
+def test_amount_text_refuses_huge_exponents() -> None:
+    from qurylys.annotation.predicted import _amount_text
+
+    assert _amount_text("1250000,50") == "1250000.50"
+    assert _amount_text("1e999999999") is None
+    assert _amount_text("-5") is None

@@ -106,3 +106,71 @@ machine load, so treat latency differences between configs as indicative only) a
 * Confidence calibration (Tesseract confidences are not probabilities).
 * Latencies were taken while other tests/agents used the machine; rerun `uv run python scripts/benchmark_ocr.py`
   on an idle machine for publishable timings.
+
+## Optional comparison harness (2026-11-13; execution gate remains open)
+
+`backend/scripts/compare_ocr.py` adds a separate synthetic diagnostic protocol,
+`synthetic-ocr-comparison-1`. The historical measurements and original benchmark
+script above are unchanged. The application still uses its existing OCR engine.
+PaddleOCR has not been installed or measured for this change; a simulated provider
+payload in unit tests is adapter evidence only. A08 remains partial until approved
+local assets/dependencies are available and an actual comparison is run.
+
+From `backend/`, a bounded Tesseract-only diagnostic is:
+
+```sh
+.venv/bin/python scripts/compare_ocr.py --engines tesseract \
+  --fixtures scan_ru --reps 1 --out ../var/ocr-comparison-NEW.json
+```
+
+After the owner approves the heavy dependency and model assets, use an appropriate
+isolated environment with PaddleOCR 3.x and explicitly selected exported detection
+and recognition models. This command does not install dependencies or obtain weights:
+
+```sh
+.venv/bin/python scripts/compare_ocr.py --engines tesseract paddle --reps 3 \
+  --paddle-det-dir /absolute/approved/detection-model \
+  --paddle-rec-dir /absolute/approved/recognition-model \
+  --paddle-det-name APPROVED_DETECTION_NAME \
+  --paddle-rec-name APPROVED_RECOGNITION_NAME \
+  --out ../var/ocr-comparison-NEW.json
+```
+
+The selected recognition alphabet must be checked for RU/KK before interpreting
+language results. Passing language tags to this adapter records the requested
+languages; it does not extend an installed model's alphabet. Local Paddle exports
+must contain `inference.json`, `inference.pdiparams`, `inference.yml`; symlinks are
+refused. Paths/names are explicit, CPU threads are limited to one, and optional
+orientation/unwarping models are disabled. Constructor parameters and result keys
+follow the [official PaddleOCR pipeline API](https://www.paddleocr.ai/main/en/version3.x/pipeline_usage/OCR.html).
+The adapter targets that 3.x API; actual compatibility still requires a real run.
+
+Each engine/fixture gets a fresh process and a hard wall timeout which kills its
+owned process group, including OCR subprocesses. A Python audit hook blocks network
+socket creation before Paddle imports; this is not an OS sandbox for native code.
+Use an OS network restriction as well when evaluating untrusted native packages.
+Missing assets/dependencies produce `unavailable` without CER/field metrics;
+failures/timeouts produce `failed`. Any unmeasured row returns exit code1. Existing
+output files are never overwritten.
+
+The six existing synthetic fixtures are the default set. Both engines receive
+300-dpi grayscale images with one fixed deskew pass. The harness does not use the
+application's confidence-based preprocessing selection, because native confidence
+scores are uncalibrated across engines. This protocol therefore measures a fixed
+OCR/rules path rather than total application quality or research Path B.
+
+The JSON retains each repetition's CER, WER, per-field exact-match booleans,
+Kazakh-letter recall, processed-image hash, and latency. It also records input PDF
+and harness hashes, model file hashes, engine versions and peak RSS (self and
+largest child separately, not summed; macOS bytes/Linux KiB converted to MiB).
+Initialization/model hashing time is separate from render/preprocess/OCR and
+end-to-end field extraction latency. The first repetition includes lazy inference
+initialization, if any; no hidden warm-up is performed. Cross-engine processed
+image mismatches return exit code1 and `measured_inputs_match=false`.
+
+Paddle's polygons are line-level. The adapter preserves them as whole-line spans;
+it does not invent per-word boxes or enable production BoQ word-box extraction.
+Scores are scaled from0–1 to0–100 for the shared OCR data type, with no calibration
+or accuracy interpretation. Measured text and recognized field values are not
+included in aggregate reports. Real/public documents are outside this script's
+fixture choices and were not used for this iteration.

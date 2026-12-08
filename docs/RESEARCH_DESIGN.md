@@ -148,7 +148,7 @@ Annotators record each surface form of a party's name core that appears in any o
 Gold lines have `line_key` (L01 …), row order and canonical `item_code`. For each call:
 1. Parse predicted lines in output order (index 0…m−1).
 2. Pass 1 — **by item_code**: for gold lines in row order, match the first unmatched predicted line whose `norm(item_code)` equals the gold item_code.
-3. Pass 2 — **by order**: remaining unmatched gold lines (row order) are paired with remaining unmatched predicted lines (output order) position by position.
+3. Pass 2 — **by order**: remaining unmatched gold lines (row order) are paired with remaining unmatched predicted lines (output order) position by position. Since matching 1.1.0 (2026-12-07), a predicted line with none of `quantity`, `unit`, `unit_price`, `line_total` (e.g. a section heading emitted as a line) is never used in pass 2; it stays spurious. This keeps the one-row thesis excerpt (column header + section heading + one item row) from pairing its gold row with the heading.
 4. Unmatched gold line → every field of it is scored `missing`. Unmatched predicted line → **spurious line**, counted per call and reported separately; it does not change field denominators.
 
 ## 10. Scoring and error categories

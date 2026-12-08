@@ -1,15 +1,18 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { annotationApi } from "@/lib/api/annotation";
+import { annotationApi, uncertainAnnotationWrite } from "@/lib/api/annotation";
+import { ApiError } from "@/lib/api/client";
 import type { FieldMetrics, GroupMetrics, ScoreResult, ScoreRun, TaskDetail } from "@/lib/api/annotation-types";
 import { formatInterval, formatKappa, formatPercent, groupOrder, isSmallN, languageOrder } from "@/lib/annotation";
 import { annotationCopy, fieldLabel, languageLabel, type AnnotationCopy } from "@/lib/annotation-copy";
 import { formatNumber } from "@/lib/number-format";
+import { mergeAcknowledgedScore } from "@/lib/annotation-cache";
 import { AnnotationProblem } from "./annotation-problem";
 import { DisplayDate } from "./display-date";
 import { Empty, ErrorState, Loading } from "./feedback";
 import { useI18n } from "./i18n-provider";
+import { useAccessRefusal } from "./use-access-refusal";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 
@@ -24,15 +27,41 @@ function TaskMetrics({ task, readBlocked }: { task: TaskDetail; readBlocked: boo
   const client = useQueryClient();
   const agreement = useQuery({ queryKey: ["annotation-agreement", task.id], queryFn: () => annotationApi.agreement(task.id) });
   const scores = useQuery({ queryKey: ["annotation-scores", task.id], queryFn: () => annotationApi.scores(task.id) });
+  const scoreRefusal = useAccessRefusal(["annotation-scores", task.id], scores.error);
   const [filter, setFilter] = useState("");
+  const sending = useRef(false);
+  const [outcomeUnknown, setOutcomeUnknown] = useState(false);
   const compute = useMutation({
-    mutationFn: () => annotationApi.score(task.id, filter || null),
+    mutationFn: (methodFilter: string | null) => annotationApi.score(task.id, methodFilter),
     onSuccess: async (run) => {
-      client.setQueryData<ScoreRun[]>(["annotation-scores", task.id], (current) => [run, ...(current ?? []).filter((item) => item.id !== run.id)]);
+      setOutcomeUnknown(false);
+      // An earlier POST can finish after a read was refused. Updating the cache
+      // here would count as a successful read and clear that refusal. Only the
+      // following GET may restore visibility in this case.
+      // Query state can already contain a refusal before React has rendered it.
+      const readError = client.getQueryState(["annotation-scores", task.id])?.error;
+      const refusedNow = readError instanceof ApiError && [401, 403, 404].includes(readError.status);
+      if (!scoreRefusal && !refusedNow) {
+        client.setQueryData<ScoreRun[]>(["annotation-scores", task.id], (current) => mergeAcknowledgedScore(current, run));
+      }
       await client.invalidateQueries({ queryKey: ["annotation-scores", task.id] });
     },
+    onError: async (error) => {
+      if (!uncertainAnnotationWrite(error)) return;
+      // The append-only score may have committed before its response was lost.
+      // Read the stored list; never automatically repeat the calculation.
+      setOutcomeUnknown(true);
+      await client.invalidateQueries({ queryKey: ["annotation-scores", task.id] });
+    },
+    onSettled: () => { sending.current = false; },
     retry: false,
   });
+  function calculate() {
+    // The pending render cannot fence activations in the same event batch.
+    if (sending.current || readBlocked || scoreRefusal) return;
+    sending.current = true;
+    compute.mutate(filter || null);
+  }
   const latest = scores.data?.[0];
   return (
     <>
@@ -72,15 +101,19 @@ function TaskMetrics({ task, readBlocked }: { task: TaskDetail; readBlocked: boo
             <label className="inline-label">{copy.methodFilter}
               <select name="method-filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
                 <option value="">{copy.methodAll}</option>
-                <option value="rule">rule</option>
-                <option value="rule+llm">rule+llm</option>
+                <option value="rule">{copy.groupRule}</option>
+                <option value="rule+llm">{copy.groupRuleLlm}</option>
               </select>
             </label>
-            <Button type="button" disabled={compute.isPending || readBlocked} onClick={() => { if (!readBlocked) compute.mutate(); }}>{compute.isPending ? copy.computing : copy.computeMetrics}</Button>
+            <Button type="button" disabled={compute.isPending || readBlocked || !!scoreRefusal} onClick={calculate}>{compute.isPending ? copy.computing : copy.computeMetrics}</Button>
           </div>
         </div>
         <AnnotationProblem error={compute.error} />
-        {scores.isPending ? <Loading /> : scores.isError ? <ErrorState error={scores.error} retry={scores.refetch} /> : !latest ? <Empty title={copy.noScores} /> : <ScoreView run={latest} />}
+        {outcomeUnknown && <p className="notice" role="status" data-score-uncertain>{copy.scoreOutcomeUnknown} <Button type="button" variant="outline" disabled={scores.isFetching} onClick={() => { void scores.refetch(); }}>{copy.refresh}</Button></p>}
+        {scoreRefusal ? <ErrorState error={scoreRefusal} retry={scores.refetch} /> : scores.isPending ? <Loading /> : scores.isError && !latest ? <ErrorState error={scores.error} retry={scores.refetch} /> : <>
+          {scores.isError && <p className="notice" role="status">{copy.scoresRefreshFailed} <Button type="button" variant="outline" disabled={scores.isFetching} onClick={() => { void scores.refetch(); }}>{copy.refresh}</Button></p>}
+          {latest ? <ScoreView run={latest} /> : <Empty title={copy.noScores} />}
+        </>}
       </section>
     </>
   );
@@ -93,12 +126,13 @@ export function ScoreView({ run }: { run: ScoreRun }) {
   return (
     <div className="ann-score" data-score-run={run.id}>
       <p className="muted">{copy.scoreRun} <DisplayDate value={run.created_at} /> · <code>{run.normalization_version}</code> · <code>{run.matching_version}</code></p>
+      <p data-score-method>{copy.scoreMethods}: <strong>{run.method_filter ? groupTitle(run.method_filter, copy) : copy.methodAll}</strong></p>
       {result.single_annotator && <p className="notice" role="status" data-banner="single_annotator">{copy.bannerSingleAnnotator}</p>}
       {!result.gold_complete && <p className="notice" role="status" data-banner="gold_incomplete">{copy.bannerGoldIncomplete}</p>}
       {result.assisted_biased && <p className="notice" role="status" data-banner="assisted_biased">{copy.bannerAssistedBiased}</p>}
       {result.warnings.includes("nothing_scored") && <p className="notice" role="status" data-banner="nothing_scored">{copy.bannerNothingScored}</p>}
       <p className="tabular-nums">
-        {copy.docsTotal}: {formatNumber(result.docs_total)} · {copy.docsScored}: {formatNumber(result.docs_scored)} · {copy.bannerNoExtraction}: {formatNumber(result.docs_without_extraction)}
+        {copy.docsTotal}: {formatNumber(result.docs_total)} · {copy.docsScored}: {formatNumber(result.docs_scored)} · {copy.bannerNoExtraction}: {formatNumber(result.docs_without_extraction)} · <span data-score-filtered>{copy.docsFilteredOut}: {formatNumber(result.docs_filtered_out)}</span>
       </p>
       {groupOrder(Object.keys(result.groups)).map((key) => <GroupTable key={key} name={key} group={result.groups[key]} copy={copy} />)}
       <LanguageBreakdown result={result} copy={copy} />
@@ -108,7 +142,7 @@ export function ScoreView({ run }: { run: ScoreRun }) {
 }
 
 function groupTitle(name: string, copy: AnnotationCopy): string {
-  return name === "rule" ? copy.groupRule : name === "rule+llm" ? copy.groupRuleLlm : name;
+  return name === "rule" ? copy.groupRule : name === "rule+llm" ? copy.groupRuleLlm : copy.groupUnknown;
 }
 function ci(metrics: FieldMetrics, key: string): string {
   return formatInterval(metrics.ci95[key]);
@@ -173,7 +207,9 @@ export function GroupTable({ name, group, copy, title, warnSmallN = false }: { n
           <thead><tr>
             <th scope="col">{copy.colField}</th><th scope="col">{copy.colN}</th>
             <th scope="col">{copy.colPrecision}</th><th scope="col">{copy.colRecall}</th><th scope="col">{copy.colF1}</th>
+            <th scope="col">{copy.colAccuracy}</th>
             <th scope="col">{copy.colPrecision} · {copy.colCi}</th><th scope="col">{copy.colRecall} · {copy.colCi}</th>
+            <th scope="col">{copy.colAccuracy} · {copy.colCi}</th>
             <th scope="col">{copy.colTp}</th><th scope="col">{copy.colFp}</th><th scope="col">{copy.colFn}</th><th scope="col">{copy.colTn}</th>
             <th scope="col">{copy.colDisputedPending}</th><th scope="col">{copy.colExcluded}</th>
           </tr></thead>
@@ -188,8 +224,10 @@ export function GroupTable({ name, group, copy, title, warnSmallN = false }: { n
                 <td className="tabular-nums">{formatPercent(m.precision)}</td>
                 <td className="tabular-nums">{formatPercent(m.recall)}</td>
                 <td className="tabular-nums">{formatPercent(m.f1)}</td>
+                <td className="tabular-nums">{formatPercent(m.accuracy)}</td>
                 <td className="tabular-nums">{ci(m, "precision")}</td>
                 <td className="tabular-nums">{ci(m, "recall")}</td>
+                <td className="tabular-nums">{ci(m, "accuracy")}</td>
                 <td className="tabular-nums">{formatNumber(m.tp)}</td>
                 <td className="tabular-nums">{formatNumber(m.fp)}</td>
                 <td className="tabular-nums">{formatNumber(m.fn)}</td>

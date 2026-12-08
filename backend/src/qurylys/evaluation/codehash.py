@@ -26,6 +26,14 @@ EVALUATION_CODE_GLOBS: tuple[str, ...] = (
     "qurylys/research/runner.py",
     "qurylys/research/limits.py",
     "qurylys/research/claim_lock.py",
+    "qurylys/research/protocol.py",
+    "qurylys/research/invariants.py",
+    # They also shape what is measured and reported: invariant wiring and dataset validation,
+    # the freeze checklist/profile resolution, strict output mode, protocol exports.
+    "qurylys/research/dataset.py",
+    "qurylys/research/freeze.py",
+    "qurylys/research/providers.py",
+    "qurylys/research/cli.py",
 )
 # Files behind the two named hashes stored on experiment_config.
 NORMALIZATION_FILES: tuple[str, ...] = ("qurylys/evaluation/normalize.py",)

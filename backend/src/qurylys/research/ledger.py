@@ -24,6 +24,11 @@ def _uuid(value: str | None) -> uuid.UUID | None:
 
 def ledger_row(entry: LedgerEntry) -> LlmCallLedger:
     """ORM row for one attempt; the research runner adds it inside its own transactions."""
+    config = entry.config.model_dump(mode="json")
+    if entry.output_mode is not None:
+        config["output_mode"] = dict(entry.output_mode)
+    if entry.provider_response is not None:
+        config["provider_response"] = dict(entry.provider_response)
     return LlmCallLedger(
         purpose=entry.purpose.value,
         model_call_id=_uuid(entry.model_call_id),
@@ -40,7 +45,7 @@ def ledger_row(entry: LedgerEntry) -> LlmCallLedger:
         output_tokens=entry.output_tokens,
         cost_usd=entry.cost_usd,
         latency_ms=entry.latency_ms,
-        config=entry.config.model_dump(mode="json"),
+        config=config,
     )
 
 

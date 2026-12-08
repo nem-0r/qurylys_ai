@@ -14,10 +14,15 @@ from typing import Any
 from qurylys.db.research_models import ExperimentConfig
 from qurylys.inference.base import ModelConfig
 from qurylys.research.limits import DEFAULT_LEASE_S, INVOCATION_MARGIN_S, MAX_ATTEMPTS
+from qurylys.research.protocol import PROFILE_PARAM_KEY, PROFILES
 
 # Keys accepted in experiment_config.params. Anything else would be silently ignored by the
 # invocation, so it is refused (freeze) / fails the run (draft) instead.
-PARAM_KEYS = frozenset({"temperature", "top_p", "max_output_tokens", "timeout_s", "extra", "retry"})
+# ``protocol_profile`` is the protocol profile a draft config is meant for
+# (research.protocol.PROFILE_PARAM_KEY); it never reaches the ModelConfig.
+PARAM_KEYS = frozenset(
+    {"temperature", "top_p", "max_output_tokens", "timeout_s", "extra", "retry", PROFILE_PARAM_KEY}
+)
 # Keys that must be stated explicitly in a frozen config (no implicit defaults, §15.2).
 REQUIRED_FROZEN_PARAMS = ("temperature", "top_p", "max_output_tokens", "retry")
 RETRY_KEYS = frozenset({"max_attempts", "backoff_base_s"})
@@ -101,6 +106,11 @@ def params_problems(params: dict[str, Any] | None, *, frozen: bool) -> list[str]
                 problems.append("declared invocation retry budget exceeds the claim lease policy")
     if "extra" in p and not isinstance(p["extra"], dict):
         problems.append("params.extra must be an object")
+    if PROFILE_PARAM_KEY in p and p[PROFILE_PARAM_KEY] not in PROFILES:
+        problems.append(
+            f"params.{PROFILE_PARAM_KEY} must be one of {sorted(PROFILES)}, "
+            f"got {p[PROFILE_PARAM_KEY]!r}"
+        )
     return problems
 
 

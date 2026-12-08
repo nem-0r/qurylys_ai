@@ -85,12 +85,23 @@ def format_cell(v: object) -> str:
     return str(v)
 
 
-def write_csv(path: Path, filename: str, rows: Sequence[object]) -> int:
-    """Write ``rows`` (dataclass instances) under the header of ``filename``; returns count."""
+def write_csv(
+    path: Path,
+    filename: str,
+    rows: Sequence[object],
+    *,
+    header_rename: Mapping[str, str] | None = None,
+) -> int:
+    """Write ``rows`` (dataclass instances) under the header of ``filename``; returns count.
+
+    ``header_rename`` only relabels header cells (attribute -> printed name); used to print
+    ``p_holm`` as ``p_holm_exploratory`` under profiles where Holm is not the primary decision.
+    """
     columns = COLUMNS[filename]
+    header = tuple((header_rename or {}).get(c, c) for c in columns)
     with path.open("w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh, lineterminator="\n")
-        w.writerow(columns)
+        w.writerow(header)
         for r in rows:
             names = tuple(f.name for f in dataclasses.fields(r))  # type: ignore[arg-type]
             if names != columns:
@@ -117,6 +128,7 @@ def write_all(
     analysis_plan_path: Path,
     generated_at: str,
     analysis_kind: str = "final",
+    holm_exploratory: bool = False,
 ) -> dict[str, object]:
     """Write all §9 files into ``out_dir`` and return the manifest dict.
 
@@ -134,7 +146,13 @@ def write_all(
         "boq_spurious_lines.csv": spurious,
         "agreement.csv": agreement,
     }
-    counts = {name: write_csv(out_dir / name, name, rows) for name, rows in tables.items()}
+    rename = {"p_holm": "p_holm_exploratory"} if holm_exploratory else None
+    counts = {
+        name: write_csv(
+            out_dir / name, name, rows, header_rename=rename if name == "contrasts.csv" else None
+        )
+        for name, rows in tables.items()
+    }
     manifest: dict[str, object] = {
         "analysis_kind": analysis_kind,
         "label": "PILOT - not confirmatory" if analysis_kind == "pilot" else "FINAL",

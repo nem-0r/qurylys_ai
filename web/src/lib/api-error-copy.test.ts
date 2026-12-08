@@ -17,6 +17,9 @@ describe.each(["ru", "kk"] as const)("%s API error presentation", (locale) => {
     expect(message).not.toMatch(/PDF|Finding|finding/);
     expect(message).toContain(locale === "ru" ? "Обновите" : "жаңартыңыз");
   });
+  it("handles annotation validation entries without a request location", () => {
+    expect(apiValidationCopy({ field_name: "contract_number", code: "evidence-page", message: "Internal diagnostic" }, locale)).toBe(locale === "ru" ? "Поле запроса: проверьте значение." : "Сұрау өрісі: мәнін тексеріңіз.");
+  });
   it("does not expose unknown errors or arbitrary location strings", () => {
     expect(apiErrorCopy({ status: 503, title: "Private exception", detail: "secret" }, locale)).not.toMatch(/Private|secret/);
     expect(apiValidationCopy({ loc: ["body", "private-field"], msg: "Value is not valid decimal" }, locale)).not.toMatch(/private|Value|decimal/);

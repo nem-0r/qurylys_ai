@@ -7,8 +7,9 @@ to an excluded unit that is not scored for any condition.
 """
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -16,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from qurylys.db.research_models import GoldLabel, GoldLine, ResearchSample, SampleVariant
 from qurylys.evaluation.agreement import cohen_kappa as cohen_kappa  # moved; re-exported
-from qurylys.evaluation.grounding import GroundingIndex
+from qurylys.evaluation.grounding import gold_condition_issues
 from qurylys.evaluation.models import (
     BOQ_ALL_FIELDS,
     CONDITION_SPECIFIC_FIELDS,
@@ -24,7 +25,6 @@ from qurylys.evaluation.models import (
     AgreementRow,
     GoldValue,
 )
-from qurylys.evaluation.normalize import party_core
 from qurylys.research.errors import ResearchError
 from qurylys.research.hashing import canonical_json, sha256_json
 
@@ -91,6 +91,67 @@ def _heads(labels: Sequence[GoldLabel]) -> dict[tuple[str, UnitKey], GoldLabel]:
     return heads
 
 
+def adjudication_start(labels: Iterable[GoldLabel]) -> datetime | None:
+    """created_at of the first adjudicator label among ``labels`` (pass a whole dataset)."""
+    return min((lab.created_at for lab in labels if lab.role == "adjudicator"), default=None)
+
+
+@dataclass
+class AgreementSnapshot:
+    """A/B labels as they stood before adjudication started (inter-annotator agreement, RD 7).
+
+    ``heads`` maps (role A|B, unit) to the label used for agreement. ``excluded`` are units that
+    must not enter the agreement statistic (an annotator's only label on the unit was given after
+    that unit had been adjudicated, so it is not independent). ``late_ignored`` counts A/B labels
+    created at/after the cutoff that the snapshot does not use (revisions after adjudication)."""
+
+    heads: dict[tuple[str, UnitKey], GoldLabel] = field(default_factory=dict)
+    excluded: set[UnitKey] = field(default_factory=set)
+    late_ignored: int = 0
+
+
+def agreement_snapshot(labels: Sequence[GoldLabel], start: datetime | None) -> AgreementSnapshot:
+    """Pre-adjudication A/B heads of ONE sample; ``start`` = ``adjudication_start`` of its dataset.
+
+    ``start`` None (no adjudicator label in the dataset): latest non-superseded A/B label, as for
+    gold resolution. Otherwise, per (role, unit):
+      * labels created strictly before ``start`` exist -> the latest non-superseded among them
+        (supersession by a later label is ignored);
+      * none exist -> the role's first label on the unit (its first statement; a dataset import
+        interleaves adjudicator labels with the A/B labels of later units, so a dataset-wide
+        cutoff alone would drop them); if that label was created after an adjudicator label on
+        the same unit, the unit is ``excluded`` from agreement.
+    Every other A/B label created at/after ``start`` is counted in ``late_ignored``. Gold
+    resolution (``resolve_labels``) is not affected."""
+    ab = [lab for lab in labels if lab.role in ("A", "B")]
+    if start is None:
+        return AgreementSnapshot(heads=_heads(ab))
+    by_role_unit: dict[tuple[str, UnitKey], list[GoldLabel]] = defaultdict(list)
+    for lab in sorted(ab, key=lambda x: (x.created_at, x.id)):
+        by_role_unit[(lab.role, (lab.sample_variant_id, lab.field_name, lab.line_key))].append(lab)
+    first_adj: dict[UnitKey, datetime] = {}
+    for lab in labels:
+        if lab.role == "adjudicator":
+            key = (lab.sample_variant_id, lab.field_name, lab.line_key)
+            if key not in first_adj or lab.created_at < first_adj[key]:
+                first_adj[key] = lab.created_at
+    snap = AgreementSnapshot()
+    for rk, group in by_role_unit.items():
+        pre = [lab for lab in group if lab.created_at < start]
+        head: GoldLabel | None
+        if pre:
+            head = _heads(pre).get(rk)
+        else:
+            head = group[0]
+            adj_at = first_adj.get(rk[1])
+            if adj_at is not None and head.created_at > adj_at:
+                snap.excluded.add(rk[1])
+        if head is not None:
+            snap.heads[rk] = head
+        snap.late_ignored += sum(1 for lab in group if lab.created_at >= start and lab is not head)
+    return snap
+
+
 def resolve_labels(labels: Sequence[GoldLabel]) -> tuple[dict[UnitKey, ResolvedUnit], list[str]]:
     """(resolved units, human-readable problems for unresolved units)."""
     heads = _heads(labels)
@@ -140,16 +201,21 @@ def load_gold(session: Session, dataset_id: Any) -> dict[Any, SampleGold]:
     return out
 
 
-def expected_units(doc_type: str, line_keys: Sequence[str]) -> set[tuple[str, str]]:
+def expected_units(
+    doc_type: str, line_keys: Sequence[str], required_fields: Sequence[str] | None = None
+) -> set[tuple[str, str]]:
     """The complete condition-invariant gold-unit matrix of one excerpt: (field, line_key) that
     must be resolved (value, NOT_PRESENT or excluded) before freeze. BoQ `description` is a
     primary field (D18, aligned to A6 by D32) but condition-specific: it is required once per
-    condition text and checked separately in ``gold_unit_issues``."""
+    condition text and checked separately in ``gold_unit_issues``.
+
+    ``required_fields`` (the protocol profile's scored fields of this doc type) narrows the
+    matrix; None = every field of the doc type (product_default, unchanged)."""
     if doc_type == "contract":
-        return {(f, "") for f in CONTRACT_FIELDS}
-    return {
-        (f, lk) for lk in line_keys for f in BOQ_ALL_FIELDS if f not in CONDITION_SPECIFIC_FIELDS
-    }
+        fields = CONTRACT_FIELDS if required_fields is None else tuple(required_fields)
+        return {(f, "") for f in fields}
+    fields = BOQ_ALL_FIELDS if required_fields is None else tuple(required_fields)
+    return {(f, lk) for lk in line_keys for f in fields if f not in CONDITION_SPECIFIC_FIELDS}
 
 
 def gold_unit_issues(
@@ -157,12 +223,15 @@ def gold_unit_issues(
     labels: Sequence[GoldLabel],
     line_keys: Sequence[str],
     variants: Mapping[Any, str] | None = None,
+    required_fields: Sequence[str] | None = None,
 ) -> list[tuple[str, str]]:
     """(code, message) for an incomplete / unresolved / malformed gold matrix of one excerpt.
 
     ``variants`` ({sample_variant_id: condition}) enables the BoQ `description` checks: a
     resolved label per line and condition, and the same exclusion decision in every condition
-    (excluded units are removed for all conditions, ANALYSIS_PLAN §1)."""
+    (excluded units are removed for all conditions, ANALYSIS_PLAN §1). ``required_fields`` is
+    the protocol profile's scored field set (None = all fields); labels for fields outside it
+    are reported by ``research.protocol.gold_structure_issues``, not here."""
     out: list[tuple[str, str]] = []
     units, problems = resolve_labels(labels)
     out += [("unresolved_gold", p) for p in problems]
@@ -179,9 +248,10 @@ def gold_unit_issues(
             )
     labelled = {(f, lk) for (vid, f, lk) in units if vid is None}
     labelled |= {(lab.field_name, lab.line_key) for lab in labels if lab.sample_variant_id is None}
-    for f, lk in sorted(expected_units(doc_type, line_keys) - labelled):
+    for f, lk in sorted(expected_units(doc_type, line_keys, required_fields) - labelled):
         out.append(("missing_gold_unit", f"no gold labels for {f}{'/' + lk if lk else ''}"))
-    if doc_type == "boq" and variants:
+    description_required = required_fields is None or "description" in required_fields
+    if doc_type == "boq" and variants and description_required:
         for lk in line_keys:
             excluded_flags = []
             for vid, cond in sorted(variants.items(), key=lambda kv: kv[1]):
@@ -202,29 +272,45 @@ def gold_unit_issues(
     return sorted(set(out))
 
 
-def _grounded(field: str, value: GoldValue, index: GroundingIndex) -> bool:
-    assert value.canonical is not None
-    if index.is_grounded(field, value.canonical):
-        return True
-    if field in ("customer", "contractor"):
-        return any(index.is_grounded(field, f"|{party_core(f)}") for f in value.accepted)
-    return any(index.is_grounded(field, f) for f in value.accepted)
+BASE_CONDITION = "RU_STANDARD"
 
 
 def invariant_issues(sample_gold: "SampleGold", variants: Sequence[SampleVariant]) -> list[str]:
-    """RD 5.1 invariant 1, checked against the actual stored texts: every resolved gold value
-    (or an accepted form) must be found by the frozen scanner of its field in every condition
-    text it applies to. A changed digit or value in one condition therefore blocks freeze."""
+    """RD 5.1 invariant 1, checked against the actual stored texts.
+
+    A gold value shared by all conditions must be found by the frozen scanner of its field in
+    the source text (the base condition, RU_STANDARD, like ``span_issues``); ``accepted_forms``
+    only count for the OTHER conditions (``grounding.gold_condition_issues``). A condition-specific
+    value (e.g. a BoQ description) is checked against its own text as the source. A changed digit
+    or value in one condition therefore blocks freeze."""
     out: list[str] = []
-    for v in sorted(variants, key=lambda x: x.condition):
-        index = GroundingIndex(v.text)
-        for (fname, lkey), value in sorted(sample_gold.for_variant(v.id).items()):
-            if value.excluded or value.not_present:
+    ordered = sorted(variants, key=lambda x: x.condition)
+    texts = {v.condition: v.text for v in ordered}
+    per_variant = {v.id: sample_gold.for_variant(v.id) for v in ordered}
+    keys = sorted({k for g in per_variant.values() for k in g})
+    for fname, lkey in keys:
+        where = f"{fname}{'/' + lkey if lkey else ''}"
+        values = {v.id: per_variant[v.id].get((fname, lkey)) for v in ordered}
+        present = [x for x in values.values() if x is not None]
+        shared = len(present) == len(ordered) and all(x == present[0] for x in present)
+        if shared:
+            value = present[0]
+            if value.excluded or value.canonical is None:
                 continue
-            if not _grounded(fname, value, index):
-                where = f"{fname}{'/' + lkey if lkey else ''}"
-                out.append(f"{v.condition}: gold {where}={value.canonical!r} not found in text")
-    return out
+            for issue in gold_condition_issues(
+                fname, value.canonical, value.accepted, texts, BASE_CONDITION
+            ):
+                out.append(issue.replace(f"gold {fname}=", f"gold {where}=", 1))
+            continue
+        for v in ordered:
+            own = values[v.id]
+            if own is None or own.excluded or own.canonical is None:
+                continue
+            for issue in gold_condition_issues(
+                fname, own.canonical, (), {v.condition: v.text}, v.condition
+            ):
+                out.append(issue.replace(f"gold {fname}=", f"gold {where}=", 1))
+    return sorted(set(out))
 
 
 def span_issues(
@@ -355,7 +441,8 @@ def gold_set_sha256(session: Session, dataset_id: Any) -> str:
 
 
 def agreement_rows(session: Session, dataset_id: Any) -> list[AgreementRow]:
-    """agreement.csv: per (doc_type, field) A-vs-B agreement on canonical values (RD 7)."""
+    """agreement.csv: per (doc_type, field) A-vs-B agreement on canonical values (RD 7), on the
+    pre-adjudication snapshot (``agreement_snapshot``)."""
     samples = session.scalars(
         select(ResearchSample).where(ResearchSample.dataset_id == dataset_id)
     ).all()
@@ -364,18 +451,29 @@ def agreement_rows(session: Session, dataset_id: Any) -> list[AgreementRow]:
     n_adj: dict[tuple[str, str], int] = defaultdict(int)
     n_excl: dict[tuple[str, str], int] = defaultdict(int)
     pairs: dict[tuple[str, str], tuple[list[str], list[str]]] = defaultdict(lambda: ([], []))
+    by_sample = {
+        s.id: list(session.scalars(select(GoldLabel).where(GoldLabel.sample_id == s.id)))
+        for s in samples
+    }
+    # A/B agreement is taken from the pre-adjudication snapshot; adjudicated/excluded counts
+    # describe the resolved gold (latest labels).
+    start = adjudication_start(lab for labels in by_sample.values() for lab in labels)
     for s in samples:
-        labels = list(session.scalars(select(GoldLabel).where(GoldLabel.sample_id == s.id)))
-        heads = _heads(labels)
+        labels = by_sample[s.id]
+        snap = agreement_snapshot(labels, start)
+        heads = snap.heads
         units, _ = resolve_labels(labels)
-        for key, unit in units.items():
+        # A/B pairs come from the snapshot, not from the currently resolved units, so a later
+        # revision that leaves a unit unresolved cannot drop it from the statistic.
+        for key in sorted(set(units) | {k for _, k in heads}, key=str):
             k = (s.doc_type, key[1])
-            if unit.status == "adjudicated":
+            unit = units.get(key)
+            if unit is not None and unit.status == "adjudicated":
                 n_adj[k] += 1
-            if unit.status == "excluded":
+            if unit is not None and unit.status == "excluded":
                 n_excl[k] += 1
             a, b = heads.get(("A", key)), heads.get(("B", key))
-            if a is None or b is None:
+            if a is None or b is None or key in snap.excluded:
                 continue
             n_units[k] += 1
             n_agree[k] += int(_sig(a) == _sig(b))

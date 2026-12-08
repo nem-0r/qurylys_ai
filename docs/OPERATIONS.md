@@ -272,6 +272,25 @@ busy with a 20 min OCR task still counts as alive. Beat is proven end to end by 
 sees a dead worker). Each worker container checks its role-specific Redis heartbeat, and beat checks
 its own heartbeat; `celery inspect ping` is avoided because it flaps while a solo worker runs a long task.
 
+For local Redis diagnosis, run `cd backend && uv run python scripts/diagnose_liveness.py`.
+It reads the beat-key TTL and depths of the four default Redis priority lists for `control`,
+sampling at most the oldest five messages per list. Only heartbeat expiry offsets are printed;
+message bodies, arbitrary headers, task IDs and broker credentials are excluded. Worker registration
+counts distinguish dedicated control consumers from consumers also subscribed to other queues.
+This adds at most four SCAN calls and 32 GETs, deduplicates keys, tolerates expired/malformed
+registrations, and marks truncated scans; counts are observations, not process-isolation proof.
+It does not publish/consume tasks, refresh heartbeat keys, load models or restart services. Reads are not an
+atomic snapshot; custom Redis key prefixes/priority steps and other transports are unsupported.
+A missing beat key plus sampled expired heartbeats proves delayed control consumption, but does
+not by itself distinguish a shared busy solo worker, host suspension or scheduler trouble.
+Correlate with worker task start/finish times. A combined local `make worker` can delay control
+behind OCR/index/research work; a dedicated queue name alone does not isolate execution.
+At a coordinated idle handoff, replace the combined worker with `make worker-control` and
+`make worker-heavy` in separate terminals (exactly one embedded beat, in control). Do not start
+a duplicate beat or interrupt a live processing task just to clear a readiness warning. Verify
+that heartbeat expiry clears under subsequent real workload; deployment isolation remains the
+separate production workers defined above.
+
 ### Storage and retrieval capability readiness
 
 `/health/ready` also reports `storage` and `qdrant`. Storage probes create a tiny uniquely named file

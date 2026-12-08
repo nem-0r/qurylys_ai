@@ -53,6 +53,7 @@ from qurylys.db.models import (
     ValidationRun,
 )
 from qurylys.db.project_inputs import lock_project_inputs
+from qurylys.db.published_runs import published_run_query
 from qurylys.documents import review as review_service
 from qurylys.validation.config import RULES_VERSION, ValidationConfig
 from qurylys.validation.model import BoqDoc, ContractDoc, EvalResult, LineIn
@@ -81,12 +82,7 @@ _GROUP_OF_RULE = {
 
 
 def current_run_id(session: Session, document_id: uuid.UUID) -> uuid.UUID | None:
-    return session.scalar(
-        select(ProcessingJob.current_run_id)
-        .where(ProcessingJob.document_id == document_id, ProcessingJob.current_run_id.is_not(None))
-        .order_by(ProcessingJob.created_at.desc(), ProcessingJob.id.desc())
-        .limit(1)
-    )
+    return session.scalar(published_run_query(document_id))
 
 
 def _decimal(v: str | None) -> Decimal | None:

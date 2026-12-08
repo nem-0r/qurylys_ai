@@ -34,7 +34,9 @@ export interface Problem {
   details?: string[];
   /** incomplete-submission: units still unlabelled, e.g. `contract_date` or `unit/p2:r3`. */
   missing?: string[];
-  errors?: { loc: string[]; msg: string }[];
+  errors?: ({ loc: string[]; msg: string } | {
+    field_name: string; line_key?: string; code: string; message?: string;
+  })[];
   tool_trace?: ToolTraceEntry[];
   model?: string;
 }

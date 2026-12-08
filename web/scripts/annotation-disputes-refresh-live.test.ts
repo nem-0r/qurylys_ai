@@ -36,6 +36,7 @@ it.each(["ru", "kk"] as const)("preserves dispute draft across read failure and 
   const detail: TaskDetail = await request(`/eval/tasks/${task.id}`);
   const rows: Dispute[] = await request(`/eval/tasks/${task.id}/disputes`);
   expect(rows).toHaveLength(1);
+  localStorage.clear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   let failRead = false, posts = 0;
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -60,10 +61,22 @@ it.each(["ru", "kk"] as const)("preserves dispute draft across read failure and 
   const flush = () => act(async () => { return new Promise<void>((resolve) => setTimeout(resolve, 30)); });
   try {
     await act(async () => root.render(createElement(LocalePreview, { locale }, createElement(QueryClientProvider, { client }, createElement(AnnotationDisputes, { task: detail })))));
-    await fill(host.querySelector<HTMLInputElement>('input[name="adjudicator"]')!, "Synthetic-Refresh-Arbiter");
+    const name = host.querySelector<HTMLInputElement>('input[name="adjudicator"]')!;
     await act(async () => button(copy.takeB).click());
     const rationale = host.querySelector<HTMLTextAreaElement>('textarea[name="rationale"]')!;
     await fill(rationale, "Synthetic read recovery rationale");
+    await act(async () => button(copy.adjudicate).click());
+    expect(document.activeElement).toBe(name);
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+    expect(document.getElementById(name.getAttribute("aria-describedby") ?? "")?.textContent).toBe(copy.adjudicatorRequired);
+    expect(posts).toBe(0);
+    expect(await request(`/eval/tasks/${task.id}/disputes`)).toEqual(rows);
+    await fill(name, "Synthetic-Refresh-Arbiter");
+    expect(name.getAttribute("aria-invalid")).toBe("false");
+    expect(name.hasAttribute("aria-describedby")).toBe(false);
+    expect(host.textContent).not.toContain(copy.adjudicatorRequired);
+    expect(rationale.value).toBe("Synthetic read recovery rationale");
+    expect(host.querySelector<HTMLInputElement>('input[name="raw"]')!.value).toBe(rows[0].b!.raw_value);
     rationale.focus();
     failRead = true;
     await act(async () => { await client.invalidateQueries({ queryKey: ["annotation-disputes", task.id] }); });

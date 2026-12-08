@@ -5,19 +5,23 @@ import { useI18n } from "./i18n-provider";
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import { ChevronLeft, ChevronRight, Minus, Plus, RotateCw } from "lucide-react";
-import { scalePdfBbox, type HighlightRect, type PdfEvidence } from "@/lib/bbox";
+import { scalePdfBbox, type HighlightRect, type PdfBbox, type PdfEvidence } from "@/lib/bbox";
 
 export interface PdfViewerProps {
   fileUrl: string;
   evidence?: PdfEvidence;
   sourcePage?: number;
+  /** Annotation bounds in PDF points; dimensions come from the loaded original. */
+  sourceBbox?: PdfBbox;
   /** Changes only for an intentional source selection, including reselecting it. */
   selectionKey?: number;
   pages?: import("@/lib/api/types").DocumentPage[];
   /** Annotation: click = page only, drag = rectangle. Coordinates are PDF points, top-left origin. */
   onPick?: (pick: PdfPick) => void;
-  /** Annotation: current page, reported after navigation. */
-  onPageChange?: (page: number) => void;
+  /** Annotation unit that owns a gesture and its preview. */
+  pickKey?: string | null;
+  /** Annotation: successfully painted current page, or null while unavailable. */
+  onPageChange?: (page: number | null) => void;
 }
 export interface PdfPick {
   page: number;
@@ -36,9 +40,11 @@ function PdfDocumentViewer({
   fileUrl,
   evidence,
   sourcePage,
+  sourceBbox,
   selectionKey,
   pages,
   onPick,
+  pickKey,
   onPageChange,
 }: PdfViewerProps) {
   const { t } = useI18n();
@@ -57,9 +63,21 @@ function PdfDocumentViewer({
   // Match the actual render request, even when navigating 1 -> 2 -> 1 while a
   // cancelled task has already touched the shared canvas's backing store.
   const [paint, setPaint] = useState<{ key: string; view: typeof view; size: typeof size; width: number; points?: { width: number; height: number }; error?: boolean }>();
-  const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number }>();
+  const [drag, setDrag] = useState<{ x0: number; y0: number; x1: number; y1: number; pointerId: number; paint: NonNullable<typeof paint> }>();
   const [picked, setPicked] = useState<{ page: number; bbox?: [number, number, number, number]; pageWidth: number; pageHeight: number }>();
+  const pickEnabled = !!onPick;
+  const [pickOwner, setPickOwner] = useState({ key: pickKey, enabled: pickEnabled });
+  // Focus or edit availability can change while a pointer is held down. Reset
+  // the gesture and preview before a new unit or save/retry can reuse them.
+  if (pickOwner.key !== pickKey || pickOwner.enabled !== pickEnabled) {
+    setPickOwner({ key: pickKey, enabled: pickEnabled });
+    setDrag(undefined);
+    setPicked(undefined);
+  }
   const rendered = paint?.key === resourceKey && paint.view === view && paint.size === size ? paint : undefined;
+  // A gesture belongs to one painted canvas and one pointer. Navigation, zoom
+  // and resize must never reinterpret old screen coordinates as new evidence.
+  const currentDrag = drag?.paint === rendered ? drag : undefined;
   const renderedWidth = rendered?.width ?? 0;
   const error = loadError === resourceKey || !!rendered?.error;
   const loading = !error && (!document || !rendered);
@@ -71,8 +89,8 @@ function PdfDocumentViewer({
     (!Number.isInteger(targetPage) || targetPage < 1 || targetPage > document.numPages);
   // Query refreshes and locale changes recreate evidence objects. Compare source
   // values so they neither undo manual navigation nor steal keyboard focus.
-  const sourceKey = JSON.stringify([targetPage, evidence?.bbox, evidence?.pageWidth, evidence?.pageHeight, selectionKey]);
-  const pageOnlySource = evidence === undefined;
+  const sourceKey = JSON.stringify([targetPage, evidence?.bbox, evidence?.pageWidth, evidence?.pageHeight, sourceBbox, selectionKey]);
+  const pageOnlySource = evidence === undefined && sourceBbox === undefined;
 
   useEffect(() => {
     let disposed = false;
@@ -98,7 +116,12 @@ function PdfDocumentViewer({
     };
   }, [fileUrl, resourceKey]);
 
-  useEffect(() => { onPageChange?.(page); }, [page, onPageChange]);
+  useEffect(() => {
+    // Navigation state alone is not evidence: the new canvas may still be
+    // loading or may have failed. Revoke the old page until paint succeeds.
+    onPageChange?.(loading || error ? null : page);
+    return () => onPageChange?.(null);
+  }, [page, loading, error, onPageChange]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -199,12 +222,13 @@ function PdfDocumentViewer({
 
   let highlight: HighlightRect | undefined;
   let invalidEvidence = false;
-  if (evidence?.page === page && renderedWidth > 0) {
+  const sourceBounds = evidence?.bbox ?? sourceBbox;
+  if (targetPage === page && sourceBounds && renderedWidth > 0) {
     try {
       highlight = scalePdfBbox(
-        evidence.bbox,
-        pages?.find((p) => p.page_no === page)?.width ?? evidence.pageWidth,
-        pages?.find((p) => p.page_no === page)?.height ?? evidence.pageHeight,
+        sourceBounds,
+        pages?.find((p) => p.page_no === page)?.width ?? evidence?.pageWidth ?? rendered!.points!.width,
+        pages?.find((p) => p.page_no === page)?.height ?? evidence?.pageHeight ?? rendered!.points!.height,
         renderedWidth,
       );
     } catch {
@@ -217,14 +241,18 @@ function PdfDocumentViewer({
     return { x: Math.min(Math.max(event.clientX - box.left, 0), box.width), y: Math.min(Math.max(event.clientY - box.top, 0), box.height) };
   }
   function finishPick(event: React.PointerEvent<HTMLDivElement>) {
-    if (!drag || !paint?.points || renderedWidth <= 0) { setDrag(undefined); return; }
+    if (!currentDrag || !rendered?.points || renderedWidth <= 0) { setDrag(undefined); return; }
+    if (event.pointerId !== currentDrag.pointerId) return;
     const end = pointer(event);
-    const scale = paint.points.width / renderedWidth;
-    const moved = Math.hypot(end.x - drag.x0, end.y - drag.y0) >= 6;
-    const pick: PdfPick = { page, pageWidth: paint.points.width, pageHeight: paint.points.height };
+    const scale = rendered.points.width / renderedWidth;
+    const moved = Math.hypot(end.x - currentDrag.x0, end.y - currentDrag.y0) >= 6;
+    const pick: PdfPick = { page, pageWidth: rendered.points.width, pageHeight: rendered.points.height };
     if (moved) {
-      pick.bbox = [Math.min(drag.x0, end.x) * scale, Math.min(drag.y0, end.y) * scale, Math.max(drag.x0, end.x) * scale, Math.max(drag.y0, end.y) * scale]
+      const bounds = [Math.min(currentDrag.x0, end.x) * scale, Math.min(currentDrag.y0, end.y) * scale, Math.max(currentDrag.x0, end.x) * scale, Math.max(currentDrag.y0, end.y) * scale]
         .map((v) => Math.round(v * 10) / 10) as [number, number, number, number];
+      // Straight gestures, edge clamping and rounding can collapse an axis.
+      // Retain the known page without claiming an unusable source rectangle.
+      if (bounds[2] > bounds[0] && bounds[3] > bounds[1]) pick.bbox = bounds;
     }
     setDrag(undefined);
     setPicked(pick);
@@ -234,7 +262,7 @@ function PdfDocumentViewer({
   if (picked?.bbox && picked.page === page && renderedWidth > 0) {
     try { pickedRect = scalePdfBbox(picked.bbox, picked.pageWidth, picked.pageHeight, renderedWidth); } catch { /* Page geometry changed. */ }
   }
-  const dragRect = drag && { left: Math.min(drag.x0, drag.x1), top: Math.min(drag.y0, drag.y1), width: Math.abs(drag.x1 - drag.x0), height: Math.abs(drag.y1 - drag.y0) };
+  const dragRect = currentDrag && { left: Math.min(currentDrag.x0, currentDrag.x1), top: Math.min(currentDrag.y0, currentDrag.y1), width: Math.abs(currentDrag.x1 - currentDrag.x0), height: Math.abs(currentDrag.y1 - currentDrag.y0) };
 
   return (
     <section className="pdf-viewer" aria-label={t.pdf.source}>
@@ -325,18 +353,19 @@ function PdfDocumentViewer({
               data-testid="pdf-pick-layer"
               style={{ position: "absolute", inset: 0, cursor: "crosshair", touchAction: "none" }}
               onPointerDown={(event) => {
-                if (event.button !== 0) return;
+                if (event.button !== 0 || !rendered || currentDrag) return;
                 const start = pointer(event);
                 try { event.currentTarget.setPointerCapture?.(event.pointerId); } catch { /* Capture is an enhancement. */ }
-                setDrag({ x0: start.x, y0: start.y, x1: start.x, y1: start.y });
+                setDrag({ x0: start.x, y0: start.y, x1: start.x, y1: start.y, pointerId: event.pointerId, paint: rendered });
               }}
               onPointerMove={(event) => {
-                if (!drag) return;
+                if (!currentDrag || event.pointerId !== currentDrag.pointerId) return;
                 const now = pointer(event);
-                setDrag({ ...drag, x1: now.x, y1: now.y });
+                setDrag({ ...currentDrag, x1: now.x, y1: now.y });
               }}
               onPointerUp={finishPick}
-              onPointerCancel={() => setDrag(undefined)}
+              onPointerCancel={(event) => { if (event.pointerId === currentDrag?.pointerId) setDrag(undefined); }}
+              onLostPointerCapture={(event) => { if (event.pointerId === currentDrag?.pointerId) setDrag(undefined); }}
             >
               {pickedRect && !dragRect && <div className="pdf-highlight" style={{ position: "absolute", pointerEvents: "none", ...pickedRect }} />}
               {dragRect && <div className="pdf-highlight" style={{ position: "absolute", pointerEvents: "none", ...dragRect }} />}

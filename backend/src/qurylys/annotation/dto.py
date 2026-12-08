@@ -208,7 +208,16 @@ class DisputeOut(BaseModel):
     b: LabelOut | None
 
 
+class AdjudicationBasis(BaseModel):
+    """Append-only label versions that the adjudicator actually reviewed."""
+
+    a_id: uuid.UUID | None
+    b_id: uuid.UUID | None
+    adjudication_id: uuid.UUID | None
+
+
 class AdjudicationCreate(BaseModel):
+    expected_basis: AdjudicationBasis
     annotator: Name
     unit: UnitRef
     flag: FlagName

@@ -27,11 +27,17 @@ datasets/research/*
 backups/
 celerybeat-schedule*
 
-# Codex scratch artifacts
-.orchestrator/codex_reports/*.log
-.orchestrator/codex_reports/*.patch
-.orchestrator/codex_reports/*baseline*.json
-.orchestrator/codex_reports/backend_proposal/
+# Codex scratch artifacts (run reports/logs, ~230 MB)
+.orchestrator/codex_reports/
 
 # personal documents never committed
 *.docx
+
+# University assignment write-ups and their scratch builds (not part of the product)
+output/
+tmp/
+
+# Local editor / agent state
+.vscode/
+.claude/worktrees/
+.claude/settings.local.json

@@ -18,7 +18,7 @@ from qurylys.db.research_models import (
     SampleVariant,
 )
 from qurylys.research.claim_lock import claim_lock_key
-from qurylys.research.dataset import load_variant_refs
+from qurylys.research.dataset import load_variant_refs, profile_dataset_issues
 from qurylys.research.errors import (
     InvalidTransitionError,
     NotFoundError,
@@ -35,6 +35,13 @@ from qurylys.research.plan import (
     expected_calls,
     render_prompt,
     validate_template,
+)
+from qurylys.research.protocol import (
+    PROFILE_PARAM_KEY,
+    UnknownProfileError,
+    get_profile,
+    profile_for_config,
+    run_problems,
 )
 
 TERMINAL_RUN_STATUSES = ("completed", "failed", "cancelled")
@@ -60,11 +67,29 @@ def create_config(
     budget_cap_usd: Decimal | None = None,
     repetitions: int = 3,
     bootstrap_resamples: int = 2000,
+    protocol_profile: str | None = None,
 ) -> ExperimentConfig:
-    """Draft config. Seeds are derived from pre-registered strings (D23), never chosen."""
+    """Draft config. Seeds are derived from pre-registered strings (D23), never chosen.
+
+    ``protocol_profile`` records the profile the draft is meant for in
+    ``params.protocol_profile`` (pilot runs of the draft then follow it; the freeze must agree
+    with it)."""
     problems = validate_template(prompt_template_text)
     if problems:
         raise ResearchError("invalid prompt template", details=problems)
+    params = dict(params or {})
+    if protocol_profile is not None:
+        stated = params.get(PROFILE_PARAM_KEY)
+        if stated is not None and stated != protocol_profile:
+            raise ResearchError(
+                f"protocol_profile {protocol_profile!r} != params.{PROFILE_PARAM_KEY} {stated!r}"
+            )
+        params[PROFILE_PARAM_KEY] = protocol_profile
+    if PROFILE_PARAM_KEY in params:
+        try:
+            get_profile(params[PROFILE_PARAM_KEY])
+        except (UnknownProfileError, TypeError) as exc:
+            raise ResearchError(f"protocol profile: {exc}") from exc
     if derived_from_id is not None and session.get(ExperimentConfig, derived_from_id) is None:
         raise NotFoundError("derived_from config not found")
     config = ExperimentConfig(
@@ -76,7 +101,7 @@ def create_config(
         model_digest=model_digest,
         is_hosted=is_hosted,
         hosted_opt_in=hosted_opt_in,
-        params=dict(params or {}),
+        params=params,
         prompt_version=prompt_version,
         prompt_template_text=dict(prompt_template_text),
         output_schema=dict(output_schema),
@@ -103,6 +128,26 @@ def _chain(session: Session, config: ExperimentConfig) -> list[Any]:
     return ids
 
 
+def pilots_with_output_mode_fallback(session: Session, config_ids: list[Any]) -> list[Any]:
+    """Ids of pilot runs of ``config_ids`` with at least one attempt whose ledger row recorded
+    a json_schema -> json_object fallback (``config.output_mode.schema_fallback_used``)."""
+    if not config_ids:
+        return []
+    return list(
+        session.scalars(
+            select(ExperimentRun.id)
+            .join(LlmCallLedger, LlmCallLedger.experiment_run_id == ExperimentRun.id)
+            .where(
+                ExperimentRun.kind == "pilot",
+                ExperimentRun.config_id.in_(config_ids),
+                LlmCallLedger.config.contains({"output_mode": {"schema_fallback_used": True}}),
+            )
+            .distinct()
+            .order_by(ExperimentRun.id)
+        )
+    )
+
+
 def create_run(session: Session, config_id: Any, dataset_id: Any, kind: str) -> ExperimentRun:
     """Create a run and pre-insert every planned model_call row. Caller commits.
 
@@ -127,6 +172,19 @@ def create_run(session: Session, config_id: Any, dataset_id: Any, kind: str) -> 
         raise RunRefusedError(
             "hosted run requires config.hosted_opt_in and dataset.hosted_use_permitted"
         )
+    try:
+        profile = profile_for_config(config)
+    except UnknownProfileError as exc:
+        raise RunRefusedError(f"protocol profile: {exc}") from exc
+    if profile.status == "thesis":
+        # Structural conformance for EVERY run kind, so even a pilot never scores a field or
+        # a BoQ row count the profile excludes (product_default keeps its previous behaviour).
+        issues = profile_dataset_issues(session, dataset.id, profile)
+        if issues:
+            raise RunRefusedError(
+                f"dataset does not conform to protocol {profile.id}",
+                details=[f"{i.code}: {i.message} [{i.sample_ref}]" for i in issues],
+            )
 
     if kind == "final":
         problems: list[str] = []
@@ -152,6 +210,14 @@ def create_run(session: Session, config_id: Any, dataset_id: Any, kind: str) -> 
         )
         if not pilot_done:
             problems.append("no completed pilot run in the config derivation chain")
+        fallback_pilots = pilots_with_output_mode_fallback(session, _chain(session, config))
+        if fallback_pilots:
+            problems.append(
+                "pilot run(s) in the config derivation chain switched output mode "
+                "(llm_call_ledger.config.output_mode.schema_fallback_used = true): "
+                + ", ".join(str(r) for r in fallback_pilots)
+                + "; the final run would use a different treatment than its pilot"
+            )
         existing = session.scalar(
             select(func.count())
             .select_from(ExperimentRun)
@@ -175,6 +241,9 @@ def create_run(session: Session, config_id: Any, dataset_id: Any, kind: str) -> 
         raise RunRefusedError(f"dataset incomplete: {exc}") from exc
     n_samples = len({r.sample_ref for r in refs})
     assert len(plan) == expected_calls(n_samples, config.repetitions)
+    planned_problems = run_problems(profile, kind, len(plan))
+    if planned_problems:
+        raise RunRefusedError("run refused by protocol profile", details=planned_problems)
 
     run = ExperimentRun(
         config_id=config.id, dataset_id=dataset.id, kind=kind, planned_calls=len(plan)

@@ -6,16 +6,18 @@ other parameter reach the model. The runner verifies the returned provider's con
 """
 
 import json
+import logging
 import uuid
 from collections.abc import Callable
 from decimal import Decimal
 from typing import Any
 
 import httpx
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from qurylys.core.config import Settings, get_settings
-from qurylys.db.research_models import ExperimentConfig
+from qurylys.db.research_models import ExperimentConfig, ResearchDataset
 from qurylys.inference.base import (
     CallPurpose,
     HeldReservation,
@@ -35,6 +37,13 @@ from qurylys.research.model_identity import (
     normalize_digest,
     ollama_digest_fetcher,
 )
+from qurylys.research.protocol import (
+    THESIS_PROFILE_ID,
+    UnknownProfileError,
+    profile_or_fallback,
+)
+
+log = logging.getLogger(__name__)
 
 PROVIDER_FOR_KIND = {"mock": "mock", "ollama": "ollama", "hosted": "openai_compatible"}
 ProviderFactory = Callable[[ModelConfig], LlmProvider]
@@ -162,8 +171,13 @@ def build_provider_factory(
     *,
     confirmed_hosted: bool,
     transport: httpx.BaseTransport | None = None,
+    dataset_kind: str | None = None,
 ) -> ProviderFactory:
-    """Factory for ``config`` (kind = mock | ollama | hosted); refuses unsafe hosted use."""
+    """Factory for ``config`` (kind = mock | ollama | hosted); refuses unsafe hosted use.
+
+    ``dataset_kind`` (kind of the run's dataset, if known): an unknown/changed protocol
+    profile falls back to product_default with a warning for pilot/draft use, but is refused
+    for a final dataset."""
     if PROVIDER_FOR_KIND.get(kind) != config.provider:
         raise ProviderRefusedError(
             f"--provider {kind} does not match config provider {config.provider!r}"
@@ -176,6 +190,16 @@ def build_provider_factory(
         if not settings.hosted_llm_enabled:
             raise ProviderRefusedError("hosted calls are disabled (QURYLYS_HOSTED_LLM_ENABLED)")
     cache: dict[str, LlmProvider] = {}
+    try:
+        profile, _ = profile_or_fallback(config, dataset_kind=dataset_kind, warn=log.warning)
+    except UnknownProfileError as exc:
+        raise ProviderRefusedError(f"protocol profile: {exc}") from exc
+    strict_output_mode = profile.id == THESIS_PROFILE_ID
+
+    def build(cfg: ModelConfig) -> LlmProvider:
+        return build_provider(
+            cfg, settings, transport=transport, allow_output_mode_fallback=not strict_output_mode
+        )
 
     def make(cfg: ModelConfig) -> LlmProvider:
         key = json.dumps(cfg.model_dump(mode="json"), sort_keys=True)
@@ -183,7 +207,7 @@ def build_provider_factory(
             if kind == "mock":
                 cache[key] = DefaultMock(cfg)
             elif kind == "ollama":
-                local = build_provider(cfg, settings, transport=transport)
+                local = build(cfg)
                 cache[key] = (
                     DigestVerified(
                         local,
@@ -196,7 +220,7 @@ def build_provider_factory(
             else:
                 cache[key] = CostFilling(
                     BudgetGuard(
-                        build_provider(cfg, settings, transport=transport),
+                        build(cfg),
                         ResearchLedger(ledger),
                         hosted_enabled=settings.hosted_llm_enabled,
                         budget_usd=settings.hosted_llm_budget_usd,
@@ -220,6 +244,16 @@ def default_factory(sf: sessionmaker[Session]) -> Callable[[uuid.UUID], Provider
             config = s.get(ExperimentConfig, config_id)
             if config is None:
                 raise NotFoundError("config not found")
+            bound = (config.freeze_manifest or {}).get("dataset") or {}
+            dataset_kind = (
+                s.scalar(
+                    select(ResearchDataset.kind).where(
+                        ResearchDataset.id == uuid.UUID(str(bound["dataset_id"]))
+                    )
+                )
+                if bound.get("dataset_id")
+                else None
+            )
             s.expunge_all()
         if config.provider not in reverse:
             raise ProviderRefusedError(f"unknown provider {config.provider!r}")
@@ -229,6 +263,7 @@ def default_factory(sf: sessionmaker[Session]) -> Callable[[uuid.UUID], Provider
             get_settings(),
             DbLedgerWriter(sf),
             confirmed_hosted=config.hosted_opt_in,
+            dataset_kind=dataset_kind,
         )
 
     return factory

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import date
 
 from qurylys.evaluation.models import BOQ_ALL_FIELDS, CONTRACT_FIELDS
 from qurylys.evaluation.normalize import (
@@ -81,8 +82,26 @@ def label_canonical(field_name: str, raw_value: str) -> str | None:
 
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _ISO_CURRENCY = re.compile(r"^[A-Z]{3}$")
-_DURATION_CANON = re.compile(r"^DUR:\d+:[DM]:(?:calendar|working|unspecified)$")
+# Exactly the normaliser's duration grammar (evaluation.normalize._DUR_CANON): an exact decimal
+# amount, unit D/W/M/Y, no unit conversion.
+_DURATION_CANON = re.compile(r"^DUR:\d+(?:\.\d+)?:[DWMY]:(?:calendar|working|unspecified)$")
+_ISO_MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 _DATE_HINT = "dd.mm.yyyy, yyyy-mm-dd or '15 марта 2025' / '2025 жылғы 15 наурыз'"
+
+
+def _valid_iso_date(value: str) -> bool:
+    # Normalisation preserves unrecognised text for exact-match scoring. An
+    # impossible ISO-shaped date can therefore survive unchanged; shape alone
+    # must not admit it as a human gold label. Keep frozen normalisers intact.
+    if _ISO_MONTH.fullmatch(value):  # month-precision date the normaliser can emit
+        return int(value[:4]) >= 1
+    if not _ISO_DATE.fullmatch(value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 def value_error(field_name: str, raw_value: str, canonical: str) -> tuple[str, str] | None:
@@ -91,7 +110,7 @@ def value_error(field_name: str, raw_value: str, canonical: str) -> tuple[str, s
     Free-text types (party, codes, unit, description) accept anything non-empty."""
     kind = FIELD_KINDS.get(field_name)
     if kind == "date":
-        if not _ISO_DATE.match(canonical):
+        if not _valid_iso_date(canonical):
             return "invalid-date", f"not a date; expected {_DATE_HINT}"
     elif kind == "decimal":
         if parse_decimal(raw_value) is None:
@@ -103,7 +122,7 @@ def value_error(field_name: str, raw_value: str, canonical: str) -> tuple[str, s
     elif kind == "deadline":
         date_part = canonical.removeprefix("DATE:") if canonical.startswith("DATE:") else None
         if not (
-            (date_part is not None and _ISO_DATE.match(date_part))
+            (date_part is not None and _valid_iso_date(date_part))
             or _DURATION_CANON.match(canonical)
         ):
             return (

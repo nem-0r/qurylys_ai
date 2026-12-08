@@ -37,7 +37,8 @@ from sqlalchemy.orm import Session
 
 from qurylys.core.config import get_settings
 from qurylys.db.dispatch import claim_dispatch, release_dispatch
-from qurylys.db.models import Document, DocumentPage, ExtractionRun
+from qurylys.db.models import Document, DocumentPage
+from qurylys.db.published_runs import published_run_query
 from qurylys.jobs.isolation import ChildException, IsolationError
 from qurylys.retrieval.chunking import Chunk, Corpus, chunk_plain_pages
 from qurylys.retrieval.embedder import E5_DIM, E5_REVISION, E5Embedder, Embedder
@@ -171,12 +172,8 @@ def build_chunks(
 
 
 def latest_run_id(session: Session, document_id: uuid.UUID) -> uuid.UUID | None:
-    return session.scalar(
-        select(ExtractionRun.id)
-        .where(ExtractionRun.document_id == document_id)
-        .order_by(ExtractionRun.created_at.desc(), ExtractionRun.id.desc())
-        .limit(1)
-    )
+    """Published run only; a newer stored attempt does not own the product index."""
+    return session.scalar(published_run_query(document_id))
 
 
 @dataclass(frozen=True)
@@ -340,14 +337,7 @@ def gc_old_versions(index: QdrantIndex, keep_version: str | None = None) -> None
 
 
 def _latest_run_subquery() -> Any:
-    return (
-        select(ExtractionRun.id)
-        .where(ExtractionRun.document_id == Document.id)
-        .order_by(ExtractionRun.created_at.desc(), ExtractionRun.id.desc())
-        .limit(1)
-        .correlate(Document)
-        .scalar_subquery()
-    )
+    return published_run_query(Document.id).scalar_subquery()
 
 
 def find_unindexed(session_factory: SessionFactory) -> list[tuple[uuid.UUID, uuid.UUID]]:
@@ -355,7 +345,7 @@ def find_unindexed(session_factory: SessionFactory) -> list[tuple[uuid.UUID, uui
 
     Selected: ``not_indexed`` / ``pending`` past the grace period; an ``index_version`` other
     than the current one; and ``indexed`` documents whose ``indexed_run_id`` is not the latest
-    extraction run (a reprocess whose enqueue was lost). ``failed`` documents are not retried
+    published run (a reprocess whose enqueue was lost). ``failed`` documents are not retried
     blindly, including on version mismatch (that would loop on a permanent error).
     Explicit reprocessing/rebuild can request another attempt."""
     cfg = get_index_settings()
